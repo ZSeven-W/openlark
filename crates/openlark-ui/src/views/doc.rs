@@ -1084,13 +1084,15 @@ fn render_document_canvas(
     page = page
         .child(page_meta_controls)
         .child(title_box)
-        .child(author_line)
-        .child(doc_extras::render_doc_reactions_bar(
+        .child(author_line);
+    if !compact {
+        page = page.child(doc_extras::render_doc_reactions_bar(
             view,
             compact,
             theme,
             entity.clone(),
         ));
+    }
 
     if view.doc_extras.watermark_enabled {
         page = page.child(doc_extras::render_doc_watermark_overlay(view, dark));
@@ -1163,7 +1165,16 @@ fn render_document_canvas(
             });
         });
 
-    page = page.child(blocks_col).child(end_spacer);
+    page = page.child(blocks_col);
+    if compact {
+        page = page.child(doc_extras::render_doc_reactions_bar(
+            view,
+            compact,
+            theme,
+            entity.clone(),
+        ));
+    }
+    page = page.child(end_spacer);
 
     h_flex()
         .w_full()
@@ -1551,15 +1562,10 @@ fn render_block_row(
         surface_content = surface_content.child(cursors_bar);
     }
     surface_content = surface_content.child(body_el);
-    if let Some(sug_bar) =
-        doc_extras::render_block_inline_suggestions(view, bid, theme, entity.clone())
-    {
-        surface_content = surface_content.child(sug_bar);
-    }
 
     let block_surface = div()
         .id(("doc-blk-body", idx))
-        .flex_1()
+        .w_full()
         .rounded(4.0)
         .when(is_find_hit, |d| {
             d.bg(Color::rgba_u8(255, 200, 50, 0.22))
@@ -1603,7 +1609,14 @@ fn render_block_row(
         })
         .child(surface_content);
 
-    row.child(block_surface)
+    let mut block_col = v_flex().flex_1().min_w(0.0).child(block_surface);
+    if let Some(sug_bar) =
+        doc_extras::render_block_inline_suggestions(view, bid, theme, entity.clone())
+    {
+        block_col = block_col.child(sug_bar);
+    }
+
+    row.child(block_col)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -2547,6 +2547,7 @@ dependencies = [
  "futures-util",
  "jian-kit",
  "jian-platform",
+ "js-sys",
  "openlark-collab",
  "openlark-ooxml",
  "regex",
@@ -2556,6 +2557,9 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-tungstenite",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -2585,6 +2589,7 @@ dependencies = [
  "js-sys",
  "openlark-core",
  "openlark-ui",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

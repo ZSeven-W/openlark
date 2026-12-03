@@ -140,6 +140,7 @@ pub struct OfflineDraftEntry {
     pub dirty: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl OfflineDraftEntry {
     fn to_json_value(&self) -> serde_json::Value {
         serde_json::json!({
