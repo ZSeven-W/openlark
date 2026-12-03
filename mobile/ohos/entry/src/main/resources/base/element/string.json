@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "OpenLark HarmonyOS NEXT Entry Module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "OpenLark Workspace Ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "OpenLark"
+    }
+  ]
+}

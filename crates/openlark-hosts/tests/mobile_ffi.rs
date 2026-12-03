@@ -111,3 +111,93 @@ fn mobile_ffi_lifecycle_resize_pointer_and_render_round_trip() {
         openlark_mobile_destroy(handle);
     }
 }
+
+#[test]
+fn mobile_ffi_detach_surface_null_safety_and_state_preservation() {
+    unsafe {
+        // Null handle must return -1 safely without panicking.
+        assert_eq!(openlark_mobile_detach_surface(std::ptr::null_mut()), -1);
+
+        let handle = openlark_mobile_create(1080, 2340, 3.0, 44.0, 28.0);
+        assert!(!handle.is_null());
+
+        // Mutate app state (switch to doc module, edit block text, apply display metrics).
+        let doc_slug = CString::new("doc").unwrap();
+        assert_eq!(openlark_mobile_switch_module(handle, doc_slug.as_ptr()), 0);
+        assert_eq!(openlark_mobile_render_frame(handle), 0);
+
+        let occlusion: [f32; 4] = [140.0, 0.0, 80.0, 36.0];
+        let division: [f32; 4] = [0.0, 380.0, 360.0, 12.0];
+        assert_eq!(
+            openlark_mobile_set_display_metrics(
+                handle,
+                44.0,
+                0.0,
+                28.0,
+                0.0,
+                44.0,
+                0.0,
+                28.0,
+                0.0,
+                occlusion.as_ptr(),
+                1,
+                division.as_ptr(),
+                1,
+            ),
+            0
+        );
+
+        let blk_bounds = (*handle)
+            .host
+            .window()
+            .element_bounds(&jian_ui::ElementId::from(("doc-blk-body", 0)))
+            .expect("doc block 0 bounds");
+        let cx = blk_bounds.origin.x + blk_bounds.size.x * 0.5;
+        let cy = blk_bounds.origin.y + blk_bounds.size.y * 0.5;
+        assert!(openlark_mobile_pointer(handle, 0, cx, cy) >= 0);
+        assert_eq!(openlark_mobile_pointer(handle, 2, cx, cy), 1);
+        let marker = CString::new(" [ohos-bg-preserved]").unwrap();
+        assert_eq!(openlark_mobile_text_input(handle, marker.as_ptr()), 1);
+        let expected_text = (*handle)
+            .host
+            .read_entity(&(*handle).view, |v| v.doc_blocks[0].text.clone());
+        assert!(expected_text.ends_with(" [ohos-bg-preserved]"));
+
+        // Simulate HarmonyOS OnSurfaceDestroyed / background transition (idempotent).
+        assert_eq!(openlark_mobile_detach_surface(handle), 0);
+        assert!(!(*handle).host.is_surface_attached());
+        assert_eq!(openlark_mobile_detach_surface(handle), 0);
+
+        // Rendering falls back cleanly to scene-only without swapchain surface.
+        assert_eq!(openlark_mobile_render_frame(handle), 0);
+
+        // Resizing (e.g. foldable unfold while detached) and sync polling continue working.
+        assert_eq!(
+            openlark_mobile_resize(handle, 2160, 2340, 3.0, 44.0, 28.0),
+            0
+        );
+        assert!(openlark_mobile_poll_sync(handle) >= 0);
+        assert_eq!(openlark_mobile_render_frame(handle), 0);
+
+        // Verify null native_window re-attach is safely rejected with -1.
+        assert_eq!(
+            openlark_mobile_attach_native_window(
+                handle,
+                std::ptr::null_mut(),
+                2160,
+                2340,
+                3.0,
+                1,
+            ),
+            -1
+        );
+
+        // Verify OpenLarkAppView state survived surface detach + resize + poll.
+        let preserved_text = (*handle)
+            .host
+            .read_entity(&(*handle).view, |v| v.doc_blocks[0].text.clone());
+        assert_eq!(preserved_text, expected_text);
+
+        openlark_mobile_destroy(handle);
+    }
+}

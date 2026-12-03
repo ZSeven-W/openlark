@@ -121,7 +121,10 @@ pub unsafe extern "C" fn openlark_mobile_attach_native_window(
             return match unsafe { h.host.attach_ohos_surface(native_window, size, dpr.max(1.0)) }
             {
                 Ok(()) => 0,
-                Err(_) => -1,
+                Err(err) => {
+                    eprintln!("[openlark-mobile] attach_ohos_surface failed: {err}");
+                    -1
+                }
             };
         }
         let Some(nn) = NonNull::new(native_window) else {
@@ -131,8 +134,35 @@ pub unsafe extern "C" fn openlark_mobile_attach_native_window(
         let dh = RawDisplayHandle::Android(AndroidDisplayHandle::new());
         match unsafe { h.host.attach_surface(wh, dh, size, dpr.max(1.0)) } {
             Ok(()) => 0,
-            Err(_) => -1,
+            Err(err) => {
+                eprintln!("[openlark-mobile] attach_surface failed: {err}");
+                -1
+            }
         }
+    }))
+    .unwrap_or(-1)
+}
+
+/// Detach the active GPU swapchain surface (`CAMetalLayer`, `ANativeWindow`, or HarmonyOS
+/// `OHNativeWindow`) while keeping the Rust `OpenLarkAppView`, CRDT/WS sync state, and
+/// `WgpuWindowHost` alive across `OnSurfaceDestroyed` / background transitions.
+///
+/// A fresh native surface can later be re-attached via `openlark_mobile_attach_native_window`
+/// or `openlark_mobile_attach_metal_layer`. Idempotent when no surface is attached.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer created by `openlark_mobile_create`.
+#[no_mangle]
+pub unsafe extern "C" fn openlark_mobile_detach_surface(
+    handle: *mut OpenLarkMobileHandle,
+) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let h = unsafe { &mut *handle };
+        h.host.detach_surface();
+        0
     }))
     .unwrap_or(-1)
 }

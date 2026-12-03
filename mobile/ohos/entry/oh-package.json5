@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "OpenLark HarmonyOS NEXT entry HAP module",
+  "main": "",
+  "author": "OpenLark Contributors",
+  "license": "MIT",
+  "dependencies": {
+    "libopenlark_ohos.so": "file:./src/main/cpp/types/libopenlark_ohos"
+  }
+}

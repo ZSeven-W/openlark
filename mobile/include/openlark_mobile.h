@@ -31,6 +31,8 @@ int32_t openlark_mobile_attach_native_window(
     float dpr,
     uint32_t is_ohos);
 
+int32_t openlark_mobile_detach_surface(OpenLarkMobileHandle *handle);
+
 int32_t openlark_mobile_resize(
     OpenLarkMobileHandle *handle,
     uint32_t width,
