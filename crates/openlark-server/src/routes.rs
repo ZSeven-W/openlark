@@ -32,7 +32,10 @@ use serde_json::{json, Value};
 use tower_http::cors::CorsLayer;
 use uuid::Uuid;
 
+use crate::ai_stream;
 use crate::db::{BackupManifest, OrgDepartment, OrgGroup, OrgInvitation};
+use crate::iam;
+use crate::jobs;
 use crate::mcp;
 use crate::security::{
     check_dlp, generate_recovery_codes, generate_totp_secret, hash_password, hmac_sha256_hex,
@@ -41,6 +44,7 @@ use crate::security::{
     verify_password_constant_time, verify_totp, DlpRule, DEFAULT_PBKDF2_ITERATIONS,
 };
 use crate::state::AppState;
+use crate::storage;
 
 const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024; // 20 MiB
 const SESSION_TTL_SECS: i64 = 7 * 24 * 3600;
@@ -260,14 +264,77 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/channels/{id}/messages", get(list_messages).post(send_message))
         .route("/api/notifications", get(list_notifications))
         .route("/api/notifications/read", post(mark_notifications_read))
-        // AI & MCP & Backup
+        // AI, SSE Streaming, OCR, MCP & Backup
         .route("/api/ai/ask-workspace", post(ask_workspace))
+        .route("/api/ai/workspace-ask/stream", post(ai_stream::workspace_ask_stream))
+        .route("/api/ai/doc/stream", post(ai_stream::doc_ask_stream_body))
         .route("/api/docs/{id}/ai", post(doc_ai_ask))
+        .route("/api/docs/{id}/ai/stream", post(ai_stream::doc_ask_stream_path))
+        .route("/api/ocr", post(ai_stream::ocr_extract))
         .route("/api/ai/tools", get(list_ai_tools))
         .route("/api/ai/tools/{name}", post(call_ai_tool))
         .route("/api/mcp", post(mcp_endpoint))
         .route("/api/backup/export", post(http_export_backup))
         .route("/api/backup/restore", post(http_restore_backup))
+        // Enterprise IAM: OIDC, SAML 2.0, SCIM 2.0, WebAuthn, Directory Sync, SMTP Password Reset
+        .route("/api/admin/iam/oidc", get(iam::get_oidc_config).put(iam::put_oidc_config))
+        .route("/api/admin/iam/saml", get(iam::get_saml_config).put(iam::put_saml_config))
+        .route("/api/admin/iam/scim", get(iam::get_scim_config).put(iam::put_scim_config))
+        .route("/api/auth/oidc/authorize", get(iam::oidc_authorize))
+        .route("/api/auth/oidc/callback", get(iam::oidc_callback_get).post(iam::oidc_callback_post))
+        .route("/api/auth/saml/metadata", get(iam::saml_metadata))
+        .route("/api/auth/saml/login", get(iam::saml_login))
+        .route("/api/auth/saml/acs", post(iam::saml_acs))
+        .route("/scim/v2/ServiceProviderConfig", get(iam::scim_service_provider_config))
+        .route("/scim/v2/Schemas", get(iam::scim_schemas))
+        .route("/scim/v2/Users", get(iam::scim_list_users).post(iam::scim_create_user))
+        .route(
+            "/scim/v2/Users/{id}",
+            get(iam::scim_get_user)
+                .put(iam::scim_put_user)
+                .patch(iam::scim_patch_user)
+                .delete(iam::scim_delete_user),
+        )
+        .route("/scim/v2/Groups", get(iam::scim_list_groups).post(iam::scim_create_group))
+        .route(
+            "/scim/v2/Groups/{id}",
+            get(iam::scim_get_group)
+                .put(iam::scim_put_group)
+                .patch(iam::scim_patch_group)
+                .delete(iam::scim_delete_group),
+        )
+        .route("/api/auth/webauthn/register/begin", post(iam::webauthn_register_begin))
+        .route("/api/auth/webauthn/register/finish", post(iam::webauthn_register_finish))
+        .route(
+            "/api/auth/webauthn/credentials",
+            get(iam::webauthn_list_credentials).delete(iam::webauthn_delete_credential_query),
+        )
+        .route(
+            "/api/auth/webauthn/credentials/{id}",
+            delete(iam::webauthn_delete_credential_path),
+        )
+        .route("/api/auth/webauthn/login/begin", post(iam::webauthn_login_begin))
+        .route("/api/auth/webauthn/login/finish", post(iam::webauthn_login_finish))
+        .route(
+            "/api/admin/directory/config",
+            get(iam::get_directory_config).put(iam::put_directory_config),
+        )
+        .route("/api/admin/directory/sync", post(iam::trigger_directory_sync))
+        .route("/api/admin/directory/runs", get(iam::list_directory_runs))
+        .route("/api/admin/smtp/config", get(iam::get_smtp_config).put(iam::put_smtp_config))
+        .route("/api/admin/smtp/outbox", get(iam::list_smtp_outbox))
+        .route("/api/auth/password/forgot", post(iam::password_forgot))
+        .route("/api/auth/password/reset", post(iam::password_reset))
+        // Cluster Status, Background Jobs, Retention & Collab GC Admin
+        .route("/api/admin/cluster/status", get(storage::get_cluster_status))
+        .route("/api/admin/jobs/status", get(jobs::get_jobs_status))
+        .route("/api/admin/jobs/run/{job}", post(jobs::trigger_job))
+        .route(
+            "/api/admin/retention/config",
+            get(jobs::get_retention_config).put(jobs::put_retention_config),
+        )
+        .route("/api/admin/automations/logs", get(jobs::list_automation_logs))
+        .route("/api/admin/collab/gc-stats", get(jobs::get_collab_gc_stats))
         // 4 Live WebSocket Hubs + legacy room
         .route("/api/sync", get(ws_doc_sync))
         .route("/api/sheets/{id}/ws", get(ws_sheet_sync))
@@ -285,9 +352,38 @@ pub fn build_router(state: AppState) -> Router {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone)]
-struct AuthContext {
-    user: User,
-    session_hash: Option<String>,
+pub(crate) struct AuthContext {
+    pub(crate) user: User,
+    pub(crate) session_hash: Option<String>,
+}
+
+pub(crate) async fn require_auth_public(
+    state: &AppState,
+    headers: &HeaderMap,
+    method: &str,
+) -> Result<AuthContext, Response> {
+    require_auth(state, headers, method).await
+}
+
+pub(crate) fn client_ip_public(headers: &HeaderMap) -> String {
+    client_ip(headers)
+}
+
+pub(crate) fn user_agent_public(headers: &HeaderMap) -> String {
+    user_agent(headers)
+}
+
+pub(crate) async fn record_audit_public(
+    state: &AppState,
+    ws_id: u64,
+    actor: &User,
+    action: &str,
+    resource_type: &str,
+    resource_id: &str,
+    detail: &str,
+    ip: &str,
+) {
+    record_audit(state, ws_id, actor, action, resource_type, resource_id, detail, ip).await;
 }
 
 fn extract_token(headers: &HeaderMap) -> Option<(String, bool)> {
@@ -649,6 +745,24 @@ async fn login(
     }
 
     let rec = user_rec.expect("verified user record");
+    // Enforce SCIM/Directory deactivation flag
+    let is_active = state
+        .db
+        .with_conn(|conn| {
+            use rusqlite::OptionalExtension;
+            conn.query_row(
+                "SELECT active FROM scim_users_meta WHERE user_id = ?1",
+                rusqlite::params![rec.user.id as i64],
+                |r| Ok(r.get::<_, i64>(0)? != 0),
+            )
+            .optional()
+            .map(|o| o.unwrap_or(true))
+            .map_err(|e| e.to_string())
+        })
+        .unwrap_or(true);
+    if !is_active {
+        return err_resp(StatusCode::FORBIDDEN, "account is deactivated");
+    }
     let workspaces = state.db.user_workspaces(rec.user.id).unwrap_or_default();
     let ws_id = workspaces.first().map(|w| w.id).unwrap_or(1);
 
@@ -2248,7 +2362,7 @@ async fn reindex_ws_attachments(
     let atts = state.db.list_attachments_for_workspace(ws_id).unwrap_or_default();
     let mut reindexed = 0usize;
     for att in atts {
-        if let Ok(Some(bytes)) = state.db.get_blob(&att.blob_key) {
+        if let Ok(Some(bytes)) = state.blob_store.get_blob(&att.blob_key).await {
             if let Some(txt) = extract_text_for_index(&att.meta.name, &att.meta.mime, &bytes) {
                 if state
                     .db
@@ -3298,7 +3412,7 @@ async fn get_public_file(
     if att.meta.doc_id != doc_id {
         return err_resp(StatusCode::FORBIDDEN, "file does not belong to shared doc");
     }
-    match state.db.get_blob(&att.blob_key) {
+    match state.blob_store.get_blob(&att.blob_key).await {
         Ok(Some(bytes)) => ([(header::CONTENT_TYPE, att.meta.mime)], bytes).into_response(),
         _ => err_resp(StatusCode::NOT_FOUND, "blob not found"),
     }
@@ -3879,10 +3993,24 @@ async fn upload_file(
     }
 
     let extracted = extract_text_for_index(&filename, &mime, &file_bytes);
-    match state
-        .db
-        .save_attachment(id, ws_id, &filename, &mime, &file_bytes, extracted)
-    {
+    let blob_key = match state.db.make_blob_key(id, &filename) {
+        Ok(k) => k,
+        Err(e) => return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    if let Err(e) = state.blob_store.put_blob(&blob_key, &file_bytes).await {
+        return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    let sum = sha256_hex(&file_bytes);
+    match state.db.save_attachment_record(
+        id,
+        ws_id,
+        &filename,
+        &mime,
+        file_bytes.len() as u64,
+        &blob_key,
+        &sum,
+        extracted,
+    ) {
         Ok(stored) => {
             let mut guard = state.inner.write().await;
             guard.snapshot.attachments.push(stored.meta.clone());
@@ -3903,7 +4031,7 @@ async fn get_file(
     let Some(att) = state.db.get_attachment(id).ok().flatten() else {
         return err_resp(StatusCode::NOT_FOUND, "file not found");
     };
-    match state.db.get_blob(&att.blob_key) {
+    match state.blob_store.get_blob(&att.blob_key).await {
         Ok(Some(bytes)) => ([(header::CONTENT_TYPE, att.meta.mime)], bytes).into_response(),
         _ => err_resp(StatusCode::NOT_FOUND, "blob missing"),
     }
@@ -3917,13 +4045,14 @@ async fn delete_file(
     if let Err(r) = require_auth(&state, &headers, "DELETE").await {
         return r;
     }
-    match state.db.delete_attachment(id) {
-        Ok(true) => {
+    match state.db.delete_attachment_record(id) {
+        Ok(Some(blob_key)) => {
+            let _ = state.blob_store.delete_blob(&blob_key).await;
             let mut guard = state.inner.write().await;
             guard.snapshot.attachments.retain(|a| a.id != id);
             StatusCode::NO_CONTENT.into_response()
         }
-        Ok(false) => err_resp(StatusCode::NOT_FOUND, "file not found"),
+        Ok(None) => err_resp(StatusCode::NOT_FOUND, "file not found"),
         Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }

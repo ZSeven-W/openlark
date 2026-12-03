@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -11,18 +11,49 @@ use openlark_collab::{
 };
 use openlark_core::model::CellDelta;
 use openlark_ooxml::markdown::{parse_markdown, to_markdown, MdBlock, MdSpan};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Mutex, RwLock};
 
 use crate::db::Db;
 use crate::security::MetricsRegistry;
 use crate::state::ServerStore;
+use crate::storage::{ClusterBusBackend, ClusterConfig};
 
 const SNAPSHOT_INTERVAL_OPS: u64 = 200;
+const DEFAULT_GC_TOMBSTONE_THRESHOLD: u64 = 50;
 const MAX_AWARENESS_BYTES: usize = 4096;
 const PEER_COLORS: [&str; 6] = [
     "#1456F0", "#059669", "#D97706", "#DC2626", "#7C3AED", "#0284C7",
 ];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubMetricsSnapshot {
+    pub active_doc_rooms: usize,
+    pub active_sheet_rooms: usize,
+    pub active_slides_rooms: usize,
+    pub active_base_rooms: usize,
+    pub total_compactions: u64,
+    pub total_tombstones_pruned: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocRoomGcStats {
+    pub doc_id: u64,
+    pub head_seq: u64,
+    pub lamport: u64,
+    pub live_chars: usize,
+    pub tombstones: usize,
+    pub connected_edit_peers: usize,
+    pub min_acked_seq: u64,
+    pub barrier_clock: u64,
+    pub last_barrier_clock: u64,
+    pub ops_since_gc: u64,
+    pub total_compactions: u64,
+    pub total_tombstones_pruned: u64,
+}
 
 #[derive(Debug, Clone)]
 pub struct DocPeer {
@@ -44,6 +75,61 @@ pub struct DocRoom {
     pub history_epoch: u64,
     pub last_snapshot_seq: u64,
     pub peers: HashMap<u64, DocPeer>,
+    pub seq_to_clock: BTreeMap<u64, u64>,
+    pub ops_since_gc: u64,
+    pub total_compactions: u64,
+    pub total_tombstones_pruned: u64,
+    pub last_barrier_clock: u64,
+}
+
+impl DocRoom {
+    /// Computes the safe minimum acknowledged version barrier (Lamport clock)
+    /// across all connected Edit peers. If no Edit peers are connected, returns
+    /// the document's current Lamport clock.
+    pub fn compute_barrier(&self) -> (u64, u64, usize) {
+        let edit_peers: Vec<&DocPeer> = self
+            .peers
+            .values()
+            .filter(|p| p.mode == SyncMode::Edit)
+            .collect();
+        let edit_count = edit_peers.len();
+        if edit_count == 0 {
+            return (self.head_seq, self.doc.lamport(), 0);
+        }
+        let min_acked_seq = edit_peers.iter().map(|p| p.acked_seq).min().unwrap_or(0);
+        if min_acked_seq == 0 {
+            return (0, 0, edit_count);
+        }
+        let barrier_clock = if min_acked_seq >= self.head_seq {
+            self.doc.lamport()
+        } else {
+            self.seq_to_clock
+                .range(..=min_acked_seq)
+                .next_back()
+                .map(|(_, &clk)| clk)
+                .unwrap_or(0)
+        };
+        (min_acked_seq, barrier_clock, edit_count)
+    }
+
+    pub fn gc_stats(&self) -> DocRoomGcStats {
+        let ts = self.doc.tombstone_stats();
+        let (min_acked_seq, barrier_clock, connected_edit_peers) = self.compute_barrier();
+        DocRoomGcStats {
+            doc_id: self.doc_id,
+            head_seq: self.head_seq,
+            lamport: self.doc.lamport(),
+            live_chars: ts.live_chars,
+            tombstones: ts.tombstones,
+            connected_edit_peers,
+            min_acked_seq,
+            barrier_clock,
+            last_barrier_clock: self.last_barrier_clock,
+            ops_since_gc: self.ops_since_gc,
+            total_compactions: self.total_compactions,
+            total_tombstones_pruned: self.total_tombstones_pruned,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +149,10 @@ pub struct BaseRoomState {
 
 pub struct CollabHub {
     next_conn_id: AtomicU64,
+    gc_tombstone_threshold: AtomicU64,
+    total_compactions: AtomicU64,
+    total_tombstones_pruned: AtomicU64,
+    cluster_bus: Arc<ClusterBusBackend>,
     doc_rooms: RwLock<HashMap<u64, Arc<Mutex<DocRoom>>>>,
     sheet_rooms: RwLock<HashMap<u64, HashMap<u64, JsonPeer>>>,
     slides_rooms: RwLock<HashMap<u64, HashMap<u64, JsonPeer>>>,
@@ -77,13 +167,36 @@ impl Default for CollabHub {
 
 impl CollabHub {
     pub fn new() -> Self {
+        let cfg = ClusterConfig::from_env();
+        Self::new_with_cluster_bus(Arc::new(ClusterBusBackend::from_config(&cfg)))
+    }
+
+    pub fn new_with_cluster_bus(cluster_bus: Arc<ClusterBusBackend>) -> Self {
+        let threshold = std::env::var("OPENLARK_GC_TOMBSTONE_THRESHOLD")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(DEFAULT_GC_TOMBSTONE_THRESHOLD);
         Self {
             next_conn_id: AtomicU64::new(1),
+            gc_tombstone_threshold: AtomicU64::new(threshold),
+            total_compactions: AtomicU64::new(0),
+            total_tombstones_pruned: AtomicU64::new(0),
+            cluster_bus,
             doc_rooms: RwLock::new(HashMap::new()),
             sheet_rooms: RwLock::new(HashMap::new()),
             slides_rooms: RwLock::new(HashMap::new()),
             base_rooms: RwLock::new(HashMap::new()),
         }
+    }
+
+    pub fn set_gc_tombstone_threshold(&self, threshold: u64) {
+        self.gc_tombstone_threshold
+            .store(threshold.max(1), Ordering::Relaxed);
+    }
+
+    pub fn gc_tombstone_threshold(&self) -> u64 {
+        self.gc_tombstone_threshold.load(Ordering::Relaxed)
     }
 
     pub fn alloc_conn_id(&self) -> u64 {
@@ -92,6 +205,114 @@ impl CollabHub {
 
     pub async fn active_doc_room_count(&self) -> usize {
         self.doc_rooms.read().await.len()
+    }
+
+    pub async fn hub_metrics_snapshot(&self) -> HubMetricsSnapshot {
+        HubMetricsSnapshot {
+            active_doc_rooms: self.doc_rooms.read().await.len(),
+            active_sheet_rooms: self.sheet_rooms.read().await.len(),
+            active_slides_rooms: self.slides_rooms.read().await.len(),
+            active_base_rooms: self.base_rooms.read().await.len(),
+            total_compactions: self.total_compactions.load(Ordering::Relaxed),
+            total_tombstones_pruned: self.total_tombstones_pruned.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Runs `compact_at_barrier` on a locked `DocRoom` if `force` is true or
+    /// tombstone count >= configured threshold, persisting the compacted snapshot.
+    fn maybe_compact_locked_room(&self, room: &mut DocRoom, db: &Db, force: bool) -> usize {
+        let stats = room.doc.tombstone_stats();
+        let threshold = self.gc_tombstone_threshold.load(Ordering::Relaxed) as usize;
+        if !force && stats.tombstones < threshold {
+            return 0;
+        }
+        if stats.tombstones == 0 {
+            return 0;
+        }
+        let (_min_acked_seq, barrier_clock, _peers) = room.compute_barrier();
+        if barrier_clock == 0 {
+            return 0;
+        }
+        let pruned = room.doc.compact_at_barrier(barrier_clock);
+        if pruned > 0 {
+            if let Ok(state_bytes) = room.doc.encode_state() {
+                if db
+                    .save_doc_snapshot(room.doc_id, room.head_seq, &state_bytes)
+                    .is_ok()
+                {
+                    room.last_snapshot_seq = room.head_seq;
+                }
+            }
+            room.ops_since_gc = 0;
+            room.total_compactions += 1;
+            room.total_tombstones_pruned += pruned as u64;
+            room.last_barrier_clock = barrier_clock;
+            self.total_compactions.fetch_add(1, Ordering::Relaxed);
+            self.total_tombstones_pruned
+                .fetch_add(pruned as u64, Ordering::Relaxed);
+            self.cluster_bus.publish(
+                &format!("doc:{}", room.doc_id),
+                json!({
+                    "event": "tombstone_gc",
+                    "docId": room.doc_id,
+                    "pruned": pruned,
+                    "barrierClock": barrier_clock,
+                    "headSeq": room.head_seq,
+                }),
+            );
+        }
+        pruned
+    }
+
+    /// Compacts a single active doc room on demand (used by maintenance tick & tests).
+    pub async fn compact_doc_room(&self, doc_id: u64, db: &Db, force: bool) -> Option<usize> {
+        let room_arc = {
+            let rooms = self.doc_rooms.read().await;
+            rooms.get(&doc_id).cloned()
+        }?;
+        let mut room = room_arc.lock().await;
+        Some(self.maybe_compact_locked_room(&mut room, db, force))
+    }
+
+    /// Sweeps all active doc rooms for safe `compact_at_barrier` tombstone GC.
+    pub async fn compact_all_rooms(&self, db: &Db, force: bool) -> (usize, usize) {
+        let arcs: Vec<Arc<Mutex<DocRoom>>> = {
+            let rooms = self.doc_rooms.read().await;
+            rooms.values().cloned().collect()
+        };
+        let mut rooms_compacted = 0usize;
+        let mut total_pruned = 0usize;
+        for arc in arcs {
+            let mut room = arc.lock().await;
+            let pruned = self.maybe_compact_locked_room(&mut room, db, force);
+            if pruned > 0 {
+                rooms_compacted += 1;
+                total_pruned += pruned;
+            }
+        }
+        (rooms_compacted, total_pruned)
+    }
+
+    pub async fn doc_room_gc_stats(&self, doc_id: u64) -> Option<DocRoomGcStats> {
+        let room_arc = {
+            let rooms = self.doc_rooms.read().await;
+            rooms.get(&doc_id).cloned()
+        }?;
+        let room = room_arc.lock().await;
+        Some(room.gc_stats())
+    }
+
+    pub async fn all_doc_room_gc_stats(&self) -> Vec<DocRoomGcStats> {
+        let arcs: Vec<Arc<Mutex<DocRoom>>> = {
+            let rooms = self.doc_rooms.read().await;
+            rooms.values().cloned().collect()
+        };
+        let mut out = Vec::with_capacity(arcs.len());
+        for arc in arcs {
+            let room = arc.lock().await;
+            out.push(room.gc_stats());
+        }
+        out
     }
 
     async fn get_or_load_doc_room(
@@ -159,6 +380,11 @@ impl CollabHub {
         if let Some(existing) = rooms.get(&doc_id) {
             return Ok(Arc::clone(existing));
         }
+        let initial_lamport = doc.lamport();
+        let mut seq_to_clock = BTreeMap::new();
+        if head_seq > 0 {
+            seq_to_clock.insert(head_seq, initial_lamport);
+        }
         let room = Arc::new(Mutex::new(DocRoom {
             doc_id,
             doc,
@@ -166,6 +392,11 @@ impl CollabHub {
             history_epoch,
             last_snapshot_seq: snap_seq,
             peers: HashMap::new(),
+            seq_to_clock,
+            ops_since_gc: 0,
+            total_compactions: 0,
+            total_tombstones_pruned: 0,
+            last_barrier_clock: 0,
         }));
         rooms.insert(doc_id, Arc::clone(&room));
         Ok(room)
@@ -423,6 +654,11 @@ impl CollabHub {
                 }
             }
 
+            let initial_acked_seq = if is_v3 || effective_last_seq == 0 {
+                room.head_seq
+            } else {
+                effective_last_seq
+            };
             room.peers.insert(
                 conn_id,
                 DocPeer {
@@ -432,7 +668,7 @@ impl CollabHub {
                     name: user_name,
                     color,
                     mode,
-                    acked_seq: effective_last_seq,
+                    acked_seq: initial_acked_seq,
                     awareness: None,
                     tx: tx.clone(),
                 },
@@ -555,6 +791,20 @@ impl CollabHub {
                                         }
                                     };
                                     room.head_seq = new_head;
+                                    let current_lamport = room.doc.lamport();
+                                    room.seq_to_clock.insert(new_head, current_lamport);
+                                    if room.seq_to_clock.len() > 2048 {
+                                        if let Some(&oldest_key) = room.seq_to_clock.keys().next() {
+                                            room.seq_to_clock.remove(&oldest_key);
+                                        }
+                                    }
+                                    room.ops_since_gc += count;
+                                    if let Some(peer) = room.peers.get_mut(&conn_id) {
+                                        peer.acked_seq = peer.acked_seq.max(new_head);
+                                    }
+
+                                    // Automatic server-side compact_at_barrier tombstone GC
+                                    let _pruned = self.maybe_compact_locked_room(&mut room, &db, false);
 
                                     if new_head.saturating_sub(room.last_snapshot_seq) >= SNAPSHOT_INTERVAL_OPS {
                                         if let Ok(state_bytes) = room.doc.encode_state() {
@@ -563,6 +813,19 @@ impl CollabHub {
                                             }
                                         }
                                     }
+
+                                    // Publish cross-node cluster bus notification
+                                    self.cluster_bus.publish(
+                                        &format!("doc:{doc_id}"),
+                                        json!({
+                                            "event": "doc_ops",
+                                            "docId": doc_id,
+                                            "firstSeq": first_seq,
+                                            "headSeq": new_head,
+                                            "count": count,
+                                            "actorId": user_id,
+                                        }),
+                                    );
 
                                     // Materialize markdown projection into doc_contents
                                     let md = doc_to_markdown(&mut room.doc);
@@ -614,6 +877,7 @@ impl CollabHub {
                                     if let Some(peer) = room.peers.get_mut(&conn_id) {
                                         peer.acked_seq = peer.acked_seq.max(seq);
                                     }
+                                    let _pruned = self.maybe_compact_locked_room(&mut room, &db, false);
                                 }
                                 ClientMessage::Aware { state } => {
                                     if state.len() > MAX_AWARENESS_BYTES {
@@ -754,11 +1018,7 @@ impl CollabHub {
         worksheet_id: u64,
         cell_delta: &[CellDelta],
     ) {
-        let rooms = self.sheet_rooms.read().await;
-        let Some(room) = rooms.get(&doc_id) else {
-            return;
-        };
-        let payload = json!({
+        let payload_val = json!({
             "type": "revision",
             "workbookRevision": workbook_revision,
             "actorId": actor_id,
@@ -766,8 +1026,14 @@ impl CollabHub {
             "sheetId": worksheet_id,
             "cellDelta": cell_delta,
             "cells": cell_delta,
-        })
-        .to_string();
+        });
+        self.cluster_bus
+            .publish(&format!("sheet:{doc_id}"), payload_val.clone());
+        let rooms = self.sheet_rooms.read().await;
+        let Some(room) = rooms.get(&doc_id) else {
+            return;
+        };
+        let payload = payload_val.to_string();
         for peer in room.values() {
             let _ = peer.tx.send(payload.clone());
         }
@@ -910,17 +1176,19 @@ impl CollabHub {
     }
 
     pub async fn notify_slides_revision(&self, deck_id: u64, seq: u64, actor_id: u64) {
-        let rooms = self.slides_rooms.read().await;
-        let Some(room) = rooms.get(&deck_id) else {
-            return;
-        };
-        let payload = json!({
+        let payload_val = json!({
             "type": "revision",
             "seq": seq,
             "revision": seq,
             "actorId": actor_id,
-        })
-        .to_string();
+        });
+        self.cluster_bus
+            .publish(&format!("slides:{deck_id}"), payload_val.clone());
+        let rooms = self.slides_rooms.read().await;
+        let Some(room) = rooms.get(&deck_id) else {
+            return;
+        };
+        let payload = payload_val.to_string();
         for peer in room.values() {
             let _ = peer.tx.send(payload.clone());
         }
@@ -1049,12 +1317,14 @@ impl CollabHub {
             let excess = room.events.len() - 1000;
             room.events.drain(..excess);
         }
-        let payload = json!({
+        let payload_val = json!({
             "t": "events",
             "events": [ev],
             "tableId": table_id.unwrap_or(base_id),
-        })
-        .to_string();
+        });
+        self.cluster_bus
+            .publish(&format!("base:{base_id}"), payload_val.clone());
+        let payload = payload_val.to_string();
         for peer in room.peers.values() {
             let _ = peer.tx.send(payload.clone());
         }

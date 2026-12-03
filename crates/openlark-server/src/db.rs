@@ -639,9 +639,147 @@ impl Db {
                     blob_key TEXT PRIMARY KEY,
                     data BLOB NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS iam_configs (
+                    kind TEXT PRIMARY KEY,
+                    config_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS oidc_states (
+                    state TEXT PRIMARY KEY,
+                    nonce TEXT NOT NULL,
+                    redirect_uri TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS scim_users_meta (
+                    user_id INTEGER PRIMARY KEY,
+                    external_id TEXT,
+                    user_name TEXT UNIQUE NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    given_name TEXT,
+                    family_name TEXT,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS scim_groups (
+                    id TEXT PRIMARY KEY,
+                    external_id TEXT,
+                    display_name TEXT NOT NULL,
+                    members_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS webauthn_credentials (
+                    credential_id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    public_key_b64 TEXT NOT NULL,
+                    sign_count INTEGER NOT NULL DEFAULT 0,
+                    transports_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    last_used_at TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS webauthn_challenges (
+                    challenge_id TEXT PRIMARY KEY,
+                    challenge TEXT NOT NULL,
+                    user_id INTEGER,
+                    kind TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS directory_sync_runs (
+                    id INTEGER PRIMARY KEY,
+                    provider TEXT NOT NULL,
+                    dry_run INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    users_created INTEGER NOT NULL,
+                    users_updated INTEGER NOT NULL,
+                    users_deactivated INTEGER NOT NULL,
+                    groups_synced INTEGER NOT NULL,
+                    summary TEXT NOT NULL,
+                    details_json TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    email TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    used INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS smtp_outbox (
+                    id INTEGER PRIMARY KEY,
+                    to_email TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    transport TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    error TEXT,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS job_runs (
+                    id INTEGER PRIMARY KEY,
+                    job_name TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    items_processed INTEGER NOT NULL,
+                    details_json TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS base_automation_logs (
+                    id INTEGER PRIMARY KEY,
+                    base_id INTEGER NOT NULL,
+                    rule_id TEXT NOT NULL,
+                    rule_name TEXT NOT NULL,
+                    trigger_type TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    matched_records INTEGER NOT NULL,
+                    detail TEXT NOT NULL,
+                    executed_at TEXT NOT NULL
+                );
                 "#,
             )
             .map_err(|e| format!("init schema failed: {e}"))?;
+        Ok(())
+    }
+
+    pub fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> Result<T, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        f(&guard)
+    }
+
+    pub fn get_iam_config(&self, kind: &str) -> Result<Option<String>, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .query_row(
+                "SELECT config_json FROM iam_configs WHERE kind = ?1",
+                params![kind],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn set_iam_config(&self, kind: &str, config_json: &str) -> Result<(), String> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .execute(
+                "INSERT INTO iam_configs (kind, config_json, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(kind) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at",
+                params![kind, config_json, now],
+            )
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -3107,6 +3245,237 @@ impl Db {
             )
             .map_err(|e| e.to_string())?;
         Ok(n > 0)
+    }
+
+    // -----------------------------------------------------------------------
+    // Enterprise IAM, Storage Metadata & Retention Helpers
+    // -----------------------------------------------------------------------
+
+    pub fn list_all_users(&self) -> Result<Vec<UserRecord>, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let mut stmt = guard
+            .prepare(
+                "SELECT id, email, name, title, department, initials, password_hash, role, created_at FROM users ORDER BY id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(UserRecord {
+                    user: User {
+                        id: r.get::<_, i64>(0)? as u64,
+                        email: r.get(1)?,
+                        name: r.get(2)?,
+                        title: r.get(3)?,
+                        department: r.get(4)?,
+                        initials: r.get(5)?,
+                        created_at: r.get(8)?,
+                    },
+                    password_hash: r.get(6)?,
+                    role: r.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
+    }
+
+    pub fn update_user_profile(
+        &self,
+        uid: u64,
+        email: &str,
+        name: &str,
+        title: &str,
+        department: &str,
+    ) -> Result<(), String> {
+        let email_norm = email.trim().to_ascii_lowercase();
+        let initials: String = name.chars().take(1).collect();
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .execute(
+                "UPDATE users SET email = ?1, name = ?2, title = ?3, department = ?4, initials = ?5 WHERE id = ?6",
+                params![email_norm, name, title, department, initials, uid as i64],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_user(&self, uid: u64) -> Result<bool, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let _ = guard.execute("DELETE FROM sessions WHERE user_id = ?1", params![uid as i64]);
+        let _ = guard.execute(
+            "DELETE FROM scim_users_meta WHERE user_id = ?1",
+            params![uid as i64],
+        );
+        let _ = guard.execute(
+            "DELETE FROM webauthn_credentials WHERE user_id = ?1",
+            params![uid as i64],
+        );
+        let n = guard
+            .execute("DELETE FROM users WHERE id = ?1", params![uid as i64])
+            .map_err(|e| e.to_string())?;
+        Ok(n > 0)
+    }
+
+    pub fn revoke_all_user_sessions(&self, user_id: u64) -> Result<usize, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let n = guard
+            .execute(
+                "DELETE FROM sessions WHERE user_id = ?1",
+                params![user_id as i64],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(n)
+    }
+
+    pub fn save_attachment_record(
+        &self,
+        doc_id: u64,
+        workspace_id: u64,
+        name: &str,
+        mime: &str,
+        size: u64,
+        blob_key: &str,
+        sha256: &str,
+        extracted_text: Option<String>,
+    ) -> Result<StoredAttachment, String> {
+        let id = self.alloc_id()?;
+        let created_at = chrono::Utc::now().to_rfc3339();
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .execute(
+                "INSERT INTO attachments (id, doc_id, workspace_id, name, mime, size, blob_key, sha256, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    id as i64,
+                    doc_id as i64,
+                    workspace_id as i64,
+                    name,
+                    mime,
+                    size as i64,
+                    blob_key,
+                    sha256,
+                    created_at
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        if let Some(ref txt) = extracted_text {
+            guard
+                .execute(
+                    "INSERT OR REPLACE INTO attachment_text_index (attachment_id, doc_id, name, extracted_text) VALUES (?1, ?2, ?3, ?4)",
+                    params![id as i64, doc_id as i64, name, txt],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(StoredAttachment {
+            meta: AttachmentMeta {
+                id,
+                doc_id,
+                name: name.to_string(),
+                mime: mime.to_string(),
+                size,
+                url: format!("/api/files/{id}"),
+                extracted_text,
+                created_at,
+            },
+            workspace_id,
+            blob_key: blob_key.to_string(),
+            sha256: sha256.to_string(),
+        })
+    }
+
+    pub fn delete_attachment_record(&self, id: u64) -> Result<Option<String>, String> {
+        let Some(att) = self.get_attachment(id)? else {
+            return Ok(None);
+        };
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .execute(
+                "DELETE FROM attachment_text_index WHERE attachment_id = ?1",
+                params![id as i64],
+            )
+            .map_err(|e| e.to_string())?;
+        guard
+            .execute("DELETE FROM attachments WHERE id = ?1", params![id as i64])
+            .map_err(|e| e.to_string())?;
+        Ok(Some(att.blob_key))
+    }
+
+    pub fn make_blob_key(&self, doc_id: u64, name: &str) -> Result<String, String> {
+        let seq = self.alloc_id()?;
+        Ok(format!("doc_{doc_id}/{seq}_{}", sanitize_filename(name)))
+    }
+
+    pub fn purge_expired_sessions(&self) -> Result<usize, String> {
+        let now_ts = chrono::Utc::now().timestamp();
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let n = guard
+            .execute("DELETE FROM sessions WHERE expires_at <= ?1", params![now_ts])
+            .map_err(|e| e.to_string())?;
+        Ok(n)
+    }
+
+    pub fn purge_expired_tokens_and_challenges(&self) -> Result<usize, String> {
+        let now_ts = chrono::Utc::now().timestamp();
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let n1 = guard
+            .execute(
+                "DELETE FROM password_reset_tokens WHERE expires_at <= ?1 OR used = 1",
+                params![now_ts],
+            )
+            .map_err(|e| e.to_string())?;
+        let n2 = guard
+            .execute("DELETE FROM oidc_states WHERE expires_at <= ?1", params![now_ts])
+            .map_err(|e| e.to_string())?;
+        let n3 = guard
+            .execute(
+                "DELETE FROM webauthn_challenges WHERE expires_at <= ?1",
+                params![now_ts],
+            )
+            .map_err(|e| e.to_string())?;
+        let n4 = guard
+            .execute("DELETE FROM mfa_challenges WHERE expires_at <= ?1", params![now_ts])
+            .map_err(|e| e.to_string())?;
+        Ok(n1 + n2 + n3 + n4)
+    }
+
+    pub fn purge_old_audit_logs(&self, cutoff_rfc3339: &str) -> Result<usize, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let n = guard
+            .execute(
+                "DELETE FROM audit_logs WHERE created_at < ?1",
+                params![cutoff_rfc3339],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(n)
+    }
+
+    pub fn purge_expired_trashed_docs(&self, cutoff_rfc3339: &str) -> Result<Vec<u64>, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let mut stmt = guard
+            .prepare(
+                "SELECT id FROM doc_meta WHERE trashed = 1 AND deleted_at IS NOT NULL AND deleted_at <> '' AND deleted_at < ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let ids: Vec<u64> = stmt
+            .query_map(params![cutoff_rfc3339], |r| Ok(r.get::<_, i64>(0)? as u64))
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect();
+        drop(stmt);
+
+        for id in &ids {
+            let i = *id as i64;
+            let _ = guard.execute("DELETE FROM doc_meta WHERE id = ?1", params![i]);
+            let _ = guard.execute("DELETE FROM doc_contents WHERE doc_id = ?1", params![i]);
+            let _ = guard.execute("DELETE FROM doc_ops WHERE doc_id = ?1", params![i]);
+            let _ = guard.execute("DELETE FROM doc_snapshots WHERE doc_id = ?1", params![i]);
+            let _ = guard.execute("DELETE FROM doc_heads WHERE doc_id = ?1", params![i]);
+            let _ = guard.execute("DELETE FROM doc_version_entries WHERE doc_id = ?1", params![i]);
+            let _ = guard.execute("DELETE FROM sheets WHERE doc_id = ?1", params![i]);
+            let _ = guard.execute("DELETE FROM bases WHERE doc_id = ?1", params![i]);
+            let _ = guard.execute("DELETE FROM slides WHERE doc_id = ?1", params![i]);
+            let _ = guard.execute("DELETE FROM boards WHERE doc_id = ?1", params![i]);
+        }
+        Ok(ids)
     }
 
     // -----------------------------------------------------------------------

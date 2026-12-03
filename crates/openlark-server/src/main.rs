@@ -39,6 +39,7 @@ async fn main() {
 
     let persistence = data_dir.or(data_file);
     let state = AppState::new_with_persistence(persistence, demo_mode);
+    openlark_server::spawn_background_jobs(state.clone());
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await

@@ -1,13 +1,16 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use openlark_core::WorkspaceSnapshot;
 use tokio::sync::{broadcast, RwLock};
 
 use crate::collab_hub::CollabHub;
 use crate::db::Db;
+use crate::jobs::JobSchedulerConfig;
 use crate::security::{new_session_token, AuthRateLimiter, MetricsRegistry};
+use crate::storage::{startup_instant, BlobBackend, ClusterBusBackend, ClusterConfig};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -19,6 +22,11 @@ pub struct AppState {
     pub rate_limiter: AuthRateLimiter,
     pub metrics: Arc<MetricsRegistry>,
     pub http_client: reqwest::Client,
+    pub blob_store: Arc<BlobBackend>,
+    pub cluster_config: ClusterConfig,
+    pub cluster_bus: Arc<ClusterBusBackend>,
+    pub job_config: JobSchedulerConfig,
+    pub started_at: Instant,
 }
 
 #[derive(Clone)]
@@ -58,6 +66,12 @@ impl AppState {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
+        let blob_store = Arc::new(BlobBackend::from_env(db.clone(), http_client.clone()));
+        let cluster_config = ClusterConfig::from_env();
+        let cluster_bus = Arc::new(ClusterBusBackend::from_config(&cluster_config));
+        let collab_hub = Arc::new(CollabHub::new_with_cluster_bus(cluster_bus.clone()));
+        let job_config = JobSchedulerConfig::from_env();
+
         Self {
             inner: Arc::new(RwLock::new(ServerStore {
                 snapshot,
@@ -70,10 +84,15 @@ impl AppState {
             rooms: Arc::new(RwLock::new(HashMap::new())),
             data_file,
             db,
-            collab_hub: Arc::new(CollabHub::new()),
+            collab_hub,
             rate_limiter: AuthRateLimiter::new(),
             metrics: Arc::new(MetricsRegistry::default()),
             http_client,
+            blob_store,
+            cluster_config,
+            cluster_bus,
+            job_config,
+            started_at: startup_instant(),
         }
     }
 
