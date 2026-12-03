@@ -92,11 +92,16 @@ pub enum DocEditMode {
     Edit,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BaseViewMode {
     Grid,
     Kanban,
     Dashboard,
+    Gallery,
+    Calendar,
+    Gantt,
+    Hierarchy,
+    Form,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -316,6 +321,9 @@ pub struct OpenLarkAppView {
     pub toasts: Entity<ToastStackState>,
     pub doc_extras: crate::views::doc_extras::DocExtrasState,
     pub sheet_extras: crate::views::sheet_extras::SheetExtrasState,
+    pub base_extras: crate::views::base_views::BaseExtrasState,
+    pub slides_extras: crate::views::slides_extras::SlidesExtrasState,
+    pub wb_extras: crate::views::wb_extras::WhiteboardExtrasState,
 }
 
 impl OpenLarkAppView {
@@ -580,6 +588,9 @@ impl OpenLarkAppView {
                 toasts,
                 doc_extras: Default::default(),
                 sheet_extras: Default::default(),
+                base_extras: Default::default(),
+                slides_extras: Default::default(),
+                wb_extras: Default::default(),
             };
             if view.server_connected {
                 view.start_or_switch_sync();

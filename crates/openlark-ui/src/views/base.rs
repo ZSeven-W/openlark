@@ -10,6 +10,7 @@ use crate::caret_text::CaretTextLine;
 use crate::icons;
 use crate::text_wrap::wrapped_text;
 use crate::theme::OpenLarkTheme;
+use crate::views::base_views::{self, BaseGroupField};
 
 /// Edge-to-edge Bitable (多维表格) view matching `apps/web/src/pages/base-page.tsx`
 /// and `apps/web/src/pages/base/{view-tabs,grid,kanban,dashboard}.tsx`, with live
@@ -64,6 +65,7 @@ pub fn render_base_view(
         (done_count * 100) / total_count
     };
 
+    let table_tabs_bar = base_views::render_table_tabs_bar(view, theme, entity.clone());
     let view_bar = render_view_switcher_bar(view, table, compact, dark, theme, entity.clone());
     let sub_toolbar = render_action_sub_toolbar(
         view,
@@ -82,6 +84,7 @@ pub fn render_base_view(
 
     let mut root = v_flex()
         .id("base-view")
+        .relative()
         .size_full()
         .bg(theme.canvas_bg)
         .overflow_hidden()
@@ -103,12 +106,14 @@ pub fn render_base_view(
             });
             handled
         })
+        .child(table_tabs_bar)
+        .child(div().w_full().h(1.0).flex_shrink_0().bg(theme.kit.border))
         .child(view_bar)
         .child(div().w_full().h(1.0).flex_shrink_0().bg(theme.kit.border))
         .child(sub_toolbar)
         .child(div().w_full().h(1.0).flex_shrink_0().bg(theme.kit.border));
 
-    match view.base_mode {
+    let main_pane: Div = match view.base_mode {
         BaseViewMode::Grid => {
             let show_medium = profile.mode != LayoutMode::Compact;
             let show_expanded = profile.mode == LayoutMode::Expanded;
@@ -125,16 +130,27 @@ pub fn render_base_view(
                 theme,
                 entity.clone(),
             );
-            let grid_rows = render_grid_body(
-                view,
-                &visible,
-                show_medium,
-                show_expanded,
-                row_h,
-                dark,
-                theme,
-                entity.clone(),
-            );
+            let grid_rows = if view.base_extras.group_primary.is_some() {
+                base_views::render_multilevel_grouped_grid(
+                    view,
+                    table,
+                    &visible,
+                    dark,
+                    theme,
+                    entity.clone(),
+                )
+            } else {
+                render_grid_body(
+                    view,
+                    &visible,
+                    show_medium,
+                    show_expanded,
+                    row_h,
+                    dark,
+                    theme,
+                    entity.clone(),
+                )
+            };
             let summary_bar = render_grid_summary_bar(
                 visible_count,
                 total_count,
@@ -148,9 +164,15 @@ pub fn render_base_view(
             );
 
             let e_scroll_grid = e_scroll.clone();
-            root = root
-                .child(sticky_header)
-                .child(div().w_full().h(1.0).flex_shrink_0().bg(theme.kit.border))
+            v_flex()
+                .flex_1()
+                .h_full()
+                .min_w(0.0)
+                .overflow_hidden()
+                .when(view.base_extras.group_primary.is_none(), |d| {
+                    d.child(sticky_header)
+                        .child(div().w_full().h(1.0).flex_shrink_0().bg(theme.kit.border))
+                })
                 .child(
                     div().w_full().flex_1().min_h(0.0).child(
                         VScroll::new("base-grid-scroll", view.main_scroll_y, grid_rows)
@@ -165,41 +187,145 @@ pub fn render_base_view(
                     ),
                 )
                 .child(div().w_full().h(1.0).flex_shrink_0().bg(theme.kit.border))
-                .child(summary_bar);
+                .child(summary_bar)
         }
         BaseViewMode::Kanban => {
             let kanban_body = render_kanban(view, &visible, profile, dark, theme, entity.clone());
             let e_scroll_kb = e_scroll.clone();
-            root = root.child(
-                div().w_full().flex_1().min_h(0.0).child(
-                    VScroll::new("base-kanban-scroll", view.main_scroll_y, kanban_body)
-                        .bg(theme.canvas_bg)
-                        .theme(theme.kit)
-                        .on_scroll(move |dy, max_s, _, app| {
-                            e_scroll_kb.update(app, |this, tcx| {
-                                this.scroll_main_clamped(dy, max_s);
-                                tcx.notify();
-                            });
-                        }),
-                ),
-            );
+            div().flex_1().h_full().min_w(0.0).min_h(0.0).child(
+                VScroll::new("base-kanban-scroll", view.main_scroll_y, kanban_body)
+                    .bg(theme.canvas_bg)
+                    .theme(theme.kit)
+                    .on_scroll(move |dy, max_s, _, app| {
+                        e_scroll_kb.update(app, |this, tcx| {
+                            this.scroll_main_clamped(dy, max_s);
+                            tcx.notify();
+                        });
+                    }),
+            )
         }
         BaseViewMode::Dashboard => {
             let dash_body = render_dashboard(table, profile, dark, theme, entity.clone());
-            root = root.child(
-                div().w_full().flex_1().min_h(0.0).child(
-                    VScroll::new("base-dashboard-scroll", view.main_scroll_y, dash_body)
-                        .bg(theme.sidebar_bg)
-                        .theme(theme.kit)
-                        .on_scroll(move |dy, max_s, _, app| {
-                            e_scroll.update(app, |this, tcx| {
-                                this.scroll_main_clamped(dy, max_s);
-                                tcx.notify();
-                            });
-                        }),
-                ),
-            );
+            div().flex_1().h_full().min_w(0.0).min_h(0.0).child(
+                VScroll::new("base-dashboard-scroll", view.main_scroll_y, dash_body)
+                    .bg(theme.sidebar_bg)
+                    .theme(theme.kit)
+                    .on_scroll(move |dy, max_s, _, app| {
+                        e_scroll.update(app, |this, tcx| {
+                            this.scroll_main_clamped(dy, max_s);
+                            tcx.notify();
+                        });
+                    }),
+            )
         }
+        BaseViewMode::Gallery => {
+            let body = base_views::render_gallery_view(
+                view,
+                &visible,
+                profile,
+                dark,
+                theme,
+                entity.clone(),
+            );
+            div().flex_1().h_full().min_w(0.0).min_h(0.0).child(
+                VScroll::new("base-gallery-scroll", view.main_scroll_y, body)
+                    .bg(theme.sidebar_bg)
+                    .theme(theme.kit)
+                    .on_scroll(move |dy, max_s, _, app| {
+                        e_scroll.update(app, |this, tcx| {
+                            this.scroll_main_clamped(dy, max_s);
+                            tcx.notify();
+                        });
+                    }),
+            )
+        }
+        BaseViewMode::Calendar => {
+            let body =
+                base_views::render_calendar_view(view, &visible, dark, theme, entity.clone());
+            div().flex_1().h_full().min_w(0.0).min_h(0.0).child(
+                VScroll::new("base-calendar-scroll", view.main_scroll_y, body)
+                    .bg(theme.sidebar_bg)
+                    .theme(theme.kit)
+                    .on_scroll(move |dy, max_s, _, app| {
+                        e_scroll.update(app, |this, tcx| {
+                            this.scroll_main_clamped(dy, max_s);
+                            tcx.notify();
+                        });
+                    }),
+            )
+        }
+        BaseViewMode::Gantt => {
+            let body = base_views::render_gantt_view(view, &visible, dark, theme, entity.clone());
+            div().flex_1().h_full().min_w(0.0).min_h(0.0).child(
+                VScroll::new("base-gantt-scroll", view.main_scroll_y, body)
+                    .bg(theme.sidebar_bg)
+                    .theme(theme.kit)
+                    .on_scroll(move |dy, max_s, _, app| {
+                        e_scroll.update(app, |this, tcx| {
+                            this.scroll_main_clamped(dy, max_s);
+                            tcx.notify();
+                        });
+                    }),
+            )
+        }
+        BaseViewMode::Hierarchy => {
+            let body =
+                base_views::render_hierarchy_view(view, &visible, dark, theme, entity.clone());
+            div().flex_1().h_full().min_w(0.0).min_h(0.0).child(
+                VScroll::new("base-hierarchy-scroll", view.main_scroll_y, body)
+                    .bg(theme.sidebar_bg)
+                    .theme(theme.kit)
+                    .on_scroll(move |dy, max_s, _, app| {
+                        e_scroll.update(app, |this, tcx| {
+                            this.scroll_main_clamped(dy, max_s);
+                            tcx.notify();
+                        });
+                    }),
+            )
+        }
+        BaseViewMode::Form => {
+            let body = base_views::render_form_view(view, table, dark, theme, entity.clone());
+            div().flex_1().h_full().min_w(0.0).min_h(0.0).child(
+                VScroll::new("base-form-scroll", view.main_scroll_y, body)
+                    .bg(theme.sidebar_bg)
+                    .theme(theme.kit)
+                    .on_scroll(move |dy, max_s, _, app| {
+                        e_scroll.update(app, |this, tcx| {
+                            this.scroll_main_clamped(dy, max_s);
+                            tcx.notify();
+                        });
+                    }),
+            )
+        }
+    };
+
+    let mut content_row = h_flex()
+        .w_full()
+        .flex_1()
+        .min_h(0.0)
+        .overflow_hidden()
+        .child(main_pane);
+
+    if view.base_extras.automation_panel_open {
+        content_row = content_row.child(base_views::render_automation_panel(
+            view,
+            theme,
+            entity.clone(),
+        ));
+    }
+    if view.base_extras.rbac_panel_open {
+        content_row = content_row.child(base_views::render_rbac_panel(view, theme, entity.clone()));
+    }
+
+    root = root.child(content_row);
+
+    if view.base_extras.field_config_open {
+        root = root.child(base_views::render_field_config_modal(
+            view,
+            table,
+            theme,
+            entity.clone(),
+        ));
     }
 
     root
@@ -294,10 +420,15 @@ fn render_view_switcher_bar(
     let mut compact_kit = theme.kit;
     compact_kit.density = Density::Compact;
 
-    let tabs_spec: [(BaseViewMode, &str, usize); 3] = [
-        (BaseViewMode::Grid, "表格视图", 0),
-        (BaseViewMode::Kanban, "看板视图", 1),
+    let tabs_spec: [(BaseViewMode, &str, usize); 8] = [
+        (BaseViewMode::Grid, "表格", 0),
+        (BaseViewMode::Kanban, "看板", 1),
         (BaseViewMode::Dashboard, "仪表盘", 2),
+        (BaseViewMode::Gallery, "画册", 3),
+        (BaseViewMode::Calendar, "日历", 4),
+        (BaseViewMode::Gantt, "甘特", 5),
+        (BaseViewMode::Hierarchy, "层级", 6),
+        (BaseViewMode::Form, "表单", 7),
     ];
 
     let mut tab_strip = h_flex().h_full().items_end().gap(2.0);
@@ -310,9 +441,14 @@ fn render_view_switcher_bar(
             theme.kit.text_secondary
         };
         let tab_icon = match mode {
-            BaseViewMode::Grid => icons::list_view(13.5, icon_color),
-            BaseViewMode::Kanban => icons::grid_view(13.5, icon_color),
-            BaseViewMode::Dashboard => icons::outline(13.5, icon_color),
+            BaseViewMode::Grid => icons::list_view(13.0, icon_color),
+            BaseViewMode::Kanban => icons::grid_view(13.0, icon_color),
+            BaseViewMode::Dashboard => icons::outline(13.0, icon_color),
+            BaseViewMode::Gallery => icons::grid_view(13.0, icon_color),
+            BaseViewMode::Calendar => icons::clock(13.0, icon_color),
+            BaseViewMode::Gantt => icons::bullet_list(13.0, icon_color),
+            BaseViewMode::Hierarchy => icons::outline(13.0, icon_color),
+            BaseViewMode::Form => icons::edit(13.0, icon_color),
         };
 
         let tab_el = v_flex()
@@ -379,7 +515,7 @@ fn render_view_switcher_bar(
     h_flex()
         .id("base-view-bar")
         .w_full()
-        .h(40.0)
+        .h(36.0)
         .flex_shrink_0()
         .px(12.0)
         .gap(8.0)
@@ -523,8 +659,11 @@ fn render_action_sub_toolbar(
 ) -> Div {
     let e_filter = entity.clone();
     let e_group = entity.clone();
+    let e_group2 = entity.clone();
     let e_sort = entity.clone();
     let e_fields = entity.clone();
+    let e_auto = entity.clone();
+    let e_rbac = entity.clone();
     let e_height = entity.clone();
     let e_undo = entity.clone();
     let e_redo = entity;
@@ -544,7 +683,18 @@ fn render_action_sub_toolbar(
         "排序·默认".to_string()
     };
 
-    let is_kanban = view.base_mode == BaseViewMode::Kanban;
+    let group_active = view.base_extras.group_primary.is_some();
+    let group_label = match (
+        view.base_extras.group_primary,
+        view.base_extras.group_secondary,
+    ) {
+        (Some(p), Some(s)) => format!("分组·{}/{}", p.label(), s.label()),
+        (Some(p), None) => format!("分组·{}", p.label()),
+        _ => "分组".to_string(),
+    };
+    let fields_open = view.base_extras.field_config_open;
+    let auto_open = view.base_extras.automation_panel_open;
+    let rbac_open = view.base_extras.rbac_panel_open;
     let density_label = match theme.kit.density {
         Density::Compact => "紧凑",
         Density::Default => "标准",
@@ -571,7 +721,7 @@ fn render_action_sub_toolbar(
     h_flex()
         .id("base-sub-toolbar")
         .w_full()
-        .h(36.0)
+        .h(32.0)
         .flex_shrink_0()
         .px(12.0)
         .gap(8.0)
@@ -607,28 +757,57 @@ fn render_action_sub_toolbar(
                     "base-tb-group",
                     icons::grid_view(
                         13.0,
-                        if is_kanban {
+                        if group_active {
                             theme.kit.accent
                         } else {
                             theme.kit.text_secondary
                         },
                     ),
-                    if is_kanban { "分组·状态" } else { "分组" },
-                    is_kanban,
+                    &group_label,
+                    group_active,
                     theme,
                     move |_, _, app| {
                         e_group.update(app, |this, tcx| {
                             this.commit_base_inline_edit();
-                            if this.base_mode == BaseViewMode::Kanban {
-                                this.base_mode = BaseViewMode::Grid;
-                            } else {
-                                this.base_mode = BaseViewMode::Kanban;
+                            this.base_extras.group_primary =
+                                BaseGroupField::next_opt(this.base_extras.group_primary);
+                            if this.base_extras.group_primary.is_none() {
+                                this.base_extras.group_secondary = None;
                             }
+                            this.base_mode = BaseViewMode::Grid;
                             this.main_scroll_y = 0.0;
                             tcx.notify();
                         });
                     },
                 ))
+                .when(group_active && !compact, |d| {
+                    let sec_active = view.base_extras.group_secondary.is_some();
+                    d.child(toolbar_pill(
+                        "base-tb-group2",
+                        icons::add(
+                            12.0,
+                            if sec_active {
+                                theme.kit.accent
+                            } else {
+                                theme.kit.text_secondary
+                            },
+                        ),
+                        if sec_active { "二级分组" } else { "+二级" },
+                        sec_active,
+                        theme,
+                        move |_, _, app| {
+                            e_group2.update(app, |this, tcx| {
+                                let next = BaseGroupField::next_opt(this.base_extras.group_secondary);
+                                this.base_extras.group_secondary = if next == this.base_extras.group_primary {
+                                    BaseGroupField::next_opt(next)
+                                } else {
+                                    next
+                                };
+                                tcx.notify();
+                            });
+                        },
+                    ))
+                })
                 .child(toolbar_pill(
                     "base-tb-sort",
                     icons::arrow_down(
@@ -654,13 +833,71 @@ fn render_action_sub_toolbar(
                     d.child(div().w(1.0).h(14.0).mx(3.0).bg(theme.kit.border))
                         .child(toolbar_pill(
                             "base-tb-fields",
-                            icons::settings(13.0, theme.kit.text_secondary),
+                            icons::settings(
+                                13.0,
+                                if fields_open {
+                                    theme.kit.accent
+                                } else {
+                                    theme.kit.text_secondary
+                                },
+                            ),
                             "字段配置",
-                            false,
+                            fields_open,
                             theme,
                             move |_, _, app| {
                                 e_fields.update(app, |this, tcx| {
                                     this.commit_base_inline_edit();
+                                    this.base_extras.field_config_open =
+                                        !this.base_extras.field_config_open;
+                                    tcx.notify();
+                                });
+                            },
+                        ))
+                        .child(toolbar_pill(
+                            "base-tb-auto",
+                            icons::sparkles(
+                                13.0,
+                                if auto_open {
+                                    theme.kit.accent
+                                } else {
+                                    theme.kit.text_secondary
+                                },
+                            ),
+                            "自动化",
+                            auto_open,
+                            theme,
+                            move |_, _, app| {
+                                e_auto.update(app, |this, tcx| {
+                                    this.base_extras.automation_panel_open =
+                                        !this.base_extras.automation_panel_open;
+                                    if this.base_extras.automation_panel_open {
+                                        this.base_extras.rbac_panel_open = false;
+                                    }
+                                    tcx.notify();
+                                });
+                            },
+                        ))
+                        .child(toolbar_pill(
+                            "base-tb-rbac",
+                            icons::lock(
+                                rbac_open,
+                                13.0,
+                                if rbac_open {
+                                    theme.kit.accent
+                                } else {
+                                    theme.kit.text_secondary
+                                },
+                            ),
+                            "视图权限",
+                            rbac_open,
+                            theme,
+                            move |_, _, app| {
+                                e_rbac.update(app, |this, tcx| {
+                                    this.base_extras.rbac_panel_open =
+                                        !this.base_extras.rbac_panel_open;
+                                    if this.base_extras.rbac_panel_open {
+                                        this.base_extras.automation_panel_open = false;
+                                    }
                                     tcx.notify();
                                 });
                             },
@@ -2850,9 +3087,9 @@ fn render_dashboard(
     v_flex()
         .id("base-dashboard")
         .w_full()
-        .p(16.0)
-        .pb(32.0)
-        .gap(14.0)
+        .p(12.0)
+        .pb(24.0)
+        .gap(10.0)
         .child(kpi_strip)
         .child(charts_row)
         .child(deliverables_card)

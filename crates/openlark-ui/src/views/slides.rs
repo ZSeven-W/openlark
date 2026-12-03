@@ -12,6 +12,10 @@ use crate::caret_text::CaretTextLine;
 use crate::icons::{self, IconLayer, SvgIcon};
 use crate::text_wrap::hex_color;
 use crate::theme::OpenLarkTheme;
+use crate::views::slides_extras::{
+    self, FooterLayoutPreset, PresenterAnnotationCanvas, PresenterTool, SlideChartKind,
+    SlideChartPlot,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SlideLayoutKind {
@@ -1076,6 +1080,12 @@ pub fn render_slides_view(
 
     studio_body = studio_body.child(center_stage);
 
+    if let Some(extras_drawer) =
+        slides_extras::render_slides_extras_side_panel(view, active_page, theme, entity.clone())
+    {
+        studio_body = studio_body.child(extras_drawer);
+    }
+
     if show_inspector {
         let selected_elem = view
             .selected_slide_elem_id
@@ -1128,6 +1138,14 @@ pub fn render_slides_view(
         .on_mouse_up(move |_, win, app| handle_slide_drag_up(win, app, &e_drag_up))
         .child(toolbar)
         .child(div().w_full().h(1.0).bg(theme.kit.border))
+        .when(!compact, |d| {
+            d.child(slides_extras::render_slides_extras_toolbar_strip(
+                view,
+                theme,
+                entity.clone(),
+            ))
+            .child(div().w_full().h(1.0).bg(theme.kit.border))
+        })
         .child(studio_body);
 
     if compact {
@@ -2039,11 +2057,12 @@ fn render_slide_canvas(
         Color::rgb_u8(143, 149, 158)
     };
 
+    let heading_scale = view.slides_extras.brand_kit.heading_scale.clamp(0.8, 1.4);
     let scale = (stage_w / 760.0).clamp(0.45, 1.48);
     let pad_x = (36.0 * scale).clamp(14.0, 56.0);
     let pad_y = (24.0 * scale).clamp(10.0, 38.0);
-    let title_sz = (24.0 * scale).clamp(13.0, 36.0);
-    let cover_title_sz = (28.0 * scale).clamp(15.0, 42.0);
+    let title_sz = (24.0 * scale * heading_scale).clamp(13.0, 44.0);
+    let cover_title_sz = (28.0 * scale * heading_scale).clamp(15.0, 48.0);
     let sub_sz = (13.5 * scale).clamp(9.5, 20.0);
     let bullet_sz = (13.0 * scale).clamp(9.5, 19.0);
     let wrap_title = ((stage_w - pad_x * 2.0) / (title_sz * 0.58)).round() as usize;
@@ -2722,30 +2741,76 @@ fn render_slide_canvas(
         }
     };
 
+    let brand = &view.slides_extras.brand_kit;
     let footer_h = (28.0 * scale).clamp(20.0, 36.0);
-    let slide_footer = h_flex()
-        .w_full()
-        .h(footer_h)
-        .px(pad_x)
-        .items_center()
-        .justify_between()
-        .child(
-            h_flex()
-                .gap(5.0)
-                .items_center()
-                .child(icons::slides_color((11.0 * scale).clamp(9.0, 14.0)))
-                .child(
-                    text("OpenLark 演示文稿")
+    let footer_label = if brand.footer_text.trim().is_empty() {
+        format!("{} 演示文稿", brand.logo_text)
+    } else {
+        format!("{} · {}", brand.logo_text, brand.footer_text)
+    };
+    let page_num_str = format!("{:02} / {:02}", page_idx + 1, total_pages);
+    let slide_footer = match brand.footer_layout {
+        FooterLayoutPreset::CenterBrand => h_flex()
+            .w_full()
+            .h(footer_h)
+            .px(pad_x)
+            .items_center()
+            .justify_center()
+            .gap(12.0)
+            .child(icons::slides_color((11.0 * scale).clamp(9.0, 14.0)))
+            .child(
+                text(footer_label)
+                    .size((10.0 * scale).clamp(8.0, 12.5))
+                    .color(muted_fg),
+            )
+            .when(brand.show_page_number, |d| {
+                d.child(
+                    text(page_num_str)
                         .size((10.0 * scale).clamp(8.0, 12.5))
+                        .weight(500)
                         .color(muted_fg),
-                ),
-        )
-        .child(
-            text(format!("{:02} / {:02}", page_idx + 1, total_pages))
-                .size((10.0 * scale).clamp(8.0, 12.5))
-                .weight(500)
-                .color(muted_fg),
-        );
+                )
+            }),
+        FooterLayoutPreset::Minimal => h_flex()
+            .w_full()
+            .h(footer_h)
+            .px(pad_x)
+            .items_center()
+            .justify_end()
+            .when(brand.show_page_number, |d| {
+                d.child(
+                    text(page_num_str)
+                        .size((10.0 * scale).clamp(8.0, 12.5))
+                        .weight(500)
+                        .color(muted_fg),
+                )
+            }),
+        FooterLayoutPreset::LeftLogoRightPage => h_flex()
+            .w_full()
+            .h(footer_h)
+            .px(pad_x)
+            .items_center()
+            .justify_between()
+            .child(
+                h_flex()
+                    .gap(5.0)
+                    .items_center()
+                    .child(icons::slides_color((11.0 * scale).clamp(9.0, 14.0)))
+                    .child(
+                        text(footer_label)
+                            .size((10.0 * scale).clamp(8.0, 12.5))
+                            .color(muted_fg),
+                    ),
+            )
+            .when(brand.show_page_number, |d| {
+                d.child(
+                    text(page_num_str)
+                        .size((10.0 * scale).clamp(8.0, 12.5))
+                        .weight(500)
+                        .color(muted_fg),
+                )
+            }),
+    };
 
     let top_stripe_h = if layout == SlideLayoutKind::Cover {
         (7.0 * scale).clamp(5.0, 10.0)
@@ -2767,8 +2832,10 @@ fn render_slide_canvas(
         .overflow_hidden()
         .child(div().w_full().h(top_stripe_h).bg(accent))
         .child(content_area)
-        .child(div().w_full().h(1.0).bg(paper_border))
-        .child(slide_footer);
+        .when(brand.show_footer, |d| {
+            d.child(div().w_full().h(1.0).bg(paper_border))
+                .child(slide_footer)
+        });
 
     if !page.elements.is_empty() {
         card = card.child(render_slide_objects_overlay(
@@ -3027,6 +3094,14 @@ fn render_slide_objects_overlay(
 
     for elem in &page.elements {
         let eid = elem.id;
+        let (pres_visible, pres_emphasized) = if presenter {
+            view.slides_extras.element_presenter_state(page.id, eid)
+        } else {
+            (true, false)
+        };
+        if !pres_visible {
+            continue;
+        }
         let ex_norm = elem.x.max(0);
         let ey_norm = elem.y.max(0);
         let ew_norm = if elem.w > 0 { elem.w } else { 280 };
@@ -3166,44 +3241,55 @@ fn render_slide_objects_overlay(
             }
             tbl
         } else if elem.kind == "chart" {
+            let chart_kind = view.slides_extras.chart_kind(eid);
             let max_val = elem.bars.iter().map(|(_, v)| *v).max().unwrap_or(100).max(1) as f32;
             let bar_area_h = (ph - 44.0 * scale).clamp(24.0, 96.0);
-            let mut bars_row = h_flex()
-                .w_full()
-                .flex_1()
-                .px(10.0)
-                .pb(6.0)
-                .gap(8.0)
-                .items_end()
-                .justify_around();
-            for (lbl, val) in elem.bars.iter().take(5) {
-                let ratio = (*val as f32 / max_val).clamp(0.15, 1.0);
-                let bh = (bar_area_h * ratio).max(8.0);
-                bars_row = bars_row.child(
-                    v_flex()
-                        .flex_1()
-                        .gap(2.0)
-                        .items_center()
-                        .child(
-                            text(format!("{val}"))
-                                .size((9.0 * scale).clamp(7.5, 11.5))
-                                .weight(600)
-                                .color(el_accent),
-                        )
-                        .child(
-                            div()
-                                .w((16.0 * scale).clamp(10.0, 26.0))
-                                .h(bh)
-                                .rounded(3.0)
-                                .bg(tint_color(el_accent, 0.55 + 0.45 * ratio)),
-                        )
-                        .child(
-                            text(lbl.as_str())
-                                .size((9.0 * scale).clamp(7.5, 11.5))
-                                .color(muted_fg),
-                        ),
-                );
-            }
+            let chart_body: Div = if chart_kind == SlideChartKind::Bar {
+                let mut bars_row = h_flex()
+                    .w_full()
+                    .flex_1()
+                    .px(10.0)
+                    .pb(6.0)
+                    .gap(8.0)
+                    .items_end()
+                    .justify_around();
+                for (lbl, val) in elem.bars.iter().take(5) {
+                    let ratio = (*val as f32 / max_val).clamp(0.15, 1.0);
+                    let bh = (bar_area_h * ratio).max(8.0);
+                    bars_row = bars_row.child(
+                        v_flex()
+                            .flex_1()
+                            .gap(2.0)
+                            .items_center()
+                            .child(
+                                text(format!("{val}"))
+                                    .size((9.0 * scale).clamp(7.5, 11.5))
+                                    .weight(600)
+                                    .color(el_accent),
+                            )
+                            .child(
+                                div()
+                                    .w((16.0 * scale).clamp(10.0, 26.0))
+                                    .h(bh)
+                                    .rounded(3.0)
+                                    .bg(tint_color(el_accent, 0.55 + 0.45 * ratio)),
+                            )
+                            .child(
+                                text(lbl.as_str())
+                                    .size((9.0 * scale).clamp(7.5, 11.5))
+                                    .color(muted_fg),
+                            ),
+                    );
+                }
+                bars_row
+            } else {
+                div().w_full().flex_1().child(SlideChartPlot {
+                    kind: chart_kind,
+                    bars: elem.bars.clone(),
+                    accent: el_accent,
+                    muted: paper_border,
+                })
+            };
             let e_ch_title = entity.clone();
             let tk = target_key.clone();
             let mut title_bar = h_flex()
@@ -3211,6 +3297,8 @@ fn render_slide_objects_overlay(
                 .w_full()
                 .px(8.0)
                 .py(4.0)
+                .justify_between()
+                .items_center()
                 .bg(el_soft)
                 .when(!presenter, |d| d.cursor(CursorStyle::Text))
                 .child(
@@ -3220,6 +3308,11 @@ fn render_slide_objects_overlay(
                         .weight(700)
                         .color(el_accent)
                         .caret_color(edit_blue),
+                )
+                .child(
+                    text(chart_kind.label())
+                        .size((9.0 * scale).clamp(7.5, 11.0))
+                        .color(muted_fg),
                 );
             if !presenter {
                 title_bar = title_bar.on_click(move |_, win, app| {
@@ -3239,7 +3332,7 @@ fn render_slide_objects_overlay(
                 .shadow_md()
                 .overflow_hidden()
                 .child(title_bar)
-                .child(bars_row)
+                .child(chart_body)
         } else {
             // Free-positioned editable TextBox
             let e_tb = entity.clone();
@@ -3302,6 +3395,11 @@ fn render_slide_objects_overlay(
                     .border_1()
                     .border_color(Color::TRANSPARENT)
                     .hover(move |s| s.border_color(tint_color(edit_blue, 0.55)))
+            })
+            .when(presenter && pres_emphasized, |d| {
+                d.rounded(6.0)
+                    .border_width(2.5)
+                    .border_color(Color::rgb_u8(255, 136, 0))
             })
             .child(inner_body);
 
@@ -4219,18 +4317,135 @@ fn render_presenter_mode(
                 .child(text("退出放映").size(12.0).color(muted_text)),
         );
 
-    let slide_stage = render_slide_canvas(
-        view,
-        page,
-        page_idx,
-        total_pages,
-        layout,
-        stage_w,
-        stage_h,
-        dark,
-        true,
-        entity.clone(),
-    );
+    let active_pres_tool = view.slides_extras.presenter_tool;
+    let total_anim_steps = view.slides_extras.total_click_steps(page.id);
+    let cur_anim_step = view.slides_extras.presenter_anim_step.min(total_anim_steps);
+    let page_strokes: Vec<_> = view
+        .slides_extras
+        .ink_strokes
+        .iter()
+        .filter(|s| s.page_id == page.id)
+        .cloned()
+        .collect();
+    let e_ann_down = entity.clone();
+    let e_ann_move = entity.clone();
+    let e_ann_up = entity.clone();
+
+    let slide_stage = div()
+        .relative()
+        .w(stage_w)
+        .h(stage_h)
+        .child(render_slide_canvas(
+            view,
+            page,
+            page_idx,
+            total_pages,
+            layout,
+            stage_w,
+            stage_h,
+            dark,
+            true,
+            entity.clone(),
+        ))
+        .child(
+            div()
+                .id("slides-presenter-annotation-layer")
+                .absolute()
+                .top(0.0)
+                .left(0.0)
+                .size_full()
+                .when(active_pres_tool != PresenterTool::Pointer, |d| {
+                    d.cursor(CursorStyle::Crosshair).block_mouse()
+                })
+                .on_mouse_down(move |ev, win, app| {
+                    let tool = e_ann_down.read(app).slides_extras.presenter_tool;
+                    if tool == PresenterTool::Pointer {
+                        return false;
+                    }
+                    let rect = win
+                        .element_bounds(&ElementId::from("slides-canvas-card"))
+                        .unwrap_or(Rect::xywh(0.0, 0.0, stage_w, stage_h));
+                    let nx = ((ev.position.x - rect.origin.x) / rect.size.x.max(1.0)).clamp(0.0, 1.0);
+                    let ny = ((ev.position.y - rect.origin.y) / rect.size.y.max(1.0)).clamp(0.0, 1.0);
+                    e_ann_down.update(app, |this, tcx| {
+                        match tool {
+                            PresenterTool::Laser => this.record_presenter_laser_point(nx, ny),
+                            PresenterTool::Pen => this.begin_presenter_ink_stroke(nx, ny),
+                            PresenterTool::Pointer => {}
+                        }
+                        tcx.notify();
+                    });
+                    true
+                })
+                .on_mouse_move(move |ev, win, app| {
+                    let tool = e_ann_move.read(app).slides_extras.presenter_tool;
+                    if tool == PresenterTool::Pointer {
+                        return false;
+                    }
+                    let rect = win
+                        .element_bounds(&ElementId::from("slides-canvas-card"))
+                        .unwrap_or(Rect::xywh(0.0, 0.0, stage_w, stage_h));
+                    let nx = ((ev.position.x - rect.origin.x) / rect.size.x.max(1.0)).clamp(0.0, 1.0);
+                    let ny = ((ev.position.y - rect.origin.y) / rect.size.y.max(1.0)).clamp(0.0, 1.0);
+                    e_ann_move.update(app, |this, tcx| {
+                        match tool {
+                            PresenterTool::Laser => this.record_presenter_laser_point(nx, ny),
+                            PresenterTool::Pen => this.extend_presenter_ink_stroke(nx, ny),
+                            PresenterTool::Pointer => {}
+                        }
+                        tcx.notify();
+                    });
+                    true
+                })
+                .on_mouse_up(move |_, _, app| {
+                    e_ann_up.update(app, |this, tcx| {
+                        if this.slides_extras.active_ink_drawing {
+                            this.finish_presenter_ink_stroke();
+                            tcx.notify();
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                })
+                .child(PresenterAnnotationCanvas {
+                    laser_trail: view.slides_extras.laser_trail.clone(),
+                    strokes: page_strokes,
+                }),
+        );
+
+    let e_tool_ptr = entity.clone();
+    let e_tool_laser = entity.clone();
+    let e_tool_pen = entity.clone();
+    let e_clear_ink = entity.clone();
+    let e_anim_step = entity.clone();
+
+    let tool_pill = |id: &'static str,
+                     label: &'static str,
+                     tool: PresenterTool,
+                     ent: Entity<OpenLarkAppView>| {
+        let on = active_pres_tool == tool;
+        h_flex()
+            .id(id)
+            .h(26.0)
+            .px(8.0)
+            .items_center()
+            .rounded_full()
+            .bg(if on {
+                Color::rgba_u8(20, 86, 240, 0.42)
+            } else {
+                Color::TRANSPARENT
+            })
+            .cursor_pointer()
+            .hover(move |s| s.bg(pill_hover))
+            .on_click(move |_, _, app| {
+                ent.update(app, |this, tcx| {
+                    this.slides_extras.presenter_tool = tool;
+                    tcx.notify();
+                });
+            })
+            .child(text(label).size(11.5).weight(if on { 600 } else { 400 }).color(light_text))
+    };
 
     let floating_dock = h_flex()
         .id("slides-presenter-dock")
@@ -4244,6 +4459,51 @@ fn render_presenter_mode(
         .border_color(pill_border)
         .shadow_md()
         .block_mouse()
+        .child(tool_pill("slide-pres-tool-pointer", "指针", PresenterTool::Pointer, e_tool_ptr))
+        .child(tool_pill("slide-pres-tool-laser", "激光笔", PresenterTool::Laser, e_tool_laser))
+        .child(tool_pill("slide-pres-tool-pen", "画笔", PresenterTool::Pen, e_tool_pen))
+        .child(
+            h_flex()
+                .id("slide-pres-clear-ink")
+                .h(26.0)
+                .px(8.0)
+                .items_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(move |s| s.bg(pill_hover))
+                .on_click(move |_, _, app| {
+                    e_clear_ink.update(app, |this, tcx| {
+                        this.clear_presenter_annotations();
+                        tcx.notify();
+                    });
+                })
+                .child(text("清标注").size(11.5).color(muted_text)),
+        )
+        .when(total_anim_steps > 0, |d| {
+            d.child(div().w(1.0).h(18.0).bg(pill_border)).child(
+                h_flex()
+                    .id("slide-pres-anim-step")
+                    .h(26.0)
+                    .px(9.0)
+                    .items_center()
+                    .rounded_full()
+                    .bg(Color::rgba_u8(255, 136, 0, 0.25))
+                    .cursor_pointer()
+                    .on_click(move |_, _, app| {
+                        e_anim_step.update(app, |this, tcx| {
+                            this.presenter_step_forward(tcx);
+                            tcx.notify();
+                        });
+                    })
+                    .child(
+                        text(format!("动画 {cur_anim_step}/{total_anim_steps}"))
+                            .size(11.5)
+                            .weight(600)
+                            .color(Color::rgb_u8(255, 198, 112)),
+                    ),
+            )
+        })
+        .child(div().w(1.0).h(18.0).bg(pill_border))
         .child(
             h_flex()
                 .id("slide-prev")

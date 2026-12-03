@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod base;
+pub mod base_views;
 pub mod doc;
 pub mod doc_extras;
 pub mod drive;
@@ -9,7 +10,9 @@ pub mod overlays;
 pub mod sheet;
 pub mod sheet_extras;
 pub mod slides;
+pub mod slides_extras;
 pub mod trash;
+pub mod wb_extras;
 pub mod whiteboard;
 
 use jian_ui::prelude::*;

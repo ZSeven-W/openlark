@@ -12,6 +12,7 @@ use crate::app_view::{BoardResizeDrag, OpenLarkAppView};
 use crate::icons::{self, IconLayer, SvgIcon};
 use crate::text_wrap::hex_color;
 use crate::theme::OpenLarkTheme;
+use crate::views::wb_extras;
 
 /// Consistent world-space origin padding so seeded nodes start clear of the top-left pill
 /// and left vertical tool dock while staying 1:1 aligned between painting and hit-testing.
@@ -1593,6 +1594,9 @@ fn tool_hint_text(tool: &str, connect_from: Option<&str>) -> Option<&'static str
         "sticky" => Some("便利贴工具：点击画布任意位置放置便利贴"),
         "rect" => Some("图形工具：点击画布任意位置放置流程节点"),
         "text" => Some("文本工具：点击画布任意位置插入文本批注"),
+        "pen" => Some("自由画笔：在画布上拖动画出墨迹曲线"),
+        "highlighter" => Some("荧光笔：在画布上拖动高亮重点区域"),
+        "eraser" => Some("橡皮擦：点击或拖动擦除自由墨迹"),
         "connect" => {
             if connect_from.is_some() {
                 Some("连线工具：请点击目标节点完成连线")
@@ -1763,7 +1767,10 @@ pub fn render_whiteboard_view(
         CursorStyle::Grabbing
     } else if active_tool == "pan" {
         CursorStyle::Grab
-    } else if matches!(active_tool, "sticky" | "rect" | "text" | "connect") {
+    } else if matches!(
+        active_tool,
+        "sticky" | "rect" | "text" | "connect" | "pen" | "highlighter" | "eraser"
+    ) {
         CursorStyle::Crosshair
     } else if let Some((_, corner)) = valid_hovered_handle {
         match corner {
@@ -1778,6 +1785,10 @@ pub fn render_whiteboard_view(
     let mut canvas_theme = theme.kit;
     canvas_theme.background = canvas_bg;
 
+    let swimlanes_for_paint = view.wb_extras.swimlanes.clone();
+    let ink_for_paint = view.wb_extras.ink_strokes.clone();
+    let votes_for_paint = view.wb_extras.votes.clone();
+
     let canvas = CanvasSurface::new(
         "whiteboard-gpu-canvas",
         view.board_canvas.clone(),
@@ -1786,6 +1797,19 @@ pub fn render_whiteboard_view(
             paint_dot_grid(painter, rect, cam, grid_dot);
 
             let world_offset = BOARD_WORLD_OFFSET;
+
+            // Paint swimlane containers behind nodes
+            if !swimlanes_for_paint.is_empty() {
+                wb_extras::paint_swimlanes(
+                    painter,
+                    rect,
+                    cam,
+                    world_offset,
+                    &swimlanes_for_paint,
+                    pal.is_dark,
+                    pal.text_primary,
+                );
+            }
 
             // Compute bounding frame around active board nodes
             let mut min_x = f32::INFINITY;
@@ -1940,6 +1964,21 @@ pub fn render_whiteboard_view(
                     &pal,
                 );
             }
+
+            // Paint freehand ink strokes & brainstorm dot-vote badges on top
+            if !ink_for_paint.is_empty() {
+                wb_extras::paint_ink_strokes(painter, rect, cam, world_offset, &ink_for_paint);
+            }
+            if !votes_for_paint.is_empty() {
+                wb_extras::paint_vote_badges(
+                    painter,
+                    rect,
+                    cam,
+                    world_offset,
+                    &board_for_paint.nodes,
+                    &votes_for_paint,
+                );
+            }
         },
     )
     .theme(canvas_theme);
@@ -2020,6 +2059,16 @@ pub fn render_whiteboard_view(
                     .cloned();
 
                 match tool.as_str() {
+                    "pen" | "highlighter" => {
+                        this.wb_begin_ink_stroke(world.x, world.y, tool == "highlighter");
+                        tcx.notify();
+                        true
+                    }
+                    "eraser" => {
+                        this.wb_erase_ink_near(world.x, world.y, 18.0 / cam.zoom.max(0.25));
+                        tcx.notify();
+                        true
+                    }
                     "sticky" | "rect" | "text" => {
                         let (kind, default_label, color_hex, w, h) = match tool.as_str() {
                             "sticky" => ("sticky", "新便利贴", "#FF8800", 168.0, 108.0),
@@ -2065,8 +2114,14 @@ pub fn render_whiteboard_view(
                         true
                     }
                     _ => {
-                        // Select & drag mode
+                        // Select & drag mode (or dot-voting when brainstorm voting mode is active)
                         if let Some(node) = hit_node {
+                            if this.wb_extras.voting_active {
+                                this.wb_cast_vote(&node.id, tcx);
+                                this.select_board_node(Some(node.id.clone()), Some(win));
+                                tcx.notify();
+                                return true;
+                            }
                             let dx = world.x - node.x;
                             let dy = world.y - node.y;
                             this.select_board_node(Some(node.id.clone()), Some(win));
@@ -2104,6 +2159,11 @@ pub fn render_whiteboard_view(
             let cam = canvas_for_move.read(app).clone();
             let world = window_to_board_world(ev.position, &cam);
             e_move.update(app, |this, tcx| {
+                if this.wb_extras.active_ink_drawing {
+                    this.wb_extend_ink_stroke(world.x, world.y);
+                    tcx.notify();
+                    return true;
+                }
                 if let Some(drag) = this.board_resizing_node.clone() {
                     const MIN_W: f32 = 110.0;
                     const MIN_H: f32 = 54.0;
@@ -2225,6 +2285,11 @@ pub fn render_whiteboard_view(
             MOVE_UNDO_PUSHED.with(|f| f.set(false));
             RESIZE_UNDO_PUSHED.with(|f| f.set(false));
             e_up.update(app, |this, tcx| {
+                if this.wb_extras.active_ink_drawing {
+                    this.wb_finish_ink_stroke();
+                    tcx.notify();
+                    return true;
+                }
                 if this.board_resizing_node.take().is_some() {
                     if this.selected_board_node_id.is_some() {
                         win.focus(&this.board_edit_focus);
@@ -2619,6 +2684,9 @@ pub fn render_whiteboard_view(
     let e_shape = entity.clone();
     let e_conn = entity.clone();
     let e_text = entity.clone();
+    let e_pen = entity.clone();
+    let e_hl = entity.clone();
+    let e_eraser = entity.clone();
     let e_quick_add = entity.clone();
     let e_mind_dock = entity.clone();
     let e_mmd = entity.clone();
@@ -2724,6 +2792,45 @@ pub fn render_whiteboard_view(
                     this.board_connect_from_id = None;
                     this.board_hovered_handle = None;
                     this.board_hovered_node = None;
+                    tcx.notify();
+                });
+            }),
+        ))
+        .child(dock_btn(
+            "board-tool-pen",
+            "自由画笔工具",
+            active_tool == "pen",
+            icons::edit(16.0, dock_icon_color(active_tool == "pen")),
+            Box::new(move |_, _, app| {
+                e_pen.update(app, |this, tcx| {
+                    this.board_active_tool = "pen".to_string();
+                    this.board_connect_from_id = None;
+                    tcx.notify();
+                });
+            }),
+        ))
+        .child(dock_btn(
+            "board-tool-highlighter",
+            "荧光笔工具",
+            active_tool == "highlighter",
+            icons::sparkles(15.5, dock_icon_color(active_tool == "highlighter")),
+            Box::new(move |_, _, app| {
+                e_hl.update(app, |this, tcx| {
+                    this.board_active_tool = "highlighter".to_string();
+                    this.board_connect_from_id = None;
+                    tcx.notify();
+                });
+            }),
+        ))
+        .child(dock_btn(
+            "board-tool-eraser",
+            "墨迹橡皮擦",
+            active_tool == "eraser",
+            icons::close(15.0, dock_icon_color(active_tool == "eraser")),
+            Box::new(move |_, _, app| {
+                e_eraser.update(app, |this, tcx| {
+                    this.board_active_tool = "eraser".to_string();
+                    this.board_connect_from_id = None;
                     tcx.notify();
                 });
             }),
@@ -2945,6 +3052,45 @@ pub fn render_whiteboard_view(
         );
 
     // ── Canvas Viewport with Interaction Layer & Floating Overlays ─────────────────
+    let extras_top_bar = wb_extras::render_wb_extras_top_bar(
+        view,
+        float_bg,
+        float_border,
+        theme,
+        entity.clone(),
+    );
+    let timer_bar = wb_extras::render_timer_bar(
+        view,
+        float_bg,
+        float_border,
+        theme,
+        entity.clone(),
+    );
+    let export_preview = wb_extras::render_export_preview_card(
+        view,
+        float_bg,
+        float_border,
+        theme,
+        entity.clone(),
+    );
+    let minimap_overlay = if !is_compact && view.wb_extras.minimap_visible {
+        Some(wb_extras::render_minimap_overlay(
+            view,
+            &board,
+            BOARD_WORLD_OFFSET,
+            profile.viewport_width.max(640.0),
+            profile.viewport_height.max(480.0),
+            float_bg,
+            float_border,
+            is_dark,
+            theme,
+            entity.clone(),
+            cx,
+        ))
+    } else {
+        None
+    };
+
     let canvas_stage = div()
         .id("whiteboard-stage")
         .relative()
@@ -2955,9 +3101,13 @@ pub fn render_whiteboard_view(
         .child(div().size_full().child(canvas))
         .child(interaction_layer)
         .child(title_pill)
+        .when(!is_compact, |d| d.child(extras_top_bar))
+        .when_some(timer_bar, |d, bar| d.child(bar))
+        .when_some(export_preview, |d, card| d.child(card))
         .when_some(selected_inspector, |d, bar| d.child(bar))
         .child(left_tool_dock)
         .when_some(tool_hint_pill, |d, pill| d.child(pill))
+        .when_some(minimap_overlay, |d, mm| d.child(mm))
         .child(zoom_pill);
 
     // ── 8. Collapsible Right Mermaid Source Drawer (300px) ─────────────────────────
@@ -3034,6 +3184,17 @@ pub fn render_whiteboard_view(
             })
         })
         .child(canvas_stage);
+
+    if let Some(outline_drawer) = wb_extras::render_outline_drawer(
+        view,
+        &board,
+        drawer_bg,
+        float_border,
+        theme,
+        entity.clone(),
+    ) {
+        root = root.child(outline_drawer);
+    }
 
     if view.show_board_mermaid {
         let mermaid_src = format_mermaid_source(&board, mindmap_mode);
