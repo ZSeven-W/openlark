@@ -663,7 +663,7 @@ async fn handle_oidc_callback(
             .send()
             .await
             .ok()
-            .and_then(|r| if r.status().is_success() { Some(r) } else { None })
+            .filter(|r| r.status().is_success())
             .map(|r| async move { r.json::<Value>().await.ok() })
     } else {
         None

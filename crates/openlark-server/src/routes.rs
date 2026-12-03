@@ -389,6 +389,7 @@ pub(crate) struct AuthContext {
     pub(crate) session_hash: Option<String>,
 }
 
+#[allow(clippy::result_large_err)]
 pub(crate) async fn require_auth_public(
     state: &AppState,
     headers: &HeaderMap,
@@ -482,6 +483,7 @@ fn pat_allows_method(scopes: &[String], method: &str) -> bool {
     scopes.iter().any(|s| s == "write")
 }
 
+#[allow(clippy::result_large_err)]
 async fn require_auth(
     state: &AppState,
     headers: &HeaderMap,
