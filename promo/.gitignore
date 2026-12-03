@@ -1,0 +1,9 @@
+*.mp4
+*.mp3
+*.wav
+*.ppm
+blender/
+blender_frames/
+segments/
+ui_captures/
+preview/
