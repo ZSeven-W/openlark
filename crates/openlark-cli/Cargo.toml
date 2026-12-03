@@ -1,0 +1,27 @@
+[package]
+name = "openlark-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "openlark"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+openlark-collab.workspace = true
+openlark-core = { workspace = true, features = ["native-http"] }
+openlark-ooxml.workspace = true
+openlark-server.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+urlencoding.workspace = true
+
+[dev-dependencies]
+reqwest.workspace = true

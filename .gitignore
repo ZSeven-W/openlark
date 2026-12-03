@@ -8,5 +8,5 @@ target/
 *.db-wal
 *.db-shm
 mobile/ios/build/
-mobile/ios/JiangeiOS.xcodeproj/
+mobile/ios/OpenLarkiOS.xcodeproj/
 /data

@@ -1,0 +1,14 @@
+apiVersion: v2
+name: openlark
+description: Production Helm chart for OpenLark collaborative docs, bases, sheets, slides, and wiki platform
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - openlark
+  - collaborative-docs
+  - knowledge-base
+  - spreadsheet
+  - wiki
+maintainers:
+  - name: OpenLark Maintainers

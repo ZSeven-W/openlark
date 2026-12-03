@@ -28,15 +28,15 @@ jobs:
 
       - name: Test headless crates (collab, ooxml, core, server, cli)
         run: |
-          cargo test -p jiange-collab -p jiange-ooxml -p jiange-server -p jiange-cli
-          cargo test -p jiange-core
-          cargo test -p jiange-core --features native-http
+          cargo test -p openlark-collab -p openlark-ooxml -p openlark-server -p openlark-cli
+          cargo test -p openlark-core
+          cargo test -p openlark-core --features native-http
 
       - name: Check wasm32-unknown-unknown compatibility
-        run: cargo check -p jiange-collab -p jiange-ooxml -p jiange-core --target wasm32-unknown-unknown
+        run: cargo check -p openlark-collab -p openlark-ooxml -p openlark-core --target wasm32-unknown-unknown
 
       - name: Clippy (-D warnings)
-        run: cargo clippy -p jiange-collab -p jiange-ooxml -p jiange-core -p jiange-server -p jiange-cli --all-targets -- -D warnings
+        run: cargo clippy -p openlark-collab -p openlark-ooxml -p openlark-core -p openlark-server -p openlark-cli --all-targets -- -D warnings
 
       - name: Run CLI benchmark SLAs
-        run: cargo run -p jiange-cli -- bench
+        run: cargo run -p openlark-cli -- bench

@@ -1,32 +1,32 @@
-# Multi-stage build for pure-Rust Jiange Server + CLI (embedded SQLite WAL)
+# Multi-stage build for pure-Rust OpenLark Server + CLI (embedded SQLite WAL)
 FROM --platform=$BUILDPLATFORM rust:1.86-bookworm AS builder
 WORKDIR /src
 
 COPY Cargo.toml Cargo.lock ./
-COPY crates/jiange-collab crates/jiange-collab
-COPY crates/jiange-ooxml crates/jiange-ooxml
-COPY crates/jiange-core crates/jiange-core
-COPY crates/jiange-server crates/jiange-server
-COPY crates/jiange-cli crates/jiange-cli
+COPY crates/openlark-collab crates/openlark-collab
+COPY crates/openlark-ooxml crates/openlark-ooxml
+COPY crates/openlark-core crates/openlark-core
+COPY crates/openlark-server crates/openlark-server
+COPY crates/openlark-cli crates/openlark-cli
 
-RUN sed -i '/"crates\/jiange-ui"/d; /"crates\/jiange-desktop"/d; /"crates\/jiange-hosts"/d; /^jian-/d; /^jiange-ui =/d' Cargo.toml \
- && cargo build --release -p jiange-server -p jiange-cli
+RUN sed -i '/"crates\/openlark-ui"/d; /"crates\/openlark-desktop"/d; /"crates\/openlark-hosts"/d; /^jian-/d; /^openlark-ui =/d' Cargo.toml \
+ && cargo build --release -p openlark-server -p openlark-cli
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 1000 --home-dir /data --no-create-home jiange
+ && useradd --system --uid 1000 --home-dir /data --no-create-home openlark
 
-COPY --from=builder /src/target/release/jiange-server /usr/local/bin/jiange-server
-COPY --from=builder /src/target/release/jiange /usr/local/bin/jiange
+COPY --from=builder /src/target/release/openlark-server /usr/local/bin/openlark-server
+COPY --from=builder /src/target/release/openlark /usr/local/bin/openlark
 COPY docker-entrypoint.sh /docker-entrypoint.sh
-RUN chmod 0755 /usr/local/bin/jiange-server /usr/local/bin/jiange /docker-entrypoint.sh \
+RUN chmod 0755 /usr/local/bin/openlark-server /usr/local/bin/openlark /docker-entrypoint.sh \
  && mkdir -p /data/blobs \
- && chown -R jiange:jiange /data
+ && chown -R openlark:openlark /data
 
-USER jiange
-ENV JIANGE_SECURE_COOKIES=true \
-    JIANGE_DATA_DIR=/data \
+USER openlark
+ENV OPENLARK_SECURE_COOKIES=true \
+    OPENLARK_DATA_DIR=/data \
     PORT=8080
 VOLUME ["/data"]
 EXPOSE 8080

@@ -1,21 +1,21 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/jiange-collab",
-    "crates/jiange-ooxml",
-    "crates/jiange-core",
-    "crates/jiange-server",
-    "crates/jiange-cli",
-    "crates/jiange-ui",
-    "crates/jiange-desktop",
-    "crates/jiange-hosts",
+    "crates/openlark-collab",
+    "crates/openlark-ooxml",
+    "crates/openlark-core",
+    "crates/openlark-server",
+    "crates/openlark-cli",
+    "crates/openlark-ui",
+    "crates/openlark-desktop",
+    "crates/openlark-hosts",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-authors = ["Jiange Contributors"]
+authors = ["OpenLark Contributors"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -61,11 +61,11 @@ jian-widgets = { path = "../jian/crates/jian-widgets" }
 jian-core = { path = "../jian/crates/jian-core" }
 jian-a11y = { path = "../jian/crates/jian-a11y" }
 
-jiange-collab = { path = "crates/jiange-collab" }
-jiange-ooxml = { path = "crates/jiange-ooxml" }
-jiange-core = { path = "crates/jiange-core" }
-jiange-server = { path = "crates/jiange-server" }
-jiange-ui = { path = "crates/jiange-ui" }
+openlark-collab = { path = "crates/openlark-collab" }
+openlark-ooxml = { path = "crates/openlark-ooxml" }
+openlark-core = { path = "crates/openlark-core" }
+openlark-server = { path = "crates/openlark-server" }
+openlark-ui = { path = "crates/openlark-ui" }
 
 [profile.dev.package."*"]
 opt-level = 2

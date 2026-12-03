@@ -1,10 +1,10 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: jiange
-  namespace: jiange
+  name: openlark
+  namespace: openlark
   labels:
-    app.kubernetes.io/name: jiange
+    app.kubernetes.io/name: openlark
   annotations:
     nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
@@ -14,17 +14,17 @@ metadata:
 spec:
   ingressClassName: nginx
   rules:
-    - host: jiange.example.com
+    - host: openlark.example.com
       http:
         paths:
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: jiange
+                name: openlark
                 port:
                   name: http
   tls:
-    - secretName: jiange-tls
+    - secretName: openlark-tls
       hosts:
-        - jiange.example.com
+        - openlark.example.com

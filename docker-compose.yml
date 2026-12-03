@@ -3,16 +3,16 @@ services:
     build: .
     environment:
       PORT: "8080"
-      JIANGE_ADDR: "0.0.0.0:8080"
-      JIANGE_DATA_DIR: "/data"
-      JIANGE_SECURE_COOKIES: "false"
+      OPENLARK_ADDR: "0.0.0.0:8080"
+      OPENLARK_DATA_DIR: "/data"
+      OPENLARK_SECURE_COOKIES: "false"
     ports: ["8080:8080"]
-    volumes: [jiange_data:/data]
+    volumes: [openlark_data:/data]
     healthcheck:
-      test: ["CMD-SHELL", "jiange remote --server http://127.0.0.1:8080 health || exit 1"]
+      test: ["CMD-SHELL", "openlark remote --server http://127.0.0.1:8080 health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 6
 
 volumes:
-  jiange_data:
+  openlark_data:

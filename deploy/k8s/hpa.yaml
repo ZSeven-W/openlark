@@ -1,15 +1,15 @@
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: jiange
-  namespace: jiange
+  name: openlark
+  namespace: openlark
   labels:
-    app.kubernetes.io/name: jiange
+    app.kubernetes.io/name: openlark
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: jiange
+    name: openlark
   minReplicas: 2
   maxReplicas: 10
   metrics:

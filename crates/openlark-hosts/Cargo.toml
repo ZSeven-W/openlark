@@ -1,0 +1,31 @@
+[package]
+name = "openlark-hosts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[dependencies]
+jian-gpu.workspace = true
+jian-kit.workspace = true
+jian-platform.workspace = true
+jian-ui.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+openlark-core = { workspace = true, features = ["native-http"] }
+openlark-ui = { workspace = true, features = ["native-http"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+openlark-core.workspace = true
+openlark-ui.workspace = true
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { version = "0.3", features = [
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
+    "Window",
+] }

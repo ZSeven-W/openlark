@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>Jiange 云文档 · Pure-Rust WebGPU / WebGL2</title>
+    <title>OpenLark 云文档 · Pure-Rust WebGPU / WebGL2</title>
     <style>
       html,
       body {
@@ -17,7 +17,7 @@
         overflow: hidden;
         background: #ffffff;
       }
-      #jiange-canvas {
+      #openlark-canvas {
         display: block;
         width: 100vw;
         height: 100vh;
@@ -26,15 +26,15 @@
     </style>
   </head>
   <body>
-    <canvas id="jiange-canvas"></canvas>
+    <canvas id="openlark-canvas"></canvas>
     <script type="module">
-      import init, { start_jiange_web } from "./pkg/jiange_hosts.js";
+      import init, { start_openlark_web } from "./pkg/openlark_hosts.js";
 
       async function boot() {
         await init();
         const serverUrl = new URLSearchParams(window.location.search).get("server");
-        const host = await start_jiange_web("jiange-canvas", serverUrl);
-        const canvas = document.getElementById("jiange-canvas");
+        const host = await start_openlark_web("openlark-canvas", serverUrl);
+        const canvas = document.getElementById("openlark-canvas");
 
         const syncSize = () => {
           host.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
@@ -65,7 +65,7 @@
         });
       }
 
-      boot().catch((err) => console.error("Jiange WASM boot failed:", err));
+      boot().catch((err) => console.error("OpenLark WASM boot failed:", err));
     </script>
   </body>
 </html>

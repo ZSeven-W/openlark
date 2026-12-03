@@ -1,7 +1,7 @@
-name: JiangeiOS
+name: OpenLarkiOS
 
 options:
-  bundleIdPrefix: dev.jiange
+  bundleIdPrefix: dev.openlark
   deploymentTarget:
     iOS: "15.0"
 
@@ -11,31 +11,31 @@ settings:
     CLANG_CXX_LANGUAGE_STANDARD: c++17
 
 targets:
-  JiangeiOS:
+  OpenLarkiOS:
     type: application
     platform: iOS
     deploymentTarget: "15.0"
     sources:
-      - path: JiangeApp.swift
-      - path: JiangeMetalView.swift
+      - path: OpenLarkApp.swift
+      - path: OpenLarkMetalView.swift
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.jiange.ios
-        PRODUCT_NAME: JiangeiOS
+        PRODUCT_BUNDLE_IDENTIFIER: dev.openlark.ios
+        PRODUCT_NAME: OpenLarkiOS
         IPHONEOS_DEPLOYMENT_TARGET: "15.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: 笺格
+        INFOPLIST_KEY_CFBundleDisplayName: OpenLark
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         "INFOPLIST_KEY_UISupportedInterfaceOrientations~ipad": "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/JiangeiOS-Bridging-Header.h"
+        SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/OpenLarkiOS-Bridging-Header.h"
         HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../include"
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/../../target/aarch64-apple-ios/release"
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/../../target/aarch64-apple-ios-sim/release"
-        "OTHER_LDFLAGS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/../../target/aarch64-apple-ios/release/libjiange_hosts.a -lc++"
-        "OTHER_LDFLAGS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/../../target/aarch64-apple-ios-sim/release/libjiange_hosts.a -lc++"
+        "OTHER_LDFLAGS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/../../target/aarch64-apple-ios/release/libopenlark_hosts.a -lc++"
+        "OTHER_LDFLAGS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/../../target/aarch64-apple-ios-sim/release/libopenlark_hosts.a -lc++"
         CODE_SIGNING_ALLOWED: "NO"
         CODE_SIGNING_REQUIRED: "NO"
       configs:

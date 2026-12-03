@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "openlark.fullname" . }}
+  labels:
+    {{- include "openlark.labels" . | nindent 4 }}
+data:
+  OPENLARK_ADDR: {{ .Values.config.addr | quote }}
+  OPENLARK_SESSION_TTL: {{ .Values.config.sessionTTL | quote }}
+  OPENLARK_SECURE_COOKIES: {{ ternary "true" "false" .Values.config.secureCookies | quote }}
+  OPENLARK_AUTO_VERSION_EVERY: {{ .Values.config.autoVersionEvery | quote }}
+  OPENLARK_ENABLE_CONDITIONAL_CANCEL: {{ ternary "true" "false" .Values.config.enableConditionalCancel | quote }}
+  {{- if .Values.config.allowedOrigins }}
+  OPENLARK_ALLOWED_ORIGINS: {{ .Values.config.allowedOrigins | quote }}
+  {{- end }}
+  {{- if .Values.config.linkPreviewAllowCidrs }}
+  OPENLARK_LINK_PREVIEW_ALLOW_CIDRS: {{ .Values.config.linkPreviewAllowCidrs | quote }}
+  {{- end }}
+  {{- if .Values.config.blobDir }}
+  OPENLARK_BLOB_DIR: {{ .Values.config.blobDir | quote }}
+  {{- end }}
+  {{- if .Values.config.aiEmbeddingModel }}
+  OPENLARK_AI_EMBEDDING_MODEL: {{ .Values.config.aiEmbeddingModel | quote }}
+  {{- end }}
+  {{- if .Values.config.ocr }}
+  {{- if .Values.config.ocr.url }}
+  OPENLARK_OCR_URL: {{ .Values.config.ocr.url | quote }}
+  {{- end }}
+  {{- if .Values.config.ocr.mode }}
+  OPENLARK_OCR_MODE: {{ .Values.config.ocr.mode | quote }}
+  {{- end }}
+  {{- if .Values.config.ocr.model }}
+  OPENLARK_OCR_MODEL: {{ .Values.config.ocr.model | quote }}
+  {{- end }}
+  {{- if .Values.config.ocr.timeoutSeconds }}
+  OPENLARK_OCR_TIMEOUT_SECONDS: {{ .Values.config.ocr.timeoutSeconds | quote }}
+  {{- end }}
+  {{- if .Values.config.ocr.tesseract }}
+  OPENLARK_OCR_TESSERACT: {{ .Values.config.ocr.tesseract | quote }}
+  {{- end }}
+  {{- end }}
+  {{- if .Values.config.s3.endpoint }}
+  OPENLARK_S3_ENDPOINT: {{ .Values.config.s3.endpoint | quote }}
+  OPENLARK_S3_BUCKET: {{ .Values.config.s3.bucket | quote }}
+  {{- end }}

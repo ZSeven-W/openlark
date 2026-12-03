@@ -1,10 +1,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: jiange
-  namespace: jiange
+  name: openlark
+  namespace: openlark
   labels:
-    app.kubernetes.io/name: jiange
+    app.kubernetes.io/name: openlark
 spec:
   replicas: 2
   strategy:
@@ -14,11 +14,11 @@ spec:
       maxSurge: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: jiange
+      app.kubernetes.io/name: openlark
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: jiange
+        app.kubernetes.io/name: openlark
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/path: "/metrics"
@@ -33,51 +33,51 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: jiange
-          image: ghcr.io/zseven-w/jiange:latest
+        - name: openlark
+          image: ghcr.io/zseven-w/openlark:latest
           imagePullPolicy: IfNotPresent
           command:
-            - /usr/local/bin/jiange
+            - /usr/local/bin/openlark
           ports:
             - name: http
               containerPort: 8080
               protocol: TCP
           envFrom:
             - configMapRef:
-                name: jiange-config
+                name: openlark-config
           env:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: jiange-secrets
+                  name: openlark-secrets
                   key: database-url
-            - name: JIANGE_DATABASE_URL
+            - name: OPENLARK_DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: jiange-secrets
+                  name: openlark-secrets
                   key: database-url
-            - name: JIANGE_SECRET_KEY
+            - name: OPENLARK_SECRET_KEY
               valueFrom:
                 secretKeyRef:
-                  name: jiange-secrets
+                  name: openlark-secrets
                   key: secret-key
                   optional: true
-            - name: JIANGE_S3_ACCESS_KEY
+            - name: OPENLARK_S3_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
-                  name: jiange-secrets
+                  name: openlark-secrets
                   key: s3-access-key
                   optional: true
-            - name: JIANGE_S3_SECRET_KEY
+            - name: OPENLARK_S3_SECRET_KEY
               valueFrom:
                 secretKeyRef:
-                  name: jiange-secrets
+                  name: openlark-secrets
                   key: s3-secret-key
                   optional: true
-            - name: JIANGE_METRICS_TOKEN
+            - name: OPENLARK_METRICS_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: jiange-secrets
+                  name: openlark-secrets
                   key: metrics-token
                   optional: true
           securityContext:
@@ -130,5 +130,5 @@ spec:
               podAffinityTerm:
                 labelSelector:
                   matchLabels:
-                    app.kubernetes.io/name: jiange
+                    app.kubernetes.io/name: openlark
                 topologyKey: kubernetes.io/hostname

@@ -1,0 +1,25 @@
+[package]
+name = "openlark-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+native-http = ["openlark-core/native-http"]
+
+[dependencies]
+jian-a11y.workspace = true
+jian-kit.workspace = true
+jian-platform.workspace = true
+jian-ui.workspace = true
+jian-widgets.workspace = true
+openlark-collab.workspace = true
+openlark-ooxml.workspace = true
+openlark-core.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+axum.workspace = true
+openlark-server.workspace = true
+tokio.workspace = true
