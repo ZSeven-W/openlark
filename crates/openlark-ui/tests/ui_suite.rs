@@ -314,7 +314,7 @@ fn block_editor_slash_menu_and_operations() {
     use openlark_ui::block_editor::{slash_menu_items, BlockKind};
     use jian_ui::Modifiers;
 
-    assert_eq!(slash_menu_items("").len(), 11);
+    assert_eq!(slash_menu_items("").len(), 25);
     let h2_items = slash_menu_items("h2");
     assert!(h2_items.iter().any(|i| i.kind == BlockKind::Heading2));
     let todo_items = slash_menu_items("todo");

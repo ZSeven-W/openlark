@@ -314,6 +314,8 @@ pub struct OpenLarkAppView {
     pub board_canvas: Entity<CanvasSurfaceState>,
     pub slides_canvas: Entity<CanvasSurfaceState>,
     pub toasts: Entity<ToastStackState>,
+    pub doc_extras: crate::views::doc_extras::DocExtrasState,
+    pub sheet_extras: crate::views::sheet_extras::SheetExtrasState,
 }
 
 impl OpenLarkAppView {
@@ -576,6 +578,8 @@ impl OpenLarkAppView {
                 board_canvas,
                 slides_canvas,
                 toasts,
+                doc_extras: Default::default(),
+                sheet_extras: Default::default(),
             };
             if view.server_connected {
                 view.start_or_switch_sync();

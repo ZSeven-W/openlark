@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use jian_kit::prelude::*;
 use jian_kit::{parse_inline_spans, InlineSpan};
 use jian_ui::prelude::*;
@@ -5,11 +7,12 @@ use jian_ui::prelude::*;
 use openlark_core::responsive::{LayoutMode, LayoutProfile};
 
 use crate::app_view::OpenLarkAppView;
-use crate::block_editor::{slash_menu_items, BlockKind, CalloutTone, DocBlock};
+use crate::block_editor::{all_slash_menu_items, BlockKind, CalloutTone, DocBlock};
 use crate::caret_text::CaretTextLine;
 use crate::icons;
 use crate::text_wrap::wrapped_text;
 use crate::theme::OpenLarkTheme;
+use crate::views::doc_extras::{self, RemoteDocCursor};
 
 struct CoverPreset {
     bg: Color,
@@ -138,12 +141,37 @@ pub fn render_doc_view(
             .child(render_comments_pane(view, theme, &comments, entity.clone()));
     }
 
+    // Optional right Cloud Docs extras drawer (History/Diff, Track Changes, Backlinks, Offline Drafts)
+    if let Some(extra_pane) = doc_extras::render_doc_extra_side_panel(view, theme, entity.clone()) {
+        workspace_row = workspace_row
+            .child(div().w(1.0).h_full().bg(theme.kit.border))
+            .child(extra_pane);
+    }
+
     let mut root = v_flex()
         .id("doc-view")
         .size_full()
         .bg(theme.canvas_bg)
         .child(format_bar)
         .child(div().w_full().h(1.0).bg(theme.kit.border));
+
+    if !compact {
+        root = root
+            .child(doc_extras::render_doc_extras_toolbar(
+                view,
+                theme,
+                entity.clone(),
+            ))
+            .child(div().w_full().h(1.0).bg(theme.kit.border));
+    }
+
+    if view.doc_extras.find_bar_open {
+        root = root.child(doc_extras::render_doc_find_replace_bar(
+            view,
+            theme,
+            entity.clone(),
+        ));
+    }
 
     // Lock status banner matching `apps/web/src/pages/doc-page.tsx`
     if view.doc_locked {
@@ -1056,7 +1084,29 @@ fn render_document_canvas(
     page = page
         .child(page_meta_controls)
         .child(title_box)
-        .child(author_line);
+        .child(author_line)
+        .child(doc_extras::render_doc_reactions_bar(
+            view,
+            compact,
+            theme,
+            entity.clone(),
+        ));
+
+    if view.doc_extras.watermark_enabled {
+        page = page.child(doc_extras::render_doc_watermark_overlay(view, dark));
+    }
+
+    let remote_cursors = view.active_doc_remote_cursors();
+    let find_match_blocks: HashSet<u64> = if view.doc_extras.find_bar_open
+        && !view.doc_extras.find_query.is_empty()
+    {
+        view.compute_doc_find_matches()
+            .into_iter()
+            .map(|m| m.block_id)
+            .collect()
+    } else {
+        HashSet::new()
+    };
 
     // WYSIWYG Block List
     let mut blocks_col = v_flex().id("doc-blocks-stack").w_full().gap(4.0);
@@ -1072,6 +1122,7 @@ fn render_document_canvas(
         let is_active = is_focused || view.active_block_id == Some(block.id);
         let is_sole_empty =
             view.doc_blocks.len() == 1 && block.kind == BlockKind::Paragraph && block.text.is_empty();
+        let is_find_hit = find_match_blocks.contains(&block.id);
 
         blocks_col = blocks_col.child(render_block_row(
             view,
@@ -1081,6 +1132,8 @@ fn render_document_canvas(
             is_focused,
             is_active,
             is_sole_empty,
+            is_find_hit,
+            &remote_cursors,
             compact,
             wrap_units,
             content_w,
@@ -1130,6 +1183,8 @@ fn render_block_row(
     is_focused: bool,
     is_active: bool,
     is_sole_empty: bool,
+    is_find_hit: bool,
+    remote_cursors: &[RemoteDocCursor],
     compact: bool,
     wrap_units: usize,
     content_w: f32,
@@ -1479,12 +1534,39 @@ fn render_block_row(
                         theme.kit.border
                     }),
             ),
+        kind if kind.is_rich() => doc_extras::render_rich_block(
+            view,
+            block,
+            idx,
+            is_active,
+            dark,
+            theme,
+            entity.clone(),
+        ),
+        _ => div(),
     };
+
+    let mut surface_content = v_flex().w_full();
+    if let Some(cursors_bar) = doc_extras::render_block_remote_cursors(remote_cursors, idx, theme) {
+        surface_content = surface_content.child(cursors_bar);
+    }
+    surface_content = surface_content.child(body_el);
+    if let Some(sug_bar) =
+        doc_extras::render_block_inline_suggestions(view, bid, theme, entity.clone())
+    {
+        surface_content = surface_content.child(sug_bar);
+    }
 
     let block_surface = div()
         .id(("doc-blk-body", idx))
         .flex_1()
         .rounded(4.0)
+        .when(is_find_hit, |d| {
+            d.bg(Color::rgba_u8(255, 200, 50, 0.22))
+                .border_1()
+                .border_color(Color::rgb_u8(255, 160, 0))
+                .px(4.0)
+        })
         .cursor(if view.doc_locked {
             CursorStyle::Default
         } else if block.kind == BlockKind::Divider {
@@ -1519,7 +1601,7 @@ fn render_block_row(
                 }
             })
         })
-        .child(body_el);
+        .child(surface_content);
 
     row.child(block_surface)
 }
@@ -1632,9 +1714,9 @@ fn render_slash_menu_portal(
     entity: Entity<OpenLarkAppView>,
 ) -> Deferred {
     let query = block.slash_query().unwrap_or("");
-    let items = slash_menu_items(query);
+    let items = all_slash_menu_items(query);
     let bid = block.id;
-    let menu_w = 244.0_f32;
+    let menu_w = 256.0_f32;
 
     let mut group_count = 0usize;
     let mut prev_group = "";
@@ -1648,8 +1730,8 @@ fn render_slash_menu_portal(
     let menu_h = if items.is_empty() {
         48.0
     } else {
-        // py(5)*2 + border(2) + groups*18 + items*28 + small cushion
-        12.0 + (group_count as f32) * 18.0 + (items.len() as f32) * 28.0 + 4.0
+        // py(5)*2 + border(2) + groups*18 + items*28 + small cushion, capped for viewport
+        (12.0 + (group_count as f32) * 18.0 + (items.len() as f32) * 28.0 + 4.0).min(460.0)
     };
 
     let mut menu = v_flex()
@@ -1703,7 +1785,7 @@ fn render_slash_menu_portal(
                     .when(!selected, |d| d.hover(|s| s.bg(theme.hover_bg)))
                     .on_click(move |_, win, app| {
                         e_pick.update(app, |this, tcx| {
-                            this.apply_slash_command(bid, kind, Some(win), tcx);
+                            this.apply_rich_slash_command(bid, kind, Some(win), tcx);
                             tcx.notify();
                         });
                     })
@@ -2100,6 +2182,24 @@ fn block_kind_icon(
         BlockKind::Quote => icons::quote(size, color).into_any_element(),
         BlockKind::Code => icons::code(size, color).into_any_element(),
         BlockKind::Divider => icons::divider(size, color).into_any_element(),
+        BlockKind::CollabTable => icons::grid_view(size, color).into_any_element(),
+        BlockKind::Columns => icons::list_view(size, color).into_any_element(),
+        BlockKind::Math => text("∑")
+            .size((size * 0.92).max(11.0))
+            .weight(700)
+            .color(color)
+            .into_any_element(),
+        BlockKind::Mermaid => icons::whiteboard_color(size).into_any_element(),
+        BlockKind::Image => icons::image_cover(size, color).into_any_element(),
+        BlockKind::Audio => icons::play(size, color).into_any_element(),
+        BlockKind::Video => icons::play(size, theme.kit.accent).into_any_element(),
+        BlockKind::FileAttachment => icons::doc_color(size).into_any_element(),
+        BlockKind::Poll => icons::check(size, color).into_any_element(),
+        BlockKind::Countdown => icons::clock(size, color).into_any_element(),
+        BlockKind::Tabs => icons::grid_view(size, color).into_any_element(),
+        BlockKind::SyncedBlock => icons::copy(size, theme.kit.destructive).into_any_element(),
+        BlockKind::LinkPreview => icons::link(size, color).into_any_element(),
+        BlockKind::SubpageToc => icons::outline(size, color).into_any_element(),
     }
 }
 

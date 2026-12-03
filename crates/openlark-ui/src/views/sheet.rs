@@ -11,6 +11,7 @@ use crate::app_view::OpenLarkAppView;
 use crate::caret_text::CaretTextLine;
 use crate::icons;
 use crate::theme::OpenLarkTheme;
+use crate::views::sheet_extras;
 
 const MIN_VISIBLE_COLS: usize = 14;
 const MIN_VISIBLE_ROWS: usize = 26;
@@ -92,8 +93,9 @@ fn apply_formula_bar_with_undo(
         if this.sheet_undo_stack.len() >= 80 {
             this.sheet_undo_stack.remove(0);
         }
-        this.sheet_undo_stack.push((tab_idx, r, c, old_raw));
+        this.sheet_undo_stack.push((tab_idx, r, c, old_raw.clone()));
         this.sheet_redo_stack.clear();
+        this.record_sheet_cell_history(tab_idx, r, c, old_raw, raw.to_string());
     }
     this.sheet_editing_cell = None;
     this.apply_sheet_formula(raw, tcx);
@@ -838,10 +840,29 @@ fn render_formula_bar(
                             tcx.notify();
                         });
                         true
+                    } else if ev.keystroke.key == "tab" {
+                        let raw = formula_state_enter.read(app).value().to_string();
+                        let matches = sheet_extras::match_formula_autocomplete(&raw, 7);
+                        if !matches.is_empty() {
+                            let chosen = matches[0].name;
+                            let next_val = sheet_extras::apply_formula_autocomplete(&raw, chosen);
+                            formula_state_enter.update(app, |inp, icx| {
+                                inp.set_value(next_val);
+                                icx.notify();
+                            });
+                            e_enter.update(app, |this, tcx| {
+                                this.sheet_extras.autocomplete_idx = 0;
+                                tcx.notify();
+                            });
+                            true
+                        } else {
+                            false
+                        }
                     } else if ev.keystroke.key == "escape" {
                         e_enter.update(app, |this, tcx| {
                             let (r, c) = this.selected_cell;
                             this.sheet_editing_cell = None;
+                            this.sheet_extras.autocomplete_dismissed = true;
                             this.select_sheet_cell(r, c, false, Some(win), tcx);
                             tcx.notify();
                         });
@@ -979,55 +1000,133 @@ fn render_grid(
                 .child(div().w(8.0).h(8.0).rounded(1.0).bg(grid_line)),
         );
 
-    for c in 0..total_cols {
+    let visible_cols: Vec<usize> = (0..total_cols)
+        .filter(|&c| {
+            !view
+                .sheet_extras
+                .col_groups
+                .iter()
+                .any(|g| g.collapsed && c > g.start && c <= g.end)
+        })
+        .collect();
+    let visible_rows = sheet_extras::compute_visible_rows(ws, total_rows, &view.sheet_extras);
+    let remote_selections = view.active_sheet_remote_selections();
+
+    for &c in &visible_cols {
         let cw = col_width(c, profile.mode);
         let is_active_col = c == sel_c;
         let e_chdr = entity.clone();
+        let col_group_state = view
+            .sheet_extras
+            .col_groups
+            .iter()
+            .find(|g| g.start == c)
+            .map(|g| (g.start, g.end, g.collapsed));
+        let e_cgrp = entity.clone();
+        let e_cflt = entity.clone();
+        let has_col_filter = view
+            .sheet_extras
+            .hidden_values_by_col
+            .get(&c)
+            .is_some_and(|s| !s.is_empty())
+            || view.sheet_extras.sort_by_col.is_some_and(|(sc, _)| sc == c);
 
-        col_header_row = col_header_row.child(
-            h_flex()
-                .id(("sheet-col-hdr", c))
-                .relative()
-                .w(cw)
-                .h_full()
-                .flex_shrink_0()
-                .items_center()
-                .justify_center()
-                .bg(if is_active_col {
-                    active_hdr_bg
-                } else {
-                    header_bg
-                })
-                .cursor_pointer()
-                .on_click(move |_, win, app| {
-                    e_chdr.update(app, |this, tcx| {
-                        let r = this.selected_cell.0;
-                        this.select_sheet_cell(r, c, false, Some(win), tcx);
-                        tcx.notify();
-                    });
-                })
-                .child(
-                    text(col_index_to_letters(c))
-                        .size(11.5)
-                        .weight(if is_active_col { 700 } else { 500 })
-                        .color(if is_active_col {
+        let mut hdr = h_flex()
+            .id(("sheet-col-hdr", c))
+            .relative()
+            .w(cw)
+            .h_full()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .gap(4.0)
+            .bg(if is_active_col {
+                active_hdr_bg
+            } else {
+                header_bg
+            })
+            .cursor_pointer()
+            .on_click(move |_, win, app| {
+                e_chdr.update(app, |this, tcx| {
+                    let r = this.selected_cell.0;
+                    this.select_sheet_cell(r, c, false, Some(win), tcx);
+                    tcx.notify();
+                });
+            });
+
+        if let Some((gs, ge, collapsed)) = col_group_state {
+            hdr = hdr.child(
+                div()
+                    .id(("sheet-col-grp-tog", c))
+                    .px(3.0)
+                    .rounded(2.0)
+                    .bg(theme.active_bg)
+                    .cursor_pointer()
+                    .on_click(move |_, _, app| {
+                        e_cgrp.update(app, |this, tcx| {
+                            this.add_or_toggle_col_group(gs, ge);
+                            tcx.notify();
+                        });
+                    })
+                    .child(
+                        text(if collapsed { "+" } else { "-" })
+                            .size(10.0)
+                            .weight(700)
+                            .color(theme.kit.accent),
+                    ),
+            );
+        }
+
+        hdr = hdr
+            .child(
+                text(col_index_to_letters(c))
+                    .size(11.5)
+                    .weight(if is_active_col { 700 } else { 500 })
+                    .color(if is_active_col {
+                        theme.kit.accent
+                    } else {
+                        theme.kit.text_secondary
+                    }),
+            )
+            .child(
+                div()
+                    .id(("sheet-col-flt-btn", c))
+                    .px(2.0)
+                    .rounded(2.0)
+                    .cursor_pointer()
+                    .on_click(move |_, _, app| {
+                        e_cflt.update(app, |this, tcx| {
+                            this.sheet_extras.filter_popup_col =
+                                if this.sheet_extras.filter_popup_col == Some(c) {
+                                    None
+                                } else {
+                                    Some(c)
+                                };
+                            tcx.notify();
+                        });
+                    })
+                    .child(icons::chevron_down(
+                        9.5,
+                        if has_col_filter {
                             theme.kit.accent
                         } else {
-                            theme.kit.text_secondary
-                        }),
+                            theme.kit.text_muted
+                        },
+                    )),
+            )
+            .when(is_active_col, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(0.0)
+                        .right(0.0)
+                        .bottom(0.0)
+                        .h(2.0)
+                        .bg(theme.kit.accent),
                 )
-                .when(is_active_col, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left(0.0)
-                            .right(0.0)
-                            .bottom(0.0)
-                            .h(2.0)
-                            .bg(theme.kit.accent),
-                    )
-                }),
-        );
+            });
+
+        col_header_row = col_header_row.child(hdr);
     }
 
     let mut rows_col = v_flex()
@@ -1038,9 +1137,85 @@ fn render_grid(
         .pb(1.0)
         .child(col_header_row);
 
-    for r in 0..total_rows {
+    for r in visible_rows {
         let is_active_row = r == sel_r;
         let e_rhdr = entity.clone();
+        let row_group_state = view
+            .sheet_extras
+            .row_groups
+            .iter()
+            .find(|g| g.start == r)
+            .map(|g| (g.start, g.end, g.collapsed));
+        let e_rgrp = entity.clone();
+
+        let mut row_hdr = h_flex()
+            .id(("sheet-row-hdr", r))
+            .relative()
+            .w(ROW_HEADER_W)
+            .h_full()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .gap(2.0)
+            .bg(if is_active_row {
+                active_hdr_bg
+            } else {
+                header_bg
+            })
+            .cursor_pointer()
+            .on_click(move |_, win, app| {
+                e_rhdr.update(app, |this, tcx| {
+                    let c = this.selected_cell.1;
+                    this.select_sheet_cell(r, c, false, Some(win), tcx);
+                    tcx.notify();
+                });
+            });
+
+        if let Some((gs, ge, collapsed)) = row_group_state {
+            row_hdr = row_hdr.child(
+                div()
+                    .id(("sheet-row-grp-tog", r))
+                    .px(2.0)
+                    .rounded(2.0)
+                    .bg(theme.active_bg)
+                    .cursor_pointer()
+                    .on_click(move |_, _, app| {
+                        e_rgrp.update(app, |this, tcx| {
+                            this.add_or_toggle_row_group(gs, ge);
+                            tcx.notify();
+                        });
+                    })
+                    .child(
+                        text(if collapsed { "+" } else { "-" })
+                            .size(9.5)
+                            .weight(700)
+                            .color(theme.kit.accent),
+                    ),
+            );
+        }
+
+        row_hdr = row_hdr
+            .child(
+                text(format!("{}", r + 1))
+                    .size(11.0)
+                    .weight(if is_active_row { 700 } else { 400 })
+                    .color(if is_active_row {
+                        theme.kit.accent
+                    } else {
+                        theme.kit.text_muted
+                    }),
+            )
+            .when(is_active_row, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(0.0)
+                        .bottom(0.0)
+                        .right(0.0)
+                        .w(2.0)
+                        .bg(theme.kit.accent),
+                )
+            });
 
         let mut row_el = h_flex()
             .id(("sheet-row", r))
@@ -1049,53 +1224,35 @@ fn render_grid(
             .flex_shrink_0()
             .bg(grid_line)
             .gap_x(1.0)
-            .child(
-                h_flex()
-                    .id(("sheet-row-hdr", r))
-                    .relative()
-                    .w(ROW_HEADER_W)
-                    .h_full()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .bg(if is_active_row {
-                        active_hdr_bg
-                    } else {
-                        header_bg
-                    })
-                    .cursor_pointer()
-                    .on_click(move |_, win, app| {
-                        e_rhdr.update(app, |this, tcx| {
-                            let c = this.selected_cell.1;
-                            this.select_sheet_cell(r, c, false, Some(win), tcx);
-                            tcx.notify();
-                        });
-                    })
-                    .child(
-                        text(format!("{}", r + 1))
-                            .size(11.0)
-                            .weight(if is_active_row { 700 } else { 400 })
-                            .color(if is_active_row {
-                                theme.kit.accent
-                            } else {
-                                theme.kit.text_muted
-                            }),
-                    )
-                    .when(is_active_row, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(0.0)
-                                .bottom(0.0)
-                                .right(0.0)
-                                .w(2.0)
-                                .bg(theme.kit.accent),
-                        )
-                    }),
-            );
+            .child(row_hdr);
 
-        for c in 0..total_cols {
-            let cw = col_width(c, profile.mode);
+        for &c in &visible_cols {
+            // Merged-cell span handling: skip covered non-anchor cells; widen anchor cell
+            let merge_region = view
+                .sheet_extras
+                .merged_regions
+                .iter()
+                .copied()
+                .find(|m| m.contains(tab_idx, r, c));
+            if let Some(m) = merge_region {
+                if !m.is_anchor(tab_idx, r, c) {
+                    continue;
+                }
+            }
+            let cw = if let Some(m) = merge_region {
+                let mut total_w = 0.0_f32;
+                let mut span_cnt = 0usize;
+                for mc in m.c1..=m.c2 {
+                    if visible_cols.contains(&mc) {
+                        total_w += col_width(mc, profile.mode);
+                        span_cnt += 1;
+                    }
+                }
+                total_w + span_cnt.saturating_sub(1) as f32
+            } else {
+                col_width(c, profile.mode)
+            };
+
             let is_sel = (r, c) == (sel_r, sel_c);
             let is_editing = view.sheet_editing_cell == Some((r, c));
             let cell = ws.get_cell(r, c);
@@ -1106,6 +1263,24 @@ fn render_grid(
             let is_numeric =
                 !is_error && !raw_display.is_empty() && parse_numeric(raw_display).is_some();
             let is_data_header = r == 0 && cell.is_some();
+
+            let cond_eval = sheet_extras::evaluate_cell_cond_visual(
+                ws,
+                &view.sheet_extras,
+                tab_idx,
+                r,
+                c,
+            );
+            let sparkline = sheet_extras::resolve_cell_sparkline(
+                ws,
+                &view.sheet_extras,
+                tab_idx,
+                r,
+                c,
+            );
+            let remote_sel = remote_selections
+                .iter()
+                .find(|s| s.row == r && s.col == c);
 
             let cell_bold = is_cell_bold(view, tab_idx, r, c);
             let cell_italic = view.sheet_cell_italic.contains(&cell_key);
@@ -1127,6 +1302,8 @@ fn render_grid(
                 sel_cell_bg
             } else if is_error {
                 error_cell_bg
+            } else if let Some(bg) = cond_eval.as_ref().and_then(|ce| ce.bg_override) {
+                bg
             } else if is_data_header {
                 header_row_tint
             } else {
@@ -1163,6 +1340,19 @@ fn render_grid(
                     });
                 });
 
+            if let Some((ratio, bar_col)) = cond_eval.as_ref().and_then(|ce| ce.data_bar_ratio) {
+                cell_el = cell_el.child(
+                    div()
+                        .absolute()
+                        .left(2.0)
+                        .top(4.0)
+                        .bottom(4.0)
+                        .w(((cw - 6.0) * ratio).max(4.0))
+                        .rounded(2.0)
+                        .bg(bar_col),
+                );
+            }
+
             if is_editing {
                 let edit_align_right = match cell_align {
                     Some(2) => true,
@@ -1182,6 +1372,10 @@ fn render_grid(
                         .caret_color(theme.kit.accent)
                         .align_right(edit_align_right),
                 );
+            } else if let Some((sp_kind, sp_vals)) = sparkline {
+                cell_el = cell_el.child(sheet_extras::render_inline_sparkline(
+                    sp_kind, &sp_vals, theme,
+                ));
             } else {
                 let align_mode = cell_align.unwrap_or_else(|| {
                     if !is_error && (is_numeric || (is_formula && !raw_display.is_empty())) {
@@ -1212,6 +1406,8 @@ fn render_grid(
                     };
                     let fg_color = if is_error {
                         theme.kit.destructive
+                    } else if let Some(fg) = cond_eval.as_ref().and_then(|ce| ce.fg_override) {
+                        fg
                     } else if is_formula {
                         theme.kit.accent
                     } else {
@@ -1263,6 +1459,14 @@ fn render_grid(
                             .bg(theme.kit.accent),
                     );
                 }
+            }
+
+            if let Some(rsel) = remote_sel {
+                let (peer_col, peer_tag) = sheet_extras::render_remote_cell_badge(rsel, theme);
+                if !is_sel && !is_editing {
+                    cell_el = cell_el.border_width(2.0).border_color(peer_col);
+                }
+                cell_el = cell_el.child(peer_tag);
             }
 
             row_el = row_el.child(cell_el);
@@ -1551,7 +1755,7 @@ pub fn render_sheet_view(
     profile: LayoutProfile,
     theme: OpenLarkTheme,
     entity: Entity<OpenLarkAppView>,
-    _cx: &mut Context<OpenLarkAppView>,
+    cx: &mut Context<OpenLarkAppView>,
 ) -> Div {
     let wb = view
         .snapshot
@@ -1588,6 +1792,13 @@ pub fn render_sheet_view(
     let sel_is_formula = sel_cell.is_some_and(|c| c.raw.starts_with('='));
     let stats = compute_sheet_stats(ws);
     let grid_line = theme.kit.border;
+    let is_compact = profile.mode == LayoutMode::Compact;
+
+    let active_formula_raw = if view.sheet_editing_cell.is_some() {
+        view.sheet_edit_buf.clone()
+    } else {
+        cx.read_entity(&view.formula_input).value().to_string()
+    };
 
     let toolbar = render_toolbar(
         view,
@@ -1608,18 +1819,62 @@ pub fn render_sheet_view(
         sel_is_formula,
     );
     let grid = render_grid(view, ws, tab_idx, profile, theme, entity.clone());
-    let bottom_bar = render_bottom_bar(&wb.sheets, tab_idx, stats, profile, theme, entity);
+    let bottom_bar = render_bottom_bar(&wb.sheets, tab_idx, stats, profile, theme, entity.clone());
 
-    v_flex()
+    let mut body_row = h_flex().w_full().flex_1().overflow_hidden().child(grid);
+    if let Some(side_panel) = sheet_extras::render_sheet_side_panel(view, ws, theme, entity.clone())
+    {
+        body_row = body_row
+            .child(div().w(1.0).h_full().bg(grid_line))
+            .child(side_panel);
+    }
+
+    let mut root = v_flex()
         .id("sheet-view")
         .size_full()
         .bg(theme.canvas_bg)
         .overflow_hidden()
         .child(toolbar)
-        .child(hairline_h(grid_line))
-        .child(formula_bar)
-        .child(hairline_h(grid_line))
-        .child(grid)
+        .child(hairline_h(grid_line));
+
+    if !is_compact {
+        root = root
+            .child(sheet_extras::render_sheet_extras_bar(
+                view,
+                theme,
+                entity.clone(),
+            ))
+            .child(hairline_h(grid_line));
+    }
+
+    root = root.child(formula_bar).child(hairline_h(grid_line));
+
+    if let Some(ac) = sheet_extras::render_formula_autocomplete_bar(
+        &active_formula_raw,
+        view,
+        theme,
+        entity.clone(),
+    ) {
+        root = root.child(ac);
+    }
+
+    if let Some(ai_modal) = sheet_extras::render_ai_formula_modal(view, theme, entity.clone()) {
+        root = root.child(ai_modal);
+    }
+
+    if let Some(flt_popup) =
+        sheet_extras::render_column_filter_popup(view, ws, theme, entity.clone())
+    {
+        root = root.child(flt_popup);
+    }
+
+    if let Some(chart_card) =
+        sheet_extras::render_floating_charts_overlay(view, ws, theme, entity.clone())
+    {
+        root = root.child(chart_card);
+    }
+
+    root.child(body_row)
         .child(hairline_h(grid_line))
         .child(bottom_bar)
 }

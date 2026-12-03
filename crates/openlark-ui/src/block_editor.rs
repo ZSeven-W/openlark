@@ -1,9 +1,9 @@
-//! WYSIWYG OpenLark-style Block Editor model, Markdown round-trip codec,
+//! WYSIWYG OpenLark-style Block Editor model, rich block codecs, Markdown round-trip codec,
 //! inline shortcut parser, and Slash Command menu catalog.
 
 use jian_ui::{Color, FocusHandle};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BlockKind {
     Paragraph,
     Heading1,
@@ -16,9 +16,69 @@ pub enum BlockKind {
     Quote,
     Code,
     Divider,
+    // Rich Cloud Docs blocks (full Feishu / Lark parity)
+    CollabTable,
+    Columns,
+    Math,
+    Mermaid,
+    Image,
+    Audio,
+    Video,
+    FileAttachment,
+    Poll,
+    Countdown,
+    Tabs,
+    SyncedBlock,
+    LinkPreview,
+    SubpageToc,
 }
 
 impl BlockKind {
+    pub const ALL: [BlockKind; 25] = [
+        Self::Paragraph,
+        Self::Heading1,
+        Self::Heading2,
+        Self::Heading3,
+        Self::Todo,
+        Self::Bullet,
+        Self::Ordered,
+        Self::Callout,
+        Self::Quote,
+        Self::Code,
+        Self::Divider,
+        Self::CollabTable,
+        Self::Columns,
+        Self::Math,
+        Self::Mermaid,
+        Self::Image,
+        Self::Audio,
+        Self::Video,
+        Self::FileAttachment,
+        Self::Poll,
+        Self::Countdown,
+        Self::Tabs,
+        Self::SyncedBlock,
+        Self::LinkPreview,
+        Self::SubpageToc,
+    ];
+
+    pub const RICH_KINDS: [BlockKind; 14] = [
+        Self::CollabTable,
+        Self::Columns,
+        Self::Math,
+        Self::Mermaid,
+        Self::Image,
+        Self::Audio,
+        Self::Video,
+        Self::FileAttachment,
+        Self::Poll,
+        Self::Countdown,
+        Self::Tabs,
+        Self::SyncedBlock,
+        Self::LinkPreview,
+        Self::SubpageToc,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Paragraph => "正文",
@@ -32,6 +92,20 @@ impl BlockKind {
             Self::Quote => "引用",
             Self::Code => "代码块",
             Self::Divider => "分割线",
+            Self::CollabTable => "协同表格",
+            Self::Columns => "分栏布局",
+            Self::Math => "数学公式",
+            Self::Mermaid => "Mermaid 图表",
+            Self::Image => "图片",
+            Self::Audio => "音频",
+            Self::Video => "视频",
+            Self::FileAttachment => "文件附件",
+            Self::Poll => "投票",
+            Self::Countdown => "倒计时",
+            Self::Tabs => "标签页",
+            Self::SyncedBlock => "同步块",
+            Self::LinkPreview => "链接预览卡片",
+            Self::SubpageToc => "子页面目录",
         }
     }
 
@@ -48,6 +122,20 @@ impl BlockKind {
             Self::Quote => "引用",
             Self::Code => "代码",
             Self::Divider => "分割线",
+            Self::CollabTable => "表格",
+            Self::Columns => "分栏",
+            Self::Math => "公式",
+            Self::Mermaid => "图表",
+            Self::Image => "图片",
+            Self::Audio => "音频",
+            Self::Video => "视频",
+            Self::FileAttachment => "附件",
+            Self::Poll => "投票",
+            Self::Countdown => "倒计时",
+            Self::Tabs => "标签页",
+            Self::SyncedBlock => "同步块",
+            Self::LinkPreview => "书签",
+            Self::SubpageToc => "目录",
         }
     }
 
@@ -58,6 +146,511 @@ impl BlockKind {
     pub fn is_heading(self) -> bool {
         matches!(self, Self::Heading1 | Self::Heading2 | Self::Heading3)
     }
+
+    pub fn is_rich(self) -> bool {
+        matches!(
+            self,
+            Self::CollabTable
+                | Self::Columns
+                | Self::Math
+                | Self::Mermaid
+                | Self::Image
+                | Self::Audio
+                | Self::Video
+                | Self::FileAttachment
+                | Self::Poll
+                | Self::Countdown
+                | Self::Tabs
+                | Self::SyncedBlock
+                | Self::LinkPreview
+                | Self::SubpageToc
+        )
+    }
+
+    /// Sensible default payload for rich blocks when freshly inserted via `/` slash menu.
+    pub fn default_payload(self) -> &'static str {
+        match self {
+            Self::CollabTable => {
+                "| 模块 | 负责人 | 状态 |\n| --- | --- | --- |\n| 云文档块引擎 | Kay | 进行中 |\n| 电子表格公式 | 林晨 | 已完成 |"
+            }
+            Self::Columns => "左侧分栏：核心目标与里程碑说明\n|||\n右侧分栏：关键指标与风险应对",
+            Self::Math => r"\sum_{i=1}^{n} x_i = \frac{n(n+1)}{2}",
+            Self::Mermaid => "flowchart LR\n  A[需求评审] --> B[架构设计]\n  B --> C[研发联调]\n  C --> D[灰度发布]",
+            Self::Image => "系统架构图.png|https://cdn.openlark.local/arch.png|OpenLark 纯 Rust GPU 渲染架构示意|680",
+            Self::Audio => "架构评审录音.m4a|https://cdn.openlark.local/review.m4a|04:32",
+            Self::Video => "产品发布演示.mp4|https://cdn.openlark.local/demo.mp4|02:18|1080p",
+            Self::FileAttachment => "Q4-架构评审报告.pdf|application/pdf|1420|https://cdn.openlark.local/q4-review.pdf",
+            Self::Poll => "下周技术分享主题投票\nRust GPU 渲染管线优化::5\nCRDT 离线协同架构::8\n企业安全治理与 DLP::3",
+            Self::Countdown => "OpenLark v2.0 正式发布|2026-12-31|28",
+            Self::Tabs => "方案概览::采用纯 Rust GPU 渲染引擎，支持桌面端、Web WASM 与 HarmonyOS NEXT。\n|||\n性能指标::冷启动 < 180ms，内存占用较 Electron 降低 72%。\n|||\n回滚预案::保留增量版本快照与本地离线草稿箱。",
+            Self::SyncedBlock => "sync-release-notice|OpenLark 产品路线图|本同步块在多个文档间共享，任意位置修改将实时同步到所有引用处。",
+            Self::LinkPreview => "OpenLark 架构白皮书|https://openlark.dev/docs/architecture|openlark.dev|纯 Rust 驱动的协同文档、电子表格、多维表格与企业治理一体化套件。",
+            Self::SubpageToc => "文档大纲与子页面导航",
+            _ => "",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Structured rich-block payload codecs (stored losslessly inside `DocBlock.text`)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollabTableData {
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
+impl CollabTableData {
+    pub fn parse(raw: &str) -> Self {
+        let src = if raw.trim().is_empty() {
+            BlockKind::CollabTable.default_payload()
+        } else {
+            raw
+        };
+        let mut parsed_rows: Vec<Vec<String>> = Vec::new();
+        for line in src.lines() {
+            let t = line.trim();
+            if t.is_empty() {
+                continue;
+            }
+            let cells: Vec<String> = t
+                .trim_matches('|')
+                .split('|')
+                .map(|c| c.trim().to_string())
+                .collect();
+            let is_sep = !cells.is_empty()
+                && cells
+                    .iter()
+                    .all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':' | ' ')));
+            if is_sep {
+                continue;
+            }
+            if !cells.is_empty() {
+                parsed_rows.push(cells);
+            }
+        }
+        if parsed_rows.is_empty() {
+            return Self {
+                headers: vec!["列 1".into(), "列 2".into(), "列 3".into()],
+                rows: vec![vec!["".into(), "".into(), "".into()]],
+            };
+        }
+        let col_count = parsed_rows
+            .iter()
+            .map(Vec::len)
+            .max()
+            .unwrap_or(2)
+            .max(1);
+        let mut headers = parsed_rows.remove(0);
+        headers.resize_with(col_count, || format!("列 {}", col_count));
+        let mut rows = parsed_rows;
+        if rows.is_empty() {
+            rows.push(vec![String::new(); col_count]);
+        } else {
+            for r in &mut rows {
+                r.resize(col_count, String::new());
+            }
+        }
+        Self { headers, rows }
+    }
+
+    pub fn to_markdown(&self) -> String {
+        let cols = self.headers.len().max(1);
+        let mut lines = Vec::with_capacity(self.rows.len() + 2);
+        lines.push(format!("| {} |", self.headers.join(" | ")));
+        lines.push(format!("| {} |", vec!["---"; cols].join(" | ")));
+        for row in &self.rows {
+            let mut padded = row.clone();
+            padded.resize(cols, String::new());
+            lines.push(format!("| {} |", padded.join(" | ")));
+        }
+        lines.join("\n")
+    }
+
+    pub fn add_row(&mut self) {
+        let cols = self.headers.len().max(1);
+        self.rows.push(vec![String::new(); cols]);
+    }
+
+    pub fn add_column(&mut self) {
+        let idx = self.headers.len() + 1;
+        self.headers.push(format!("列 {idx}"));
+        for row in &mut self.rows {
+            row.push(String::new());
+        }
+    }
+
+    pub fn set_cell(&mut self, row: usize, col: usize, val: impl Into<String>) {
+        if row == 0 {
+            if let Some(h) = self.headers.get_mut(col) {
+                *h = val.into();
+            }
+        } else if let Some(r) = self.rows.get_mut(row - 1) {
+            if let Some(c) = r.get_mut(col) {
+                *c = val.into();
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnsData {
+    pub columns: Vec<String>,
+}
+
+impl ColumnsData {
+    pub fn parse(raw: &str) -> Self {
+        let src = if raw.trim().is_empty() {
+            BlockKind::Columns.default_payload()
+        } else {
+            raw
+        };
+        let mut cols: Vec<String> = src
+            .split("\n|||\n")
+            .map(|s| s.trim().to_string())
+            .collect();
+        if cols.len() < 2 {
+            cols = src.split("|||").map(|s| s.trim().to_string()).collect();
+        }
+        while cols.len() < 2 {
+            cols.push(format!("第 {} 栏内容", cols.len() + 1));
+        }
+        cols.truncate(3);
+        Self { columns: cols }
+    }
+
+    pub fn serialize(&self) -> String {
+        self.columns.join("\n|||\n")
+    }
+
+    pub fn set_column_count(&mut self, count: usize) {
+        let target = count.clamp(2, 3);
+        while self.columns.len() < target {
+            self.columns.push(format!("第 {} 栏内容", self.columns.len() + 1));
+        }
+        self.columns.truncate(target);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PollOption {
+    pub label: String,
+    pub votes: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PollData {
+    pub question: String,
+    pub options: Vec<PollOption>,
+}
+
+impl PollData {
+    pub fn parse(raw: &str) -> Self {
+        let src = if raw.trim().is_empty() {
+            BlockKind::Poll.default_payload()
+        } else {
+            raw
+        };
+        let mut lines = src.lines().map(str::trim).filter(|l| !l.is_empty());
+        let question = lines.next().unwrap_or("发起投票").to_string();
+        let mut options = Vec::new();
+        for line in lines {
+            if let Some((label, count_str)) = line.rsplit_once("::") {
+                let votes = count_str.trim().parse::<u32>().unwrap_or(0);
+                options.push(PollOption {
+                    label: label.trim().to_string(),
+                    votes,
+                });
+            } else {
+                options.push(PollOption {
+                    label: line.to_string(),
+                    votes: 0,
+                });
+            }
+        }
+        if options.is_empty() {
+            options.push(PollOption {
+                label: "选项 A".to_string(),
+                votes: 1,
+            });
+            options.push(PollOption {
+                label: "选项 B".to_string(),
+                votes: 0,
+            });
+        }
+        Self { question, options }
+    }
+
+    pub fn serialize(&self) -> String {
+        let mut lines = Vec::with_capacity(self.options.len() + 1);
+        lines.push(self.question.clone());
+        for opt in &self.options {
+            lines.push(format!("{}::{}", opt.label, opt.votes));
+        }
+        lines.join("\n")
+    }
+
+    pub fn total_votes(&self) -> u32 {
+        self.options.iter().map(|o| o.votes).sum()
+    }
+
+    pub fn vote(&mut self, idx: usize) {
+        if let Some(opt) = self.options.get_mut(idx) {
+            opt.votes = opt.votes.saturating_add(1);
+        }
+    }
+
+    pub fn add_option(&mut self, label: impl Into<String>) {
+        self.options.push(PollOption {
+            label: label.into(),
+            votes: 0,
+        });
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabsData {
+    pub tabs: Vec<(String, String)>,
+}
+
+impl TabsData {
+    pub fn parse(raw: &str) -> Self {
+        let src = if raw.trim().is_empty() {
+            BlockKind::Tabs.default_payload()
+        } else {
+            raw
+        };
+        let mut tabs = Vec::new();
+        for (i, part) in src.split("|||").enumerate() {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some((title, body)) = trimmed.split_once("::") {
+                tabs.push((title.trim().to_string(), body.trim().to_string()));
+            } else {
+                tabs.push((format!("标签 {}", i + 1), trimmed.to_string()));
+            }
+        }
+        if tabs.is_empty() {
+            tabs.push(("标签 1".into(), "在此输入内容".into()));
+            tabs.push(("标签 2".into(), "在此输入内容".into()));
+        }
+        Self { tabs }
+    }
+
+    pub fn serialize(&self) -> String {
+        self.tabs
+            .iter()
+            .map(|(t, b)| format!("{t}::{b}"))
+            .collect::<Vec<_>>()
+            .join("\n|||\n")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountdownData {
+    pub title: String,
+    pub target_date: String,
+    pub days_remaining: i32,
+}
+
+impl CountdownData {
+    pub fn parse(raw: &str) -> Self {
+        let src = if raw.trim().is_empty() {
+            BlockKind::Countdown.default_payload()
+        } else {
+            raw
+        };
+        let parts: Vec<&str> = src.split('|').map(str::trim).collect();
+        let title = parts
+            .first()
+            .filter(|s| !s.is_empty())
+            .copied()
+            .unwrap_or("里程碑倒计时")
+            .to_string();
+        let target_date = parts
+            .get(1)
+            .filter(|s| !s.is_empty())
+            .copied()
+            .unwrap_or("2026-12-31")
+            .to_string();
+        let days_remaining = parts
+            .get(2)
+            .and_then(|s| s.parse::<i32>().ok())
+            .unwrap_or(14);
+        Self {
+            title,
+            target_date,
+            days_remaining,
+        }
+    }
+
+    pub fn serialize(&self) -> String {
+        format!("{}|{}|{}", self.title, self.target_date, self.days_remaining)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaCardData {
+    pub title: String,
+    pub url: String,
+    pub meta_a: String,
+    pub meta_b: String,
+}
+
+impl MediaCardData {
+    pub fn parse(kind: BlockKind, raw: &str) -> Self {
+        let src = if raw.trim().is_empty() {
+            kind.default_payload()
+        } else {
+            raw
+        };
+        let parts: Vec<&str> = src.split('|').map(str::trim).collect();
+        Self {
+            title: parts.first().copied().unwrap_or("未命名媒体").to_string(),
+            url: parts.get(1).copied().unwrap_or("").to_string(),
+            meta_a: parts.get(2).copied().unwrap_or("").to_string(),
+            meta_b: parts.get(3).copied().unwrap_or("").to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncedBlockData {
+    pub sync_id: String,
+    pub source_doc: String,
+    pub body: String,
+}
+
+impl SyncedBlockData {
+    pub fn parse(raw: &str) -> Self {
+        let src = if raw.trim().is_empty() {
+            BlockKind::SyncedBlock.default_payload()
+        } else {
+            raw
+        };
+        let parts: Vec<&str> = src.splitn(3, '|').map(str::trim).collect();
+        match parts.as_slice() {
+            [id, source, body] => Self {
+                sync_id: (*id).to_string(),
+                source_doc: (*source).to_string(),
+                body: (*body).to_string(),
+            },
+            [id, body] => Self {
+                sync_id: (*id).to_string(),
+                source_doc: "当前文档".to_string(),
+                body: (*body).to_string(),
+            },
+            _ => Self {
+                sync_id: "sync-block-1".to_string(),
+                source_doc: "当前文档".to_string(),
+                body: src.to_string(),
+            },
+        }
+    }
+
+    pub fn serialize(&self) -> String {
+        format!("{}|{}|{}", self.sync_id, self.source_doc, self.body)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkPreviewData {
+    pub title: String,
+    pub url: String,
+    pub domain: String,
+    pub excerpt: String,
+}
+
+impl LinkPreviewData {
+    pub fn parse(raw: &str) -> Self {
+        let src = if raw.trim().is_empty() {
+            BlockKind::LinkPreview.default_payload()
+        } else {
+            raw
+        };
+        let parts: Vec<&str> = src.splitn(4, '|').map(str::trim).collect();
+        let title = parts.first().copied().unwrap_or("网页书签").to_string();
+        let url = parts
+            .get(1)
+            .copied()
+            .unwrap_or("https://openlark.dev")
+            .to_string();
+        let domain = parts
+            .get(2)
+            .filter(|s| !s.is_empty())
+            .copied()
+            .unwrap_or("openlark.dev")
+            .to_string();
+        let excerpt = parts.get(3).copied().unwrap_or("").to_string();
+        Self {
+            title,
+            url,
+            domain,
+            excerpt,
+        }
+    }
+}
+
+/// Format LaTeX into a clean styled Unicode preview string for the Math block renderer.
+pub fn format_latex_preview(latex: &str) -> String {
+    let src = if latex.trim().is_empty() {
+        BlockKind::Math.default_payload()
+    } else {
+        latex.trim()
+    };
+    let mut out = src.to_string();
+    let replacements = [
+        (r"\sum", "∑"),
+        (r"\prod", "∏"),
+        (r"\int", "∫"),
+        (r"\infty", "∞"),
+        (r"\sqrt", "√"),
+        (r"\alpha", "α"),
+        (r"\beta", "β"),
+        (r"\gamma", "γ"),
+        (r"\delta", "δ"),
+        (r"\lambda", "λ"),
+        (r"\pi", "π"),
+        (r"\sigma", "σ"),
+        (r"\theta", "θ"),
+        (r"\omega", "ω"),
+        (r"\pm", "±"),
+        (r"\times", "×"),
+        (r"\cdot", "·"),
+        (r"\leq", "≤"),
+        (r"\geq", "≥"),
+        (r"\neq", "≠"),
+        (r"\approx", "≈"),
+        (r"\rightarrow", "→"),
+        (r"\Rightarrow", "⇒"),
+        (r"\in", "∈"),
+        (r"\forall", "∀"),
+        (r"\exists", "∃"),
+    ];
+    for (k, v) in replacements {
+        out = out.replace(k, v);
+    }
+    // Simplify simple \frac{a}{b} -> (a)/(b)
+    while let Some(pos) = out.find(r"\frac{") {
+        let rest = &out[pos + 6..];
+        let Some(end_a) = rest.find('}') else { break };
+        let num = &rest[..end_a];
+        let after_a = &rest[end_a + 1..];
+        let Some(after_open_b) = after_a.strip_prefix('{') else {
+            break;
+        };
+        let Some(end_b) = after_open_b.find('}') else {
+            break;
+        };
+        let den = &after_open_b[..end_b];
+        let total_len = 6 + end_a + 1 + 1 + end_b + 1;
+        let replacement = format!("({num}) / ({den})");
+        out.replace_range(pos..pos + total_len, &replacement);
+    }
+    out.replace(['{', '}'], "")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,7 +748,10 @@ pub struct DocBlock {
 
 impl DocBlock {
     pub fn new(id: u64, kind: BlockKind, text: impl Into<String>) -> Self {
-        let text = text.into();
+        let mut text = text.into();
+        if text.is_empty() && kind.is_rich() {
+            text = kind.default_payload().to_string();
+        }
         let caret = text.len();
         Self {
             id,
@@ -164,6 +760,8 @@ impl DocBlock {
             callout_tone: CalloutTone::Blue,
             code_lang: if kind == BlockKind::Code {
                 "rust".to_string()
+            } else if kind == BlockKind::Mermaid {
+                "mermaid".to_string()
             } else {
                 String::new()
             },
@@ -328,15 +926,24 @@ impl DocBlock {
             ">" => Some(BlockKind::Quote),
             "---" | "***" => Some(BlockKind::Divider),
             "```" => Some(BlockKind::Code),
+            "```mermaid" => Some(BlockKind::Mermaid),
+            "$$" => Some(BlockKind::Math),
             _ => None,
         }?;
 
         self.kind = matched;
         self.checked = mark_checked;
-        self.text.clear();
-        self.caret = 0;
+        if matched.is_rich() {
+            self.text = matched.default_payload().to_string();
+            self.caret = self.text.len();
+        } else {
+            self.text.clear();
+            self.caret = 0;
+        }
         if matched == BlockKind::Code && self.code_lang.is_empty() {
             self.code_lang = "rust".to_string();
+        } else if matched == BlockKind::Mermaid {
+            self.code_lang = "mermaid".to_string();
         }
         Some(matched)
     }
@@ -351,6 +958,20 @@ fn alloc_id(next_id: &mut u64) -> u64 {
     let id = (*next_id).max(1);
     *next_id = id + 1;
     id
+}
+
+fn parse_container_block(lines: &[&str], start: usize) -> (String, usize) {
+    let mut body = Vec::new();
+    let mut i = start;
+    while i < lines.len() {
+        if lines[i].trim() == ":::" {
+            i += 1;
+            break;
+        }
+        body.push(lines[i]);
+        i += 1;
+    }
+    (body.join("\n"), i)
 }
 
 /// Parse persisted Markdown (+ optional document callout banner) into WYSIWYG `DocBlock`s.
@@ -375,6 +996,7 @@ pub fn parse_doc_to_blocks(
         let raw = lines[i];
         let trimmed = raw.trim();
 
+        // Fenced code or Mermaid block
         if let Some(rest) = trimmed.strip_prefix("```") {
             let lang = rest.trim().to_string();
             let mut code_lines = Vec::new();
@@ -387,13 +1009,107 @@ pub fn parse_doc_to_blocks(
                 code_lines.push(lines[i]);
                 i += 1;
             }
-            let mut b = DocBlock::new(alloc_id(next_id), BlockKind::Code, code_lines.join("\n"));
-            b.code_lang = if lang.is_empty() {
-                "text".to_string()
+            if lang.eq_ignore_ascii_case("mermaid") {
+                let b = DocBlock::new(
+                    alloc_id(next_id),
+                    BlockKind::Mermaid,
+                    code_lines.join("\n"),
+                );
+                blocks.push(b);
             } else {
-                lang
-            };
-            blocks.push(b);
+                let mut b =
+                    DocBlock::new(alloc_id(next_id), BlockKind::Code, code_lines.join("\n"));
+                b.code_lang = if lang.is_empty() {
+                    "text".to_string()
+                } else {
+                    lang
+                };
+                blocks.push(b);
+            }
+            continue;
+        }
+
+        // Display LaTeX math block: $$ ... $$
+        if trimmed == "$$" {
+            let mut math_lines = Vec::new();
+            i += 1;
+            while i < lines.len() {
+                if lines[i].trim() == "$$" {
+                    i += 1;
+                    break;
+                }
+                math_lines.push(lines[i]);
+                i += 1;
+            }
+            blocks.push(DocBlock::new(
+                alloc_id(next_id),
+                BlockKind::Math,
+                math_lines.join("\n"),
+            ));
+            continue;
+        }
+        if let Some(inner) = trimmed
+            .strip_prefix("$$")
+            .and_then(|s| s.strip_suffix("$$"))
+        {
+            if !inner.trim().is_empty() {
+                blocks.push(DocBlock::new(
+                    alloc_id(next_id),
+                    BlockKind::Math,
+                    inner.trim(),
+                ));
+                i += 1;
+                continue;
+            }
+        }
+
+        // Container directives: :::columns, :::poll, :::tabs, :::synced
+        if trimmed == ":::columns" {
+            let (body, next_i) = parse_container_block(&lines, i + 1);
+            blocks.push(DocBlock::new(alloc_id(next_id), BlockKind::Columns, body));
+            i = next_i;
+            continue;
+        }
+        if trimmed == ":::poll" {
+            let (body, next_i) = parse_container_block(&lines, i + 1);
+            blocks.push(DocBlock::new(alloc_id(next_id), BlockKind::Poll, body));
+            i = next_i;
+            continue;
+        }
+        if trimmed == ":::tabs" {
+            let (body, next_i) = parse_container_block(&lines, i + 1);
+            blocks.push(DocBlock::new(alloc_id(next_id), BlockKind::Tabs, body));
+            i = next_i;
+            continue;
+        }
+        if trimmed == ":::synced" {
+            let (body, next_i) = parse_container_block(&lines, i + 1);
+            blocks.push(DocBlock::new(
+                alloc_id(next_id),
+                BlockKind::SyncedBlock,
+                body,
+            ));
+            i = next_i;
+            continue;
+        }
+
+        // Markdown pipe table -> CollabTable
+        if trimmed.starts_with('|')
+            && trimmed.ends_with('|')
+            && i + 1 < lines.len()
+            && lines[i + 1].trim().starts_with('|')
+            && lines[i + 1].contains("---")
+        {
+            let mut tbl_lines = Vec::new();
+            while i < lines.len() && lines[i].trim().starts_with('|') {
+                tbl_lines.push(lines[i].trim());
+                i += 1;
+            }
+            blocks.push(DocBlock::new(
+                alloc_id(next_id),
+                BlockKind::CollabTable,
+                tbl_lines.join("\n"),
+            ));
             continue;
         }
 
@@ -401,6 +1117,91 @@ pub fn parse_doc_to_blocks(
         if trimmed.is_empty() {
             continue;
         }
+
+        // Single-line rich directives
+        if let Some(rest) = trimmed
+            .strip_prefix(":::audio ")
+            .and_then(|s| s.strip_suffix(":::"))
+        {
+            blocks.push(DocBlock::new(
+                alloc_id(next_id),
+                BlockKind::Audio,
+                rest.trim(),
+            ));
+            continue;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix(":::video ")
+            .and_then(|s| s.strip_suffix(":::"))
+        {
+            blocks.push(DocBlock::new(
+                alloc_id(next_id),
+                BlockKind::Video,
+                rest.trim(),
+            ));
+            continue;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix(":::file ")
+            .and_then(|s| s.strip_suffix(":::"))
+        {
+            blocks.push(DocBlock::new(
+                alloc_id(next_id),
+                BlockKind::FileAttachment,
+                rest.trim(),
+            ));
+            continue;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix(":::countdown ")
+            .and_then(|s| s.strip_suffix(":::"))
+        {
+            blocks.push(DocBlock::new(
+                alloc_id(next_id),
+                BlockKind::Countdown,
+                rest.trim(),
+            ));
+            continue;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix(":::bookmark ")
+            .and_then(|s| s.strip_suffix(":::"))
+        {
+            blocks.push(DocBlock::new(
+                alloc_id(next_id),
+                BlockKind::LinkPreview,
+                rest.trim(),
+            ));
+            continue;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix(":::toc")
+            .and_then(|s| s.strip_suffix(":::"))
+        {
+            blocks.push(DocBlock::new(
+                alloc_id(next_id),
+                BlockKind::SubpageToc,
+                rest.trim(),
+            ));
+            continue;
+        }
+
+        // Markdown image syntax: ![alt](url "caption")
+        if let Some(after_bang) = trimmed.strip_prefix("![") {
+            if let Some((alt, rest)) = after_bang.split_once("](") {
+                if let Some(inside) = rest.strip_suffix(')') {
+                    let (url, caption) = if let Some((u, cap)) = inside.split_once(" \"") {
+                        (u.trim(), cap.trim_end_matches('"'))
+                    } else {
+                        (inside.trim(), "")
+                    };
+                    let payload = format!("{alt}|{url}|{caption}|680");
+                    blocks.push(DocBlock::new(alloc_id(next_id), BlockKind::Image, payload));
+                    continue;
+                }
+            }
+        }
+
         if trimmed == "---" || trimmed == "***" {
             blocks.push(DocBlock::new(alloc_id(next_id), BlockKind::Divider, ""));
             continue;
@@ -568,6 +1369,27 @@ pub fn serialize_blocks_to_markdown(blocks: &[DocBlock]) -> String {
                 format!("```{lang}\n{}\n```", block.text)
             }
             BlockKind::Divider => "---".to_string(),
+            BlockKind::CollabTable => CollabTableData::parse(&block.text).to_markdown(),
+            BlockKind::Columns => format!(":::columns\n{}\n:::", block.text),
+            BlockKind::Math => format!("$$\n{}\n$$", block.text),
+            BlockKind::Mermaid => format!("```mermaid\n{}\n```", block.text),
+            BlockKind::Image => {
+                let m = MediaCardData::parse(BlockKind::Image, &block.text);
+                if m.meta_a.is_empty() {
+                    format!("![{}]({})", m.title, m.url)
+                } else {
+                    format!("![{}]({} \"{}\")", m.title, m.url, m.meta_a)
+                }
+            }
+            BlockKind::Audio => format!(":::audio {} :::", block.text),
+            BlockKind::Video => format!(":::video {} :::", block.text),
+            BlockKind::FileAttachment => format!(":::file {} :::", block.text),
+            BlockKind::Poll => format!(":::poll\n{}\n:::", block.text),
+            BlockKind::Countdown => format!(":::countdown {} :::", block.text),
+            BlockKind::Tabs => format!(":::tabs\n{}\n:::", block.text),
+            BlockKind::SyncedBlock => format!(":::synced\n{}\n:::", block.text),
+            BlockKind::LinkPreview => format!(":::bookmark {} :::", block.text),
+            BlockKind::SubpageToc => format!(":::toc {} :::", block.text),
         };
         out.push(line);
     }
@@ -584,7 +1406,7 @@ pub struct SlashMenuItem {
     pub keywords: &'static str,
 }
 
-const SLASH_CATALOG: [SlashMenuItem; 11] = [
+const CORE_SLASH_CATALOG: [SlashMenuItem; 11] = [
     SlashMenuItem {
         kind: BlockKind::Paragraph,
         group: "基础块",
@@ -664,18 +1486,126 @@ const SLASH_CATALOG: [SlashMenuItem; 11] = [
     },
 ];
 
-pub fn slash_menu_items(query: &str) -> Vec<SlashMenuItem> {
+const RICH_SLASH_CATALOG: [SlashMenuItem; 14] = [
+    SlashMenuItem {
+        kind: BlockKind::CollabTable,
+        group: "布局与数据",
+        label: "协同表格",
+        shortcut: "|",
+        keywords: "table grid collab biaoge",
+    },
+    SlashMenuItem {
+        kind: BlockKind::Columns,
+        group: "布局与数据",
+        label: "分栏布局",
+        shortcut: "2col",
+        keywords: "columns col layout multi fenlan",
+    },
+    SlashMenuItem {
+        kind: BlockKind::Tabs,
+        group: "布局与数据",
+        label: "标签页",
+        shortcut: "tabs",
+        keywords: "tabs switcher panel biaoqianye",
+    },
+    SlashMenuItem {
+        kind: BlockKind::SubpageToc,
+        group: "布局与数据",
+        label: "子页面目录",
+        shortcut: "toc",
+        keywords: "toc outline subpage mulu",
+    },
+    SlashMenuItem {
+        kind: BlockKind::Math,
+        group: "公式与图表",
+        label: "数学公式",
+        shortcut: "$$",
+        keywords: "math latex formula equation gongshi",
+    },
+    SlashMenuItem {
+        kind: BlockKind::Mermaid,
+        group: "公式与图表",
+        label: "Mermaid 图表",
+        shortcut: "mermaid",
+        keywords: "mermaid diagram flowchart whiteboard tubiao",
+    },
+    SlashMenuItem {
+        kind: BlockKind::Image,
+        group: "媒体与文件",
+        label: "图片",
+        shortcut: "img",
+        keywords: "image img photo picture tupian",
+    },
+    SlashMenuItem {
+        kind: BlockKind::Audio,
+        group: "媒体与文件",
+        label: "音频",
+        shortcut: "audio",
+        keywords: "audio sound voice mp3 yinpin",
+    },
+    SlashMenuItem {
+        kind: BlockKind::Video,
+        group: "媒体与文件",
+        label: "视频",
+        shortcut: "video",
+        keywords: "video movie mp4 shipin",
+    },
+    SlashMenuItem {
+        kind: BlockKind::FileAttachment,
+        group: "媒体与文件",
+        label: "文件附件",
+        shortcut: "file",
+        keywords: "file attachment pdf upload fujian",
+    },
+    SlashMenuItem {
+        kind: BlockKind::Poll,
+        group: "互动与协同",
+        label: "投票",
+        shortcut: "poll",
+        keywords: "poll vote ballot toupiao",
+    },
+    SlashMenuItem {
+        kind: BlockKind::Countdown,
+        group: "互动与协同",
+        label: "倒计时",
+        shortcut: "timer",
+        keywords: "countdown timer deadline daojishi",
+    },
+    SlashMenuItem {
+        kind: BlockKind::SyncedBlock,
+        group: "互动与协同",
+        label: "同步块",
+        shortcut: "sync",
+        keywords: "synced sync reusable tongbukuai",
+    },
+    SlashMenuItem {
+        kind: BlockKind::LinkPreview,
+        group: "互动与协同",
+        label: "链接预览卡片",
+        shortcut: "link",
+        keywords: "link bookmark preview url lianjie shuqian",
+    },
+];
+
+/// Full catalog of all 25 slash-command items (11 core + 14 rich blocks).
+pub fn all_slash_menu_items(query: &str) -> Vec<SlashMenuItem> {
     let q = query.trim().to_ascii_lowercase();
-    if q.is_empty() {
-        return SLASH_CATALOG.to_vec();
-    }
-    SLASH_CATALOG
+    let iter = CORE_SLASH_CATALOG
         .iter()
-        .copied()
-        .filter(|it| {
-            it.label.to_ascii_lowercase().contains(&q)
-                || it.keywords.contains(&q)
-                || it.shortcut.contains(&q)
-        })
-        .collect()
+        .chain(RICH_SLASH_CATALOG.iter())
+        .copied();
+    if q.is_empty() {
+        return iter.collect();
+    }
+    iter.filter(|it| {
+        it.label.to_ascii_lowercase().contains(&q)
+            || it.keywords.contains(&q)
+            || it.shortcut.contains(&q)
+    })
+    .collect()
+}
+
+/// Slash-menu lookup across all 25 core + rich block kinds.
+pub fn slash_menu_items(query: &str) -> Vec<SlashMenuItem> {
+    all_slash_menu_items(query)
 }

@@ -1,11 +1,13 @@
 pub mod ai;
 pub mod base;
 pub mod doc;
+pub mod doc_extras;
 pub mod drive;
 pub mod home;
 pub mod org;
 pub mod overlays;
 pub mod sheet;
+pub mod sheet_extras;
 pub mod slides;
 pub mod trash;
 pub mod whiteboard;
