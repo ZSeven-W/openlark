@@ -8,6 +8,7 @@ use openlark_core::model::NavModule;
 use openlark_core::responsive::LayoutProfile;
 
 use crate::app_view::OpenLarkAppView;
+use crate::i18n::{nav_label, nav_short_label, t, Locale};
 use crate::icons;
 use crate::text_wrap::hex_color;
 use crate::theme::OpenLarkTheme;
@@ -314,7 +315,12 @@ pub fn render_compact(
 
     let top_bar = render_mobile_header(view, theme, entity.clone(), window, "mob-menu-btn");
 
-    let more_sheet = Sheet::new("mobile-more-sheet", view.mobile_more_sheet_open, "协作套件")
+    let locale = view.admin_extras.locale;
+    let more_sheet = Sheet::new(
+        "mobile-more-sheet",
+        view.mobile_more_sheet_open,
+        t(locale, "shell.collab_suite"),
+    )
         .side(SheetSide::Bottom)
         .extent(220.0)
         .theme(theme.kit)
@@ -363,6 +369,7 @@ pub fn render_compact(
         );
 
     let active_module = view.active_module;
+    let tab_locale = view.admin_extras.locale;
     let e_tabs = entity;
 
     div().size_full().child(
@@ -370,7 +377,8 @@ pub fn render_compact(
             "mobile-adaptive-shell",
             main_content,
             move |placement, _slot| {
-                render_mobile_tabs(active_module, theme, e_tabs, placement).into_any_element()
+                render_mobile_tabs(active_module, tab_locale, theme, e_tabs, placement)
+                    .into_any_element()
             },
         )
         .bg(theme.canvas_bg)
@@ -411,6 +419,8 @@ fn render_openlark_sidebar_inner(
     entity: Entity<OpenLarkAppView>,
     is_mobile_drawer: bool,
 ) -> Div {
+    let locale = view.admin_extras.locale;
+    let active_uploads = view.admin_extras.upload_queue.active_count();
     let e_brand_home = entity.clone();
     let e_fold = entity.clone();
     let e_search = entity.clone();
@@ -421,6 +431,10 @@ fn render_openlark_sidebar_inner(
     let e_new_sheet = entity.clone();
     let e_new_base = entity.clone();
     let e_theme = entity.clone();
+    let e_lang = entity.clone();
+    let e_sec = entity.clone();
+    let e_survey = entity.clone();
+    let e_upload = entity.clone();
     let e_srv = entity.clone();
     let e_acc = entity.clone();
     let e_scroll = entity.clone();
@@ -462,7 +476,7 @@ fn render_openlark_sidebar_inner(
                         .color(theme.kit.text_primary),
                 )
                 .child(
-                    text("云文档")
+                    text(t(locale, "shell.brand_sub"))
                         .size(13.5)
                         .weight(600)
                         .color(theme.kit.text_secondary),
@@ -511,7 +525,7 @@ fn render_openlark_sidebar_inner(
                 .items_center()
                 .child(icons::search(14.0, theme.kit.text_muted))
                 .child(
-                    text("搜索标题和正文")
+                    text(t(locale, "shell.search_placeholder"))
                         .size(13.0)
                         .color(theme.kit.text_muted),
                 ),
@@ -527,7 +541,7 @@ fn render_openlark_sidebar_inner(
     if is_mobile_drawer {
         nav_col = nav_col.child(
             div().w_full().px(8.0).py(4.0).child(
-                text("快捷视图")
+                text(t(locale, "shell.quick_views"))
                     .size(12.0)
                     .weight(500)
                     .color(theme.kit.text_muted),
@@ -576,7 +590,7 @@ fn render_openlark_sidebar_inner(
                 })
                 .child(icons::nav_icon(m, 16.0, icon_color))
                 .child(
-                    text(m.label())
+                    text(nav_label(locale, m))
                         .size(13.5)
                         .weight(if active { 600 } else { 400 })
                         .color(label_color),
@@ -617,7 +631,7 @@ fn render_openlark_sidebar_inner(
                 icons::chevron_right(12.0, theme.kit.text_muted)
             })
             .child(
-                text("置顶文档")
+                text(t(locale, "shell.pinned_docs"))
                     .size(12.0)
                     .weight(500)
                     .color(theme.kit.text_muted),
@@ -634,7 +648,7 @@ fn render_openlark_sidebar_inner(
         if pinned_docs.is_empty() {
             pinned_col = pinned_col.child(
                 div().px(22.0).py(4.0).child(
-                    text("暂无置顶文档")
+                    text(t(locale, "shell.no_pinned_docs"))
                         .size(12.0)
                         .color(theme.kit.text_muted),
                 ),
@@ -712,7 +726,7 @@ fn render_openlark_sidebar_inner(
                             icons::chevron_right(12.0, theme.kit.text_muted)
                         })
                         .child(
-                            text("我的文档库")
+                            text(t(locale, "shell.my_library"))
                                 .size(12.0)
                                 .weight(500)
                                 .color(theme.kit.text_muted),
@@ -891,6 +905,121 @@ fn render_openlark_sidebar_inner(
         }
     }
 
+    // Quick-access Enterprise / Survey / Security / Upload Queue section
+    let tools_col = v_flex()
+        .w_full()
+        .gap(2.0)
+        .pt(12.0)
+        .child(
+            div().w_full().px(8.0).py(4.0).child(
+                text(t(locale, "shell.suite_tools"))
+                    .size(12.0)
+                    .weight(500)
+                    .color(theme.kit.text_muted),
+            ),
+        )
+        .child(
+            h_flex()
+                .id("sb-survey-btn")
+                .w_full()
+                .h(32.0)
+                .px(10.0)
+                .gap(8.0)
+                .items_center()
+                .rounded(6.0)
+                .cursor_pointer()
+                .when(view.admin_extras.survey_modal_open, |d| d.bg(theme.active_bg))
+                .when(!view.admin_extras.survey_modal_open, |d| {
+                    d.hover(|s| s.bg(theme.hover_bg))
+                })
+                .on_click(move |_, _, app| {
+                    e_survey.update(app, |this, tcx| {
+                        this.mobile_drawer_open = false;
+                        this.admin_extras.survey_modal_open = true;
+                        tcx.notify();
+                    });
+                })
+                .child(icons::bullet_list(14.0, theme.kit.accent))
+                .child(
+                    text(t(locale, "shell.survey_entry"))
+                        .size(13.0)
+                        .color(theme.kit.text_primary),
+                ),
+        )
+        .child(
+            h_flex()
+                .id("sb-security-btn")
+                .w_full()
+                .h(32.0)
+                .px(10.0)
+                .gap(8.0)
+                .items_center()
+                .rounded(6.0)
+                .cursor_pointer()
+                .when(view.admin_extras.security_modal_open, |d| {
+                    d.bg(theme.active_bg)
+                })
+                .when(!view.admin_extras.security_modal_open, |d| {
+                    d.hover(|s| s.bg(theme.hover_bg))
+                })
+                .on_click(move |_, _, app| {
+                    e_sec.update(app, |this, tcx| {
+                        this.mobile_drawer_open = false;
+                        this.admin_extras.security_modal_open = true;
+                        tcx.notify();
+                    });
+                })
+                .child(icons::lock(true, 14.0, theme.kit.text_secondary))
+                .child(
+                    text(t(locale, "shell.security_entry"))
+                        .size(13.0)
+                        .color(theme.kit.text_primary),
+                ),
+        )
+        .child(
+            h_flex()
+                .id("sb-upload-btn")
+                .w_full()
+                .h(32.0)
+                .px(10.0)
+                .justify_between()
+                .items_center()
+                .rounded(6.0)
+                .cursor_pointer()
+                .when(view.admin_extras.upload_drawer_open, |d| {
+                    d.bg(theme.active_bg)
+                })
+                .when(!view.admin_extras.upload_drawer_open, |d| {
+                    d.hover(|s| s.bg(theme.hover_bg))
+                })
+                .on_click(move |_, _, app| {
+                    e_upload.update(app, |this, tcx| {
+                        this.mobile_drawer_open = false;
+                        this.admin_extras.upload_drawer_open =
+                            !this.admin_extras.upload_drawer_open;
+                        tcx.notify();
+                    });
+                })
+                .child(
+                    h_flex()
+                        .gap(8.0)
+                        .items_center()
+                        .child(icons::upload_glyph(14.0))
+                        .child(
+                            text(t(locale, "shell.uploads_entry"))
+                                .size(13.0)
+                                .color(theme.kit.text_primary),
+                        ),
+                )
+                .when(active_uploads > 0, |d| {
+                    d.child(
+                        Badge::new("sb-upload-cnt", format!("{active_uploads}"))
+                            .variant(BadgeVariant::Accent)
+                            .theme(theme.kit),
+                    )
+                }),
+        );
+
     let scroll_body = div().w_full().flex_1().min_h(0.0).child(
         VScroll::new(
             "sb-scroll-viewport",
@@ -901,6 +1030,7 @@ fn render_openlark_sidebar_inner(
                 .pt(12.0)
                 .pb(12.0)
                 .child(nav_col)
+                .child(tools_col)
                 .child(pinned_col)
                 .child(docs_col),
         )
@@ -966,8 +1096,33 @@ fn render_openlark_sidebar_inner(
             )
             .child(
                 h_flex()
-                    .gap(4.0)
+                    .gap(3.0)
                     .items_center()
+                    .child(
+                        h_flex()
+                            .id("sb-lang-btn")
+                            .px(6.0)
+                            .h(26.0)
+                            .items_center()
+                            .rounded(6.0)
+                            .cursor_pointer()
+                            .bg(theme.canvas_bg)
+                            .border_1()
+                            .border_color(theme.kit.border)
+                            .hover(|s| s.bg(theme.hover_bg).border_color(theme.kit.accent))
+                            .on_click(move |_, _, app| {
+                                e_lang.update(app, |this, tcx| {
+                                    this.admin_extras.toggle_locale();
+                                    tcx.notify();
+                                });
+                            })
+                            .child(
+                                text(locale.switch_label())
+                                    .size(10.5)
+                                    .weight(600)
+                                    .color(theme.kit.accent),
+                            ),
+                    )
                     .child(icons::icon_button(
                         "sb-theme-btn",
                         if matches!(
@@ -1064,6 +1219,8 @@ fn render_doc_top_header(
     extra_pl: f32,
     extra_pr: f32,
 ) -> Div {
+    let locale = view.admin_extras.locale;
+    let active_uploads = view.admin_extras.upload_queue.active_count();
     let e_drawer = entity.clone();
     let e_home = entity.clone();
     let e_star = entity.clone();
@@ -1072,6 +1229,9 @@ fn render_doc_top_header(
     let e_new = entity.clone();
     let e_ai = entity.clone();
     let e_comments = entity.clone();
+    let e_lang = entity.clone();
+    let e_sec = entity.clone();
+    let e_upload = entity.clone();
     let search_focus = view.search_input.clone();
     let new_title_focus = view.new_title_input.clone();
     let show_expand_btn = always_show_drawer_btn || view.sidebar_collapsed;
@@ -1106,9 +1266,13 @@ fn render_doc_top_header(
                 .rounded(10.0)
                 .bg(theme.hover_bg)
                 .child(
-                    text(format!("{} 人协同中", view.remote_peers.len() + 1))
-                        .size(11.0)
-                        .color(theme.kit.text_secondary),
+                    text(format!(
+                        "{} {}",
+                        view.remote_peers.len() + 1,
+                        t(locale, "shell.peers_online")
+                    ))
+                    .size(11.0)
+                    .color(theme.kit.text_secondary),
                 ),
         );
     } else {
@@ -1225,11 +1389,11 @@ fn render_doc_top_header(
                                 )
                                 .child(
                                     text(if view.doc_locked {
-                                        "已锁定".to_string()
+                                        t(locale, "common.locked").to_string()
                                     } else if view.server_connected {
                                         view.live_sync_status.clone()
                                     } else {
-                                        "已保存".to_string()
+                                        t(locale, "common.saved").to_string()
                                     })
                                     .size(11.0)
                                     .color(theme.kit.text_muted),
@@ -1242,7 +1406,69 @@ fn render_doc_top_header(
                 .gap(8.0)
                 .items_center()
                 .child(
-                    Button::new("hdr-share-btn", "分享")
+                    h_flex()
+                        .id("hdr-lang-btn")
+                        .h(28.0)
+                        .px(8.0)
+                        .items_center()
+                        .rounded(6.0)
+                        .bg(theme.sidebar_bg)
+                        .border_1()
+                        .border_color(theme.kit.border)
+                        .hover(|s| s.bg(theme.hover_bg).border_color(theme.kit.accent))
+                        .cursor_pointer()
+                        .on_click(move |_, _, app| {
+                            e_lang.update(app, |this, tcx| {
+                                this.admin_extras.toggle_locale();
+                                tcx.notify();
+                            });
+                        })
+                        .child(
+                            text(locale.switch_label())
+                                .size(11.5)
+                                .weight(600)
+                                .color(theme.kit.accent),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .id("hdr-upload-btn")
+                        .h(28.0)
+                        .px(8.0)
+                        .gap(4.0)
+                        .items_center()
+                        .rounded(6.0)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.hover_bg))
+                        .on_click(move |_, _, app| {
+                            e_upload.update(app, |this, tcx| {
+                                this.admin_extras.upload_drawer_open =
+                                    !this.admin_extras.upload_drawer_open;
+                                tcx.notify();
+                            });
+                        })
+                        .child(icons::upload_glyph(13.0))
+                        .child(
+                            text(format!("{active_uploads}"))
+                                .size(11.5)
+                                .weight(600)
+                                .color(theme.kit.text_secondary),
+                        ),
+                )
+                .child(icons::icon_button(
+                    "hdr-security-btn",
+                    icons::lock(true, 14.0, theme.kit.text_secondary),
+                    28.0,
+                    theme.hover_bg,
+                    move |_, _, app| {
+                        e_sec.update(app, |this, tcx| {
+                            this.admin_extras.security_modal_open = true;
+                            tcx.notify();
+                        });
+                    },
+                ))
+                .child(
+                    Button::new("hdr-share-btn", t(locale, "common.share"))
                         .primary()
                         .size(ButtonSize::Sm)
                         .theme(theme.kit)
@@ -1341,7 +1567,7 @@ fn render_doc_top_header(
                                 },
                             ))
                             .child(
-                                text("评论")
+                                text(t(locale, "shell.comments"))
                                     .size(12.5)
                                     .weight(500)
                                     .color(if view.doc_comments_open {
@@ -1370,11 +1596,19 @@ fn render_mobile_header(
     let extra_pl = (lead_occ - sa.left).max(0.0);
     let extra_pr = (trail_occ - sa.right).max(0.0);
 
+    let locale = view.admin_extras.locale;
     let e_drawer = entity.clone();
     let e_search = entity.clone();
     let e_create = entity.clone();
+    let e_lang = entity;
     let search_focus = view.search_input.clone();
     let new_title_focus = view.new_title_input.clone();
+
+    let hdr_title = if is_editor_module(view.active_module) {
+        view.current_breadcrumb()
+    } else {
+        nav_label(locale, view.active_module).to_string()
+    };
 
     h_flex()
         .id("mobile-header")
@@ -1402,7 +1636,7 @@ fn render_mobile_header(
                     },
                 ))
                 .child(
-                    text(view.current_breadcrumb())
+                    text(hdr_title)
                         .size(16.0)
                         .weight(700)
                         .color(theme.kit.text_primary),
@@ -1412,6 +1646,30 @@ fn render_mobile_header(
             h_flex()
                 .gap(6.0)
                 .items_center()
+                .child(
+                    h_flex()
+                        .id("mob-lang-btn")
+                        .h(28.0)
+                        .px(7.0)
+                        .items_center()
+                        .rounded(6.0)
+                        .bg(theme.sidebar_bg)
+                        .border_1()
+                        .border_color(theme.kit.border)
+                        .cursor_pointer()
+                        .on_click(move |_, _, app| {
+                            e_lang.update(app, |this, tcx| {
+                                this.admin_extras.toggle_locale();
+                                tcx.notify();
+                            });
+                        })
+                        .child(
+                            text(locale.switch_label())
+                                .size(11.0)
+                                .weight(600)
+                                .color(theme.kit.accent),
+                        ),
+                )
                 .child(icons::icon_button(
                     "mob-search",
                     icons::search(17.0, theme.kit.text_secondary),
@@ -1445,6 +1703,7 @@ fn render_mobile_header(
 
 fn render_mobile_tabs(
     active_module: NavModule,
+    locale: Locale,
     theme: OpenLarkTheme,
     entity: Entity<OpenLarkAppView>,
     placement: AccessoryPlacement,
@@ -1508,7 +1767,7 @@ fn render_mobile_tabs(
                     },
                 ))
                 .child(
-                    text(m.short_label())
+                    text(nav_short_label(locale, m))
                         .size(if is_rail { 10.5 } else { 11.0 })
                         .weight(if active { 700 } else { 400 })
                         .color(if active {
@@ -1538,7 +1797,7 @@ fn render_mobile_tabs(
             })
             .child(icons::more(18.0, theme.kit.text_secondary))
             .child(
-                text("更多")
+                text(t(locale, "common.more"))
                     .size(if is_rail { 10.5 } else { 11.0 })
                     .color(theme.kit.text_secondary),
             ),
@@ -1546,15 +1805,18 @@ fn render_mobile_tabs(
 }
 
 fn render_mobile_more_menu(
-    _view: &OpenLarkAppView,
+    view: &OpenLarkAppView,
     theme: OpenLarkTheme,
     entity: Entity<OpenLarkAppView>,
 ) -> Div {
+    let locale = view.admin_extras.locale;
     let e_doc = entity.clone();
     let e_sheet = entity.clone();
     let e_base = entity.clone();
     let e_slides = entity.clone();
-    let e_board = entity;
+    let e_board = entity.clone();
+    let e_survey = entity.clone();
+    let e_sec = entity;
 
     v_flex().w_full().gap(10.0).child(
         h_flex()
@@ -1562,7 +1824,7 @@ fn render_mobile_more_menu(
             .gap(8.0)
             .flex_wrap()
             .child(
-                Button::new("mob-go-doc", "云文档")
+                Button::new("mob-go-doc", nav_label(locale, NavModule::Doc))
                     .secondary()
                     .theme(theme.kit)
                     .on_click(move |_, app| {
@@ -1574,7 +1836,7 @@ fn render_mobile_more_menu(
                     }),
             )
             .child(
-                Button::new("mob-go-sheet", "电子表格")
+                Button::new("mob-go-sheet", nav_label(locale, NavModule::Sheet))
                     .secondary()
                     .theme(theme.kit)
                     .on_click(move |_, app| {
@@ -1586,7 +1848,7 @@ fn render_mobile_more_menu(
                     }),
             )
             .child(
-                Button::new("mob-go-base", "多维表格")
+                Button::new("mob-go-base", nav_label(locale, NavModule::Base))
                     .secondary()
                     .theme(theme.kit)
                     .on_click(move |_, app| {
@@ -1598,7 +1860,7 @@ fn render_mobile_more_menu(
                     }),
             )
             .child(
-                Button::new("mob-go-slides", "幻灯片")
+                Button::new("mob-go-slides", nav_label(locale, NavModule::Slides))
                     .secondary()
                     .theme(theme.kit)
                     .on_click(move |_, app| {
@@ -1610,13 +1872,37 @@ fn render_mobile_more_menu(
                     }),
             )
             .child(
-                Button::new("mob-go-board", "画板")
+                Button::new("mob-go-board", nav_label(locale, NavModule::Whiteboard))
                     .secondary()
                     .theme(theme.kit)
                     .on_click(move |_, app| {
                         e_board.update(app, |this, tcx| {
                             this.mobile_more_sheet_open = false;
                             this.switch_module(NavModule::Whiteboard);
+                            tcx.notify();
+                        });
+                    }),
+            )
+            .child(
+                Button::new("mob-go-survey", t(locale, "shell.survey_entry"))
+                    .outline()
+                    .theme(theme.kit)
+                    .on_click(move |_, app| {
+                        e_survey.update(app, |this, tcx| {
+                            this.mobile_more_sheet_open = false;
+                            this.admin_extras.survey_modal_open = true;
+                            tcx.notify();
+                        });
+                    }),
+            )
+            .child(
+                Button::new("mob-go-security", t(locale, "shell.security_entry"))
+                    .outline()
+                    .theme(theme.kit)
+                    .on_click(move |_, app| {
+                        e_sec.update(app, |this, tcx| {
+                            this.mobile_more_sheet_open = false;
+                            this.admin_extras.security_modal_open = true;
                             tcx.notify();
                         });
                     }),

@@ -324,6 +324,7 @@ pub struct OpenLarkAppView {
     pub base_extras: crate::views::base_views::BaseExtrasState,
     pub slides_extras: crate::views::slides_extras::SlidesExtrasState,
     pub wb_extras: crate::views::wb_extras::WhiteboardExtrasState,
+    pub admin_extras: crate::views::overlays::AdminAndI18nState,
 }
 
 impl OpenLarkAppView {
@@ -591,6 +592,7 @@ impl OpenLarkAppView {
                 base_extras: Default::default(),
                 slides_extras: Default::default(),
                 wb_extras: Default::default(),
+                admin_extras: Default::default(),
             };
             if view.server_connected {
                 view.start_or_switch_sync();

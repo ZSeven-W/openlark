@@ -4,6 +4,7 @@
 pub mod app_view;
 pub mod block_editor;
 pub mod caret_text;
+pub mod i18n;
 pub mod icons;
 pub mod shell;
 pub mod text_wrap;

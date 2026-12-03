@@ -11,6 +11,7 @@ pub mod sheet;
 pub mod sheet_extras;
 pub mod slides;
 pub mod slides_extras;
+pub mod survey;
 pub mod trash;
 pub mod wb_extras;
 pub mod whiteboard;
