@@ -585,6 +585,13 @@ impl OpenLarkAppView {
                     }
                     if kind == BlockKind::Mermaid {
                         b.code_lang = "mermaid".to_string();
+                    } else if kind == BlockKind::OpenPencil {
+                        b.code_lang = "openpencil".to_string();
+                        self.openpencil
+                            .embed_blocks
+                            .entry(aid)
+                            .or_default()
+                            .template_picker_open = true;
                     }
                 }
                 self.sync_doc_blocks_to_snapshot(cx);
@@ -1133,12 +1140,20 @@ impl OpenLarkAppView {
             .map(|d| d.title.clone())
             .unwrap_or_else(|| "document".to_string());
         let md = serialize_blocks_to_markdown(&self.doc_blocks);
-        let parsed = parse_markdown(&md);
-        let normalized = to_markdown(&parsed);
-        let final_md = if normalized.trim().is_empty() {
+        let has_openpencil = self
+            .doc_blocks
+            .iter()
+            .any(|b| b.kind == BlockKind::OpenPencil);
+        let final_md = if has_openpencil {
             md
         } else {
-            normalized
+            let parsed = parse_markdown(&md);
+            let normalized = to_markdown(&parsed);
+            if normalized.trim().is_empty() {
+                md
+            } else {
+                normalized
+            }
         };
         let artifact = DocExportArtifact {
             format: "Markdown".into(),
@@ -1166,7 +1181,24 @@ impl OpenLarkAppView {
             .find(|d| d.id == self.active_doc_id)
             .map(|d| d.title.clone())
             .unwrap_or_else(|| "document".to_string());
-        let md = format!("# {title}\n\n{}", serialize_blocks_to_markdown(&self.doc_blocks));
+        let mut md_parts = Vec::with_capacity(self.doc_blocks.len());
+        for blk in &self.doc_blocks {
+            if blk.kind == BlockKind::OpenPencil {
+                let op_doc = crate::views::openpencil_embed::parse_block_op_doc(&blk.text);
+                let cap = if op_doc.name.trim().is_empty() {
+                    "OpenPencil 设计稿"
+                } else {
+                    op_doc.name.as_str()
+                };
+                md_parts.push(format!(
+                    "> [OpenPencil 设计稿：{cap}]\n\n```openpencil\n{}\n```",
+                    blk.text
+                ));
+            } else {
+                md_parts.push(serialize_blocks_to_markdown(std::slice::from_ref(blk)));
+            }
+        }
+        let md = format!("# {title}\n\n{}", md_parts.join("\n\n"));
         let md_blocks = parse_markdown(&md);
         let bytes = build_docx(&md_blocks).map_err(|e| e.to_string())?;
         let artifact = DocExportArtifact {
@@ -1196,9 +1228,33 @@ impl OpenLarkAppView {
             .find(|d| d.id == self.active_doc_id)
             .map(|d| d.title.clone())
             .unwrap_or_else(|| "document".to_string());
-        let md = serialize_blocks_to_markdown(&self.doc_blocks);
-        let md_blocks = parse_markdown(&md);
-        let body_html = blocks_to_html(&md_blocks);
+        let mut body_parts = Vec::with_capacity(self.doc_blocks.len());
+        for blk in &self.doc_blocks {
+            if blk.kind == BlockKind::OpenPencil {
+                let op_doc = crate::views::openpencil_embed::parse_block_op_doc(&blk.text);
+                let page_idx = self
+                    .openpencil
+                    .embed_blocks
+                    .get(&blk.id)
+                    .map(|s| s.page_idx)
+                    .unwrap_or(0)
+                    .min(op_doc.pages.len().saturating_sub(1));
+                let svg = openlark_core::openpencil::render_op_to_svg(&op_doc, page_idx);
+                let cap = if op_doc.name.trim().is_empty() {
+                    "OpenPencil 设计稿"
+                } else {
+                    op_doc.name.as_str()
+                };
+                body_parts.push(format!(
+                    "<figure class=\"openpencil-embed\">{svg}<figcaption>{cap}</figcaption></figure>"
+                ));
+            } else {
+                let seg_md = serialize_blocks_to_markdown(std::slice::from_ref(blk));
+                let seg_blocks = parse_markdown(&seg_md);
+                body_parts.push(blocks_to_html(&seg_blocks));
+            }
+        }
+        let body_html = body_parts.join("\n");
         let printable_html = format!(
             "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title>\
              <style>@page{{size:A4;margin:20mm}}body{{font-family:-apple-system,sans-serif;line-height:1.6}}</style>\
@@ -2606,6 +2662,10 @@ pub fn render_rich_block(
             }
             box_el
         }
+
+        BlockKind::OpenPencil => crate::views::openpencil_embed::render_openpencil_block(
+            view, block, idx, is_active, dark, theme, entity,
+        ),
 
         _ => div(),
     }

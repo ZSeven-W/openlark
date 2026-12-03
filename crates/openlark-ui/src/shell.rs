@@ -1815,6 +1815,7 @@ fn render_mobile_more_menu(
     let e_base = entity.clone();
     let e_slides = entity.clone();
     let e_board = entity.clone();
+    let e_design = entity.clone();
     let e_survey = entity.clone();
     let e_sec = entity;
 
@@ -1879,6 +1880,18 @@ fn render_mobile_more_menu(
                         e_board.update(app, |this, tcx| {
                             this.mobile_more_sheet_open = false;
                             this.switch_module(NavModule::Whiteboard);
+                            tcx.notify();
+                        });
+                    }),
+            )
+            .child(
+                Button::new("mob-go-design", nav_label(locale, NavModule::Design))
+                    .secondary()
+                    .theme(theme.kit)
+                    .on_click(move |_, app| {
+                        e_design.update(app, |this, tcx| {
+                            this.mobile_more_sheet_open = false;
+                            this.switch_module(NavModule::Design);
                             tcx.notify();
                         });
                     }),

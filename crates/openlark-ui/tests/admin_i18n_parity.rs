@@ -9,7 +9,7 @@ use openlark_ui::views::overlays::{AccountSecurityTab, AuthSubTab};
 use openlark_ui::views::survey::{SkipCondition, SurveyMode, SurveyQuestionType};
 use openlark_ui::OpenLarkAppView;
 
-const ALL_MODULES: [NavModule; 13] = [
+const ALL_MODULES: [NavModule; 14] = [
     NavModule::Home,
     NavModule::Drive,
     NavModule::Wiki,
@@ -23,6 +23,7 @@ const ALL_MODULES: [NavModule; 13] = [
     NavModule::Base,
     NavModule::Slides,
     NavModule::Whiteboard,
+    NavModule::Design,
 ];
 
 #[test]

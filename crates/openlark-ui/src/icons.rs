@@ -867,6 +867,55 @@ pub fn arrow_down(size: f32, color: Color) -> SvgIcon {
     SvgIcon::new(size, vec![stroke24("M6 9l6 6 6-6", color, 1.9)])
 }
 
+pub fn design(size: f32, color: Color) -> SvgIcon {
+    SvgIcon::new(
+        size,
+        vec![
+            stroke24(
+                "M12 3l8 8-9.5 9.5L4 21l.5-6.5L12 3Z",
+                color,
+                1.8,
+            ),
+            stroke24("M9.5 6.5l8 8", color, 1.6),
+            IconLayer::Oval {
+                cx: 12.0,
+                cy: 12.0,
+                r: 1.5,
+                viewbox: 24.0,
+                color,
+            },
+        ],
+    )
+}
+
+pub fn design_color(size: f32) -> SvgIcon {
+    let indigo = Color::rgb_u8(0x4F, 0x46, 0xE5);
+    let accent = Color::rgb_u8(0x33, 0x70, 0xFF);
+    SvgIcon::new(
+        size,
+        vec![
+            IconLayer::Fill {
+                d: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z",
+                viewbox: 24.0,
+                color: Color::rgb_u8(0xEB, 0xF1, 0xFF),
+                even_odd: false,
+            },
+            stroke24(
+                "M13.5 6.5l4 4L10 18H6v-4l7.5-7.5Z",
+                indigo,
+                1.8,
+            ),
+            IconLayer::Oval {
+                cx: 17.5,
+                cy: 17.5,
+                r: 1.8,
+                viewbox: 24.0,
+                color: accent,
+            },
+        ],
+    )
+}
+
 /// Vector sidebar/navigation icon matching `NavModule`.
 pub fn nav_icon(module: NavModule, size: f32, color: Color) -> SvgIcon {
     match module {
@@ -883,5 +932,6 @@ pub fn nav_icon(module: NavModule, size: f32, color: Color) -> SvgIcon {
         NavModule::Base => base_color(size),
         NavModule::Slides => slides_color(size),
         NavModule::Whiteboard => whiteboard_color(size),
+        NavModule::Design => design(size, color),
     }
 }

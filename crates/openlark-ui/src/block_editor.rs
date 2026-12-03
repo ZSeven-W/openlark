@@ -31,10 +31,11 @@ pub enum BlockKind {
     SyncedBlock,
     LinkPreview,
     SubpageToc,
+    OpenPencil,
 }
 
 impl BlockKind {
-    pub const ALL: [BlockKind; 25] = [
+    pub const ALL: [BlockKind; 26] = [
         Self::Paragraph,
         Self::Heading1,
         Self::Heading2,
@@ -60,9 +61,10 @@ impl BlockKind {
         Self::SyncedBlock,
         Self::LinkPreview,
         Self::SubpageToc,
+        Self::OpenPencil,
     ];
 
-    pub const RICH_KINDS: [BlockKind; 14] = [
+    pub const RICH_KINDS: [BlockKind; 15] = [
         Self::CollabTable,
         Self::Columns,
         Self::Math,
@@ -77,6 +79,7 @@ impl BlockKind {
         Self::SyncedBlock,
         Self::LinkPreview,
         Self::SubpageToc,
+        Self::OpenPencil,
     ];
 
     pub fn label(self) -> &'static str {
@@ -106,6 +109,7 @@ impl BlockKind {
             Self::SyncedBlock => "同步块",
             Self::LinkPreview => "链接预览卡片",
             Self::SubpageToc => "子页面目录",
+            Self::OpenPencil => "OpenPencil 设计稿",
         }
     }
 
@@ -136,6 +140,7 @@ impl BlockKind {
             Self::SyncedBlock => "同步块",
             Self::LinkPreview => "书签",
             Self::SubpageToc => "目录",
+            Self::OpenPencil => "设计稿",
         }
     }
 
@@ -164,6 +169,7 @@ impl BlockKind {
                 | Self::SyncedBlock
                 | Self::LinkPreview
                 | Self::SubpageToc
+                | Self::OpenPencil
         )
     }
 
@@ -186,6 +192,7 @@ impl BlockKind {
             Self::SyncedBlock => "sync-release-notice|OpenLark 产品路线图|本同步块在多个文档间共享，任意位置修改将实时同步到所有引用处。",
             Self::LinkPreview => "OpenLark 架构白皮书|https://openlark.dev/docs/architecture|openlark.dev|纯 Rust 驱动的协同文档、电子表格、多维表格与企业治理一体化套件。",
             Self::SubpageToc => "文档大纲与子页面导航",
+            Self::OpenPencil => r##"{"version":"0.8.5","name":"UI Metric Card","variables":{"primary":{"type":"color","value":"#3370FF"},"canvas":{"type":"color","value":"#FFFFFF"},"border":{"type":"color","value":"#DEE0E3"},"text":{"type":"color","value":"#1F2329"},"text-secondary":{"type":"color","value":"#646A73"},"success":{"type":"color","value":"#00B42A"}},"children":[{"id":"card-root","type":"frame","name":"Metric Card","x":24,"y":24,"width":380,"height":200,"layout":"vertical","gap":12,"padding":24,"cornerRadius":12,"fill":[{"type":"solid","color":"$canvas"}],"stroke":{"thickness":1,"fill":[{"type":"solid","color":"$border"}]},"children":[{"id":"card-title","type":"text","name":"Card Title","content":"Active Workspaces","fontSize":15,"fontWeight":500,"fill":[{"type":"solid","color":"$text-secondary"}]},{"id":"card-value","type":"text","name":"Metric Value","content":"12,840","fontSize":34,"fontWeight":700,"fill":[{"type":"solid","color":"$text"}]},{"id":"card-cta","type":"frame","name":"Primary Button","width":148,"height":36,"cornerRadius":8,"padding":[8,16],"fill":[{"type":"solid","color":"$primary"}],"children":[{"id":"card-cta-label","type":"text","name":"CTA Label","content":"View Report","fontSize":13,"fontWeight":600,"fill":[{"type":"solid","color":"#FFFFFF"}]}]}]}]}"##,
             _ => "",
         }
     }
@@ -762,6 +769,8 @@ impl DocBlock {
                 "rust".to_string()
             } else if kind == BlockKind::Mermaid {
                 "mermaid".to_string()
+            } else if kind == BlockKind::OpenPencil {
+                "openpencil".to_string()
             } else {
                 String::new()
             },
@@ -927,6 +936,7 @@ impl DocBlock {
             "---" | "***" => Some(BlockKind::Divider),
             "```" => Some(BlockKind::Code),
             "```mermaid" => Some(BlockKind::Mermaid),
+            "```openpencil" | "```op" => Some(BlockKind::OpenPencil),
             "$$" => Some(BlockKind::Math),
             _ => None,
         }?;
@@ -944,6 +954,8 @@ impl DocBlock {
             self.code_lang = "rust".to_string();
         } else if matched == BlockKind::Mermaid {
             self.code_lang = "mermaid".to_string();
+        } else if matched == BlockKind::OpenPencil {
+            self.code_lang = "openpencil".to_string();
         }
         Some(matched)
     }
@@ -1013,6 +1025,13 @@ pub fn parse_doc_to_blocks(
                 let b = DocBlock::new(
                     alloc_id(next_id),
                     BlockKind::Mermaid,
+                    code_lines.join("\n"),
+                );
+                blocks.push(b);
+            } else if lang.eq_ignore_ascii_case("openpencil") || lang.eq_ignore_ascii_case("op") {
+                let b = DocBlock::new(
+                    alloc_id(next_id),
+                    BlockKind::OpenPencil,
                     code_lines.join("\n"),
                 );
                 blocks.push(b);
@@ -1390,6 +1409,7 @@ pub fn serialize_blocks_to_markdown(blocks: &[DocBlock]) -> String {
             BlockKind::SyncedBlock => format!(":::synced\n{}\n:::", block.text),
             BlockKind::LinkPreview => format!(":::bookmark {} :::", block.text),
             BlockKind::SubpageToc => format!(":::toc {} :::", block.text),
+            BlockKind::OpenPencil => format!("```openpencil\n{}\n```", block.text),
         };
         out.push(line);
     }
@@ -1486,7 +1506,7 @@ const CORE_SLASH_CATALOG: [SlashMenuItem; 11] = [
     },
 ];
 
-const RICH_SLASH_CATALOG: [SlashMenuItem; 14] = [
+const RICH_SLASH_CATALOG: [SlashMenuItem; 15] = [
     SlashMenuItem {
         kind: BlockKind::CollabTable,
         group: "布局与数据",
@@ -1528,6 +1548,13 @@ const RICH_SLASH_CATALOG: [SlashMenuItem; 14] = [
         label: "Mermaid 图表",
         shortcut: "mermaid",
         keywords: "mermaid diagram flowchart whiteboard tubiao",
+    },
+    SlashMenuItem {
+        kind: BlockKind::OpenPencil,
+        group: "公式与图表",
+        label: "OpenPencil 设计稿",
+        shortcut: "op",
+        keywords: "openpencil op design 设计 sheji vector prototype",
     },
     SlashMenuItem {
         kind: BlockKind::Image,
@@ -1587,7 +1614,7 @@ const RICH_SLASH_CATALOG: [SlashMenuItem; 14] = [
     },
 ];
 
-/// Full catalog of all 25 slash-command items (11 core + 14 rich blocks).
+/// Full catalog of all 26 slash-command items (11 core + 15 rich blocks).
 pub fn all_slash_menu_items(query: &str) -> Vec<SlashMenuItem> {
     let q = query.trim().to_ascii_lowercase();
     let iter = CORE_SLASH_CATALOG
@@ -1605,7 +1632,7 @@ pub fn all_slash_menu_items(query: &str) -> Vec<SlashMenuItem> {
     .collect()
 }
 
-/// Slash-menu lookup across all 25 core + rich block kinds.
+/// Slash-menu lookup across all 26 core + rich block kinds.
 pub fn slash_menu_items(query: &str) -> Vec<SlashMenuItem> {
     all_slash_menu_items(query)
 }

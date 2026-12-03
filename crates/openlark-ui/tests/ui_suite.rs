@@ -4,7 +4,7 @@ use jian_kit::Density;
 use jian_platform::SafeAreaInsets;
 use jian_ui::{Color, TestAppContext};
 
-const ALL_MODULES: [NavModule; 13] = [
+const ALL_MODULES: [NavModule; 14] = [
     NavModule::Home,
     NavModule::Drive,
     NavModule::Wiki,
@@ -18,6 +18,7 @@ const ALL_MODULES: [NavModule; 13] = [
     NavModule::Base,
     NavModule::Slides,
     NavModule::Whiteboard,
+    NavModule::Design,
 ];
 
 #[test]
@@ -316,7 +317,7 @@ fn block_editor_slash_menu_and_operations() {
     use openlark_ui::block_editor::{slash_menu_items, BlockKind};
     use jian_ui::Modifiers;
 
-    assert_eq!(slash_menu_items("").len(), 25);
+    assert_eq!(slash_menu_items("").len(), 26);
     let h2_items = slash_menu_items("h2");
     assert!(h2_items.iter().any(|i| i.kind == BlockKind::Heading2));
     let todo_items = slash_menu_items("todo");
@@ -2097,11 +2098,11 @@ fn mobile_drawer_omits_primary_tab_duplicates_and_search_bar() {
         "mobile drawer should omit desktop Cmd+J search bar"
     );
     assert!(
-        snap.bounds(("sb-nav", 3)).is_some(),
-        "mobile drawer should expose 4 secondary navigation entries (0..=3)"
+        snap.bounds(("sb-nav", 4)).is_some(),
+        "mobile drawer should expose 5 secondary navigation entries (0..=4)"
     );
     assert!(
-        snap.bounds(("sb-nav", 4)).is_none(),
+        snap.bounds(("sb-nav", 5)).is_none(),
         "mobile drawer should not duplicate primary 5-tab navigation entries"
     );
 

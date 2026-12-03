@@ -22,10 +22,10 @@ use openlark_ui::OpenLarkAppView;
 
 #[test]
 fn doc_all_14_rich_blocks_slash_insertion_codecs_and_markdown_roundtrip() {
-    assert_eq!(BlockKind::ALL.len(), 25);
-    assert_eq!(BlockKind::RICH_KINDS.len(), 14);
-    assert_eq!(slash_menu_items("").len(), 25);
-    assert_eq!(all_slash_menu_items("").len(), 25);
+    assert_eq!(BlockKind::ALL.len(), 26);
+    assert_eq!(BlockKind::RICH_KINDS.len(), 15);
+    assert_eq!(slash_menu_items("").len(), 26);
+    assert_eq!(all_slash_menu_items("").len(), 26);
 
     // Verify slash query search hits every rich block kind
     for (q, expected) in [

@@ -5,6 +5,9 @@ pub mod doc;
 pub mod doc_extras;
 pub mod drive;
 pub mod home;
+pub mod op_canvas;
+pub mod openpencil_embed;
+pub mod openpencil_studio;
 pub mod org;
 pub mod overlays;
 pub mod sheet;
@@ -87,6 +90,9 @@ pub fn render_active_module(
         NavModule::Slides => slides::render_slides_view(view, profile, theme, entity, window, cx),
         NavModule::Whiteboard => {
             whiteboard::render_whiteboard_view(view, profile, theme, entity, cx)
+        }
+        NavModule::Design => {
+            openpencil_studio::render_openpencil_studio_view(view, profile, theme, entity, window, cx)
         }
         NavModule::Ai => ai::render_ai_panel(view, profile, theme, entity, false, window, cx),
     }

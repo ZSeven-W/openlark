@@ -18,13 +18,15 @@ pub enum NavModule {
     Base,
     Slides,
     Whiteboard,
+    Design,
 }
 
 impl NavModule {
-    pub const SIDEBAR_PRIMARY: [NavModule; 8] = [
+    pub const SIDEBAR_PRIMARY: [NavModule; 9] = [
         NavModule::Home,
         NavModule::Drive,
         NavModule::Wiki,
+        NavModule::Design,
         NavModule::Ai,
         NavModule::Recent,
         NavModule::Favorites,
@@ -39,11 +41,12 @@ impl NavModule {
         NavModule::Ai,
     ];
 
-    pub const MOBILE_DRAWER_SECONDARY: [NavModule; 4] = [
+    pub const MOBILE_DRAWER_SECONDARY: [NavModule; 5] = [
         NavModule::Recent,
         NavModule::Favorites,
         NavModule::Org,
         NavModule::Trash,
+        NavModule::Design,
     ];
 
     pub fn label(self) -> &'static str {
@@ -61,6 +64,7 @@ impl NavModule {
             Self::Base => "多维表格",
             Self::Slides => "幻灯片",
             Self::Whiteboard => "画板",
+            Self::Design => "设计稿",
         }
     }
 
@@ -86,6 +90,7 @@ impl NavModule {
             Self::Base => "📋",
             Self::Slides => "📑",
             Self::Whiteboard => "🧩",
+            Self::Design => "✏",
         }
     }
 
@@ -104,6 +109,7 @@ impl NavModule {
             Self::Base => "base",
             Self::Slides => "slides",
             Self::Whiteboard => "whiteboard",
+            Self::Design => "design",
         }
     }
 
@@ -122,6 +128,7 @@ impl NavModule {
             "base" | "bitable" => Some(Self::Base),
             "slides" | "ppt" => Some(Self::Slides),
             "whiteboard" | "board" => Some(Self::Whiteboard),
+            "design" | "openpencil" | "op" => Some(Self::Design),
             _ => None,
         }
     }

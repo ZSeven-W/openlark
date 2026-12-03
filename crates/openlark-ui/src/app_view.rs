@@ -325,6 +325,7 @@ pub struct OpenLarkAppView {
     pub slides_extras: crate::views::slides_extras::SlidesExtrasState,
     pub wb_extras: crate::views::wb_extras::WhiteboardExtrasState,
     pub admin_extras: crate::views::overlays::AdminAndI18nState,
+    pub openpencil: crate::views::openpencil_studio::OpenPencilState,
 }
 
 impl OpenLarkAppView {
@@ -424,6 +425,7 @@ impl OpenLarkAppView {
         let board_canvas = app.new_entity(|_| CanvasSurfaceState::new(Density::Default));
         let slides_canvas = app.new_entity(|_| CanvasSurfaceState::new(Density::Default));
         let toasts = app.new_entity(|_| ToastStackState::new());
+        let openpencil = crate::views::openpencil_studio::OpenPencilState::new(app);
         let initial_sync_status = if connected {
             "同步中...".to_string()
         } else {
@@ -593,6 +595,7 @@ impl OpenLarkAppView {
                 slides_extras: Default::default(),
                 wb_extras: Default::default(),
                 admin_extras: Default::default(),
+                openpencil,
             };
             if view.server_connected {
                 view.start_or_switch_sync();

@@ -73,6 +73,8 @@ pub fn nav_label(locale: Locale, module: NavModule) -> &'static str {
         (Locale::EnUs, NavModule::Slides) => "Slides",
         (Locale::ZhCn, NavModule::Whiteboard) => "画板",
         (Locale::EnUs, NavModule::Whiteboard) => "Whiteboard",
+        (Locale::ZhCn, NavModule::Design) => "设计稿",
+        (Locale::EnUs, NavModule::Design) => "Design",
     }
 }
 
@@ -96,6 +98,8 @@ pub fn doc_kind_label(locale: Locale, kind: &str) -> &'static str {
         (Locale::EnUs, "slides") => "Slides",
         (Locale::ZhCn, "board" | "whiteboard") => "画板",
         (Locale::EnUs, "board" | "whiteboard") => "Board",
+        (Locale::ZhCn, "design" | "openpencil") => "设计稿",
+        (Locale::EnUs, "design" | "openpencil") => "Design",
         (Locale::ZhCn, "folder") => "文件夹",
         (Locale::EnUs, "folder") => "Folder",
         (Locale::ZhCn, _) => "文档",
@@ -363,6 +367,30 @@ const CATALOG: &[TranslationEntry] = &[
     TranslationEntry { key: "wiki.title", zh_cn: "知识库", en_us: "Wiki" },
     TranslationEntry { key: "wiki.new_space", zh_cn: "+ 新建知识库", en_us: "+ New Wiki Space" },
     TranslationEntry { key: "wiki.new_page", zh_cn: "+ 新建词条页面", en_us: "+ New Page" },
+
+    // ── OpenPencil Studio & Doc Embed ────────────────────────────────────────
+    TranslationEntry { key: "op.title", zh_cn: "OpenPencil 设计稿", en_us: "OpenPencil Design" },
+    TranslationEntry { key: "op.insert_design", zh_cn: "插入设计稿", en_us: "Insert Design" },
+    TranslationEntry { key: "op.open_studio", zh_cn: "在 OpenPencil 中编辑", en_us: "Edit in OpenPencil" },
+    TranslationEntry { key: "op.sync_to_doc", zh_cn: "同步回文档", en_us: "Sync to Doc" },
+    TranslationEntry { key: "op.canvas", zh_cn: "画布", en_us: "Canvas" },
+    TranslationEntry { key: "op.code", zh_cn: "代码", en_us: "Code" },
+    TranslationEntry { key: "op.lint", zh_cn: "检查", en_us: "Lint" },
+    TranslationEntry { key: "op.design_tab", zh_cn: "设计", en_us: "Design" },
+    TranslationEntry { key: "op.pages", zh_cn: "页面", en_us: "Pages" },
+    TranslationEntry { key: "op.layers", zh_cn: "图层", en_us: "Layers" },
+    TranslationEntry { key: "op.variables", zh_cn: "设计变量", en_us: "Variables" },
+    TranslationEntry { key: "op.templates", zh_cn: "模板", en_us: "Templates" },
+    TranslationEntry { key: "op.import_op", zh_cn: "导入 .op", en_us: "Import .op" },
+    TranslationEntry { key: "op.export_op", zh_cn: "导出 .op", en_us: "Export .op" },
+    TranslationEntry { key: "op.export_svg", zh_cn: "导出 SVG", en_us: "Export SVG" },
+    TranslationEntry { key: "op.harness_title", zh_cn: "内置 Harness 配置", en_us: "Built-in Harness Config" },
+    TranslationEntry { key: "op.harness_short", zh_cn: "内置 Harness", en_us: "Built-in Harness" },
+    TranslationEntry { key: "op.harness_generate", zh_cn: "生成设计稿", en_us: "Generate Design" },
+    TranslationEntry { key: "op.harness_base_url", zh_cn: "API Base URL", en_us: "API Base URL" },
+    TranslationEntry { key: "op.harness_model", zh_cn: "模型名称", en_us: "Model Name" },
+    TranslationEntry { key: "op.harness_api_key", zh_cn: "API Key", en_us: "API Key" },
+    TranslationEntry { key: "op.harness_system_prompt", zh_cn: "系统提示词", en_us: "System Prompt" },
 
     // ── Theme labels ─────────────────────────────────────────────────────────
     TranslationEntry { key: "theme.light", zh_cn: "切换主题（当前：浅色）", en_us: "Theme (Light)" },

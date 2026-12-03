@@ -564,6 +564,49 @@ fn render_format_bar(
         }
     }
 
+    let e_insert_op = entity.clone();
+    left_group = left_group
+        .child(div().w(1.0).h(16.0).mx(3.0).bg(theme.kit.border))
+        .child(
+            h_flex()
+                .id("doc-insert-openpencil-btn")
+                .h(26.0)
+                .px(8.0)
+                .gap(5.0)
+                .items_center()
+                .rounded(5.0)
+                .border_1()
+                .border_color(theme.kit.border)
+                .opacity(if locked { 0.45 } else { 1.0 })
+                .cursor(if locked {
+                    CursorStyle::NotAllowed
+                } else {
+                    CursorStyle::Pointer
+                })
+                .when(!locked, |d| d.hover(|s| s.bg(theme.hover_bg)))
+                .on_click(move |_, _, app| {
+                    e_insert_op.update(app, |this, tcx| {
+                        if !this.doc_locked {
+                            this.insert_openpencil_block(
+                                Some(openlark_core::openpencil::OpTemplateKind::UiCard),
+                                true,
+                                tcx,
+                            );
+                            tcx.notify();
+                        }
+                    });
+                })
+                .child(icons::design_color(14.0))
+                .when(!compact, |d| {
+                    d.child(
+                        text("插入设计稿")
+                            .size(12.0)
+                            .weight(500)
+                            .color(theme.kit.text_primary),
+                    )
+                }),
+        );
+
     let right_group = h_flex()
         .gap(6.0)
         .items_center()
@@ -2213,6 +2256,7 @@ fn block_kind_icon(
         BlockKind::SyncedBlock => icons::copy(size, theme.kit.destructive).into_any_element(),
         BlockKind::LinkPreview => icons::link(size, color).into_any_element(),
         BlockKind::SubpageToc => icons::outline(size, color).into_any_element(),
+        BlockKind::OpenPencil => icons::design_color(size).into_any_element(),
     }
 }
 
