@@ -1,0 +1,28 @@
+name: Release Pure-Rust Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build pure-Rust server & CLI
+        run: |
+          sed -i.bak '/"crates\/jiange-ui"/d; /"crates\/jiange-desktop"/d; /"crates\/jiange-hosts"/d; /^jian-/d; /^jiange-ui =/d' Cargo.toml
+          cargo build --release -p jiange-server -p jiange-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jiange-${{ matrix.os }}
+          path: |
+            target/release/jiange
+            target/release/jiange-server

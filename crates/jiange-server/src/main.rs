@@ -1,0 +1,50 @@
+use std::path::PathBuf;
+
+use jiange_server::{build_router, AppState};
+
+#[tokio::main]
+async fn main() {
+    let mut addr = std::env::var("JIANGE_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
+    let mut data_dir: Option<PathBuf> = std::env::var("JIANGE_DATA_DIR").ok().map(PathBuf::from);
+    let mut data_file: Option<PathBuf> = std::env::var("JIANGE_DATA_FILE").ok().map(PathBuf::from);
+    let mut demo_mode = matches!(
+        std::env::var("JIANGE_DEMO_MODE").as_deref(),
+        Ok("1" | "true" | "TRUE" | "yes")
+    );
+
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--addr" => {
+                if let Some(v) = args.next() {
+                    addr = v;
+                }
+            }
+            "--data-dir" => {
+                if let Some(v) = args.next() {
+                    data_dir = Some(PathBuf::from(v));
+                }
+            }
+            "--data-file" => {
+                if let Some(v) = args.next() {
+                    data_file = Some(PathBuf::from(v));
+                }
+            }
+            "--demo" => {
+                demo_mode = true;
+            }
+            _ => {}
+        }
+    }
+
+    let persistence = data_dir.or(data_file);
+    let state = AppState::new_with_persistence(persistence, demo_mode);
+    let app = build_router(state);
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .expect("bind jiange-server listener");
+    println!("jiange-rust-server listening on http://{addr} (demo_mode={demo_mode})");
+    axum::serve(listener, app)
+        .await
+        .expect("serve jiange-server");
+}

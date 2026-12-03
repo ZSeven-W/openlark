@@ -1,52 +1,33 @@
-# Multi-stage build: compile workspace SDKs + web frontend, embed into the Go server,
-# and ship a static binary. Nothing is read from the repo at runtime.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+# Multi-stage build for pure-Rust Jiange Server + CLI (embedded SQLite WAL)
+FROM --platform=$BUILDPLATFORM rust:1.86-bookworm AS builder
 WORKDIR /src
-RUN corepack enable
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
-COPY apps/web/package.json apps/web/
-COPY packages/base-sdk/package.json packages/base-sdk/
-COPY packages/base-ui/package.json packages/base-ui/
-COPY packages/collab/package.json packages/collab/
-COPY packages/doc-sdk/package.json packages/doc-sdk/
-COPY packages/doc-ui/package.json packages/doc-ui/
-COPY packages/ooxml/package.json packages/ooxml/
-COPY packages/render-gpu/package.json packages/render-gpu/
-COPY packages/sheet-sdk/package.json packages/sheet-sdk/
-COPY packages/sheet-ui/package.json packages/sheet-ui/
-COPY packages/slides-sdk/package.json packages/slides-sdk/
-COPY packages/slides-ui/package.json packages/slides-ui/
-COPY packages/whiteboard-sdk/package.json packages/whiteboard-sdk/
-COPY packages/whiteboard-ui/package.json packages/whiteboard-ui/
-RUN pnpm install --frozen-lockfile
-COPY scripts/clean-sdk-dist.mjs scripts/
-COPY apps/web apps/web
-COPY packages packages
-RUN pnpm --filter @jiange/web... build
 
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS server
-ARG TARGETOS
-ARG TARGETARCH
-WORKDIR /src/server
-COPY server/go.mod server/go.sum ./
-RUN go mod download
-COPY server/ .
-COPY --from=web /src/apps/web/dist ./webui/dist
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "-s -w" -o /out/jiange ./cmd/jiange
+COPY Cargo.toml Cargo.lock ./
+COPY crates/jiange-collab crates/jiange-collab
+COPY crates/jiange-ooxml crates/jiange-ooxml
+COPY crates/jiange-core crates/jiange-core
+COPY crates/jiange-server crates/jiange-server
+COPY crates/jiange-cli crates/jiange-cli
 
-FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata \
-	&& adduser -D -H -u 1000 jiange
+RUN sed -i '/"crates\/jiange-ui"/d; /"crates\/jiange-desktop"/d; /"crates\/jiange-hosts"/d; /^jian-/d; /^jiange-ui =/d' Cargo.toml \
+ && cargo build --release -p jiange-server -p jiange-cli
 
-COPY --from=server /out/jiange /usr/local/bin/jiange
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 1000 --home-dir /data --no-create-home jiange
+
+COPY --from=builder /src/target/release/jiange-server /usr/local/bin/jiange-server
+COPY --from=builder /src/target/release/jiange /usr/local/bin/jiange
 COPY docker-entrypoint.sh /docker-entrypoint.sh
-RUN chmod 0755 /usr/local/bin/jiange /docker-entrypoint.sh \
-	&& mkdir -p /data/blobs \
-	&& chown -R jiange:jiange /data
+RUN chmod 0755 /usr/local/bin/jiange-server /usr/local/bin/jiange /docker-entrypoint.sh \
+ && mkdir -p /data/blobs \
+ && chown -R jiange:jiange /data
 
 USER jiange
 ENV JIANGE_SECURE_COOKIES=true \
-	JIANGE_AUTO_VERSION_EVERY=0 \
-	PORT=8080
+    JIANGE_DATA_DIR=/data \
+    PORT=8080
+VOLUME ["/data"]
 EXPOSE 8080
 ENTRYPOINT ["/docker-entrypoint.sh"]

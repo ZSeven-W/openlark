@@ -1,18 +1,11 @@
-# The multi-stage Dockerfile needs the workspace sources only; everything
-# else stays out of the build context.
 *
-!package.json
-!pnpm-workspace.yaml
-!pnpm-lock.yaml
+!Cargo.toml
+!Cargo.lock
+!crates
 !docker-entrypoint.sh
-!apps
-!packages
-!scripts/clean-sdk-dist.mjs
-!server
-# junk inside the kept trees
-**/node_modules
-**/dist
-**/coverage
-**/*.tsbuildinfo
+!spec
+**/target
+**/*.db
+**/*.db-wal
+**/*.db-shm
 **/*.log
-server/bin

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Map the platform PORT (Render default is 10000) onto JIANGE_ADDR.
+# Pure-Rust Jiange server entrypoint
 set -eu
 
 if [ -z "${JIANGE_ADDR:-}" ]; then
@@ -12,15 +12,11 @@ if [ -z "${JIANGE_ADDR:-}" ]; then
 	export JIANGE_ADDR
 fi
 
-# Default to local disk blobs only when S3/MinIO is not configured.
-if [ -z "${JIANGE_S3_ENDPOINT:-}" ] && [ -z "${JIANGE_BLOB_DIR:-}" ]; then
-	export JIANGE_BLOB_DIR="/data/blobs"
-fi
-if [ -n "${JIANGE_BLOB_DIR:-}" ]; then
-	mkdir -p "$JIANGE_BLOB_DIR"
-fi
+export JIANGE_DATA_DIR="${JIANGE_DATA_DIR:-/data}"
+export JIANGE_BLOB_DIR="${JIANGE_BLOB_DIR:-$JIANGE_DATA_DIR/blobs}"
+mkdir -p "$JIANGE_DATA_DIR" "$JIANGE_BLOB_DIR"
 
 export JIANGE_SECURE_COOKIES="${JIANGE_SECURE_COOKIES:-true}"
-export JIANGE_AUTO_VERSION_EVERY="${JIANGE_AUTO_VERSION_EVERY:-0}"
+DB_FILE="${JIANGE_DB_FILE:-$JIANGE_DATA_DIR/jiange.db}"
 
-exec /usr/local/bin/jiange
+exec /usr/local/bin/jiange server --addr "$JIANGE_ADDR" --data-file "$DB_FILE"

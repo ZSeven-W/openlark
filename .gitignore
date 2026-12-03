@@ -1,19 +1,12 @@
-node_modules
-dist
+/target
+target/
+*.png
 *.log
 .env
-server/bin
-coverage
-*.tsbuildinfo
-output
-docs
 .DS_Store
-playwright-report
-test-results
-
-# Embedded UI on the Uppcoder deploy branch: a plain `go build` needs these files.
-!server/webui/dist/.gitkeep
-
-# Built on the stack at start; attachments written at runtime.
-/jiange
+*.db
+*.db-wal
+*.db-shm
+mobile/ios/build/
+mobile/ios/JiangeiOS.xcodeproj/
 /data

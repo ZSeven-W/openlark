@@ -1,0 +1,27 @@
+[package]
+name = "jiange-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "jiange"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+jiange-collab.workspace = true
+jiange-core = { workspace = true, features = ["native-http"] }
+jiange-ooxml.workspace = true
+jiange-server.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+urlencoding.workspace = true
+
+[dev-dependencies]
+reqwest.workspace = true
