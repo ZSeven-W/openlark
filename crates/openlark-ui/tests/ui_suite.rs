@@ -224,7 +224,9 @@ fn headless_wgpu_renders_non_blank_openlark_frame() {
     assert_eq!(frame.height, 640);
     let non_bg = frame
         .rgba8
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|px| px[0] != 255 || px[1] != 255 || px[2] != 255)
         .count();
     assert!(non_bg > 1000, "rendered frame should contain visible OpenLark UI");
@@ -393,7 +395,9 @@ fn all_views_and_vector_icons_render_cleanly_at_2x() {
         });
         let (_rep, rgba) = host.render_offscreen_rgba8().expect("render 2x module");
         let non_white = rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|px| px[0] < 252 || px[1] < 252 || px[2] < 252)
             .count();
         assert!(
@@ -648,7 +652,7 @@ fn stage2_editing_and_presenter_render_cleanly_at_2x() {
             let path = std::path::Path::new(dir).join(format!("{name}.ppm"));
             let mut rgb = Vec::with_capacity((w * h * 3) as usize + 32);
             rgb.extend_from_slice(format!("P6\n{w} {h}\n255\n").as_bytes());
-            for px in rgba.chunks_exact(4) {
+            for px in rgba.as_chunks::<4>().0 {
                 rgb.push(px[0]);
                 rgb.push(px[1]);
                 rgb.push(px[2]);
@@ -735,7 +739,9 @@ fn stage2_editing_and_presenter_render_cleanly_at_2x() {
         ("board-mindmap", rgba5),
     ] {
         let non_white = rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|px| px[0] < 252 || px[1] < 252 || px[2] < 252)
             .count();
         assert!(
@@ -975,7 +981,7 @@ fn stage_ab_ux_polish_render_cleanly_at_2x() {
             let path = std::path::Path::new(dir).join(format!("{name}.ppm"));
             let mut rgb = Vec::with_capacity((w * h * 3) as usize + 32);
             rgb.extend_from_slice(format!("P6\n{w} {h}\n255\n").as_bytes());
-            for px in rgba.chunks_exact(4) {
+            for px in rgba.as_chunks::<4>().0 {
                 rgb.push(px[0]);
                 rgb.push(px[1]);
                 rgb.push(px[2]);
@@ -1080,7 +1086,9 @@ fn stage_ab_ux_polish_render_cleanly_at_2x() {
         ("ai-input-caret", rgba4),
     ] {
         let non_white = rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|px| px[0] < 252 || px[1] < 252 || px[2] < 252)
             .count();
         assert!(
@@ -1528,7 +1536,7 @@ fn slides_elements_and_board_hover_cursor_work_and_render_2x() {
             let path = std::path::Path::new(dir).join(format!("{name}.ppm"));
             let mut rgb = Vec::with_capacity((w * h * 3) as usize + 32);
             rgb.extend_from_slice(format!("P6\n{w} {h}\n255\n").as_bytes());
-            for px in rgba.chunks_exact(4) {
+            for px in rgba.as_chunks::<4>().0 {
                 rgb.push(px[0]);
                 rgb.push(px[1]);
                 rgb.push(px[2]);
@@ -1638,7 +1646,7 @@ fn feishu_slides_shapes_and_baseline_caret_verify_2x() {
             let path = std::path::Path::new(dir).join(format!("{name}.ppm"));
             let mut rgb = Vec::with_capacity((w * h * 3) as usize + 32);
             rgb.extend_from_slice(format!("P6\n{w} {h}\n255\n").as_bytes());
-            for px in rgba.chunks_exact(4) {
+            for px in rgba.as_chunks::<4>().0 {
                 rgb.push(px[0]);
                 rgb.push(px[1]);
                 rgb.push(px[2]);
@@ -2127,7 +2135,7 @@ fn workspace_ai_dialog_renders_polished_layout_and_wraps_full_width() {
 
     if let Ok(out_dir) = std::env::var("OPENLARK_SCREENSHOT_DIR") {
         let mut rgb = Vec::with_capacity(2200 * 1520 * 3);
-        for px in rgba.chunks_exact(4) {
+        for px in rgba.as_chunks::<4>().0 {
             rgb.extend_from_slice(&px[..3]);
         }
         let header = "P6\n2200 1520\n255\n".to_string();
@@ -2239,7 +2247,7 @@ fn collapsed_sidebar_expand_button_does_not_overlap_page_titles() {
             .render_offscreen_rgba8()
             .expect("render collapsed home screenshot");
         let mut rgb = Vec::with_capacity(2200 * 1520 * 3);
-        for px in rgba.chunks_exact(4) {
+        for px in rgba.as_chunks::<4>().0 {
             rgb.extend_from_slice(&px[..3]);
         }
         let header = "P6\n2200 1520\n255\n".to_string();

@@ -191,12 +191,14 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
 
 fn decode_utf16(bytes: &[u8], big_endian: bool) -> String {
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| {
             if big_endian {
-                u16::from_be_bytes([c[0], c[1]])
+                u16::from_be_bytes(*c)
             } else {
-                u16::from_le_bytes([c[0], c[1]])
+                u16::from_le_bytes(*c)
             }
         })
         .collect();
@@ -850,7 +852,9 @@ fn read_pdf_hex_string(b: &[u8], idx: &mut usize) -> String {
         }
     };
     let raw: Vec<u8> = hex
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| (hex_val(pair[0]) << 4) | hex_val(pair[1]))
         .collect();
     decode_pdf_string_bytes(&raw)

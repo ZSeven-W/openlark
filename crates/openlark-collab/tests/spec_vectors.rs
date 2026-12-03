@@ -48,7 +48,7 @@ fn decode_base64(input: &str) -> Vec<u8> {
         .collect();
     assert_eq!(clean.len() % 4, 0, "invalid base64 length");
     let mut out = Vec::with_capacity((clean.len() / 4) * 3);
-    for chunk in clean.chunks_exact(4) {
+    for chunk in clean.as_chunks::<4>().0 {
         let a = val(chunk[0]).expect("invalid base64 char");
         let b = val(chunk[1]).expect("invalid base64 char");
         out.push((a << 2) | (b >> 4));

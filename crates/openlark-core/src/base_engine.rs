@@ -873,7 +873,7 @@ fn eval_base_node(
                 };
             }
             if fn_name == "IFS" {
-                for chunk in args.chunks_exact(2) {
+                for chunk in args.as_chunks::<2>().0 {
                     if eval_base_node(&chunk[0], get_ref)?.as_bool() {
                         return eval_base_node(&chunk[1], get_ref);
                     }

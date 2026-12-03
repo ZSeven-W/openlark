@@ -220,7 +220,9 @@ unsafe fn read_rect_slice(ptr: *const f32, count: u32) -> Vec<ReservedRegion> {
     }
     let len = (count as usize).min(32);
     let raw = unsafe { std::slice::from_raw_parts(ptr, len * 4) };
-    raw.chunks_exact(4)
+    raw.as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| ReservedRegion::new(c[0], c[1], c[2], c[3]))
         .filter(|r| r.width > 0.0 && r.height > 0.0)
         .collect()

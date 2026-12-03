@@ -803,7 +803,7 @@ fn fn_ifs(args: &[AstNode], ctx: &mut EvalContext<'_>) -> FormulaValue {
     if args.is_empty() || !args.len().is_multiple_of(2) {
         return FormulaValue::Error("#VALUE!".into());
     }
-    for pair in args.chunks_exact(2) {
+    for pair in args.as_chunks::<2>().0 {
         let cond = ctx.eval_ast(&pair[0]);
         match first_scalar(&cond).as_bool() {
             Ok(true) => return ctx.eval_ast(&pair[1]),
@@ -1371,7 +1371,7 @@ fn fn_multi_cond_agg(name: &str, args: &[AstNode], ctx: &mut EvalContext<'_>) ->
     };
 
     let mut pairs: Vec<(Vec<FormulaValue>, FormulaValue)> = Vec::new();
-    for chunk in args[pair_start..].chunks_exact(2) {
+    for chunk in args[pair_start..].as_chunks::<2>().0 {
         let r = flatten_arg(&ctx.eval_ast(&chunk[0]));
         let c = first_scalar(&ctx.eval_ast(&chunk[1])).clone();
         pairs.push((r, c));
