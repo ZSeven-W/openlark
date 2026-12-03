@@ -11,6 +11,7 @@ use jian_platform::SafeAreaInsets;
 use jian_ui::{Color, Entity, Modifiers, MouseButton, Point2D, WgpuWindowHost};
 use openlark_core::model::NavModule;
 use openlark_ui::OpenLarkAppView;
+use serde_json::json;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
@@ -73,6 +74,35 @@ pub async fn start_openlark_web(
     })
 }
 
+fn normalize_web_key(key: &str, mods: Modifiers) -> Option<String> {
+    match key {
+        "Enter" => Some("enter".to_string()),
+        "Backspace" => Some("backspace".to_string()),
+        "Delete" => Some("delete".to_string()),
+        "Escape" => Some("escape".to_string()),
+        "Tab" => Some("tab".to_string()),
+        " " | "Spacebar" => Some(" ".to_string()),
+        "Home" => Some("home".to_string()),
+        "End" => Some("end".to_string()),
+        "ArrowLeft" => Some("arrowleft".to_string()),
+        "ArrowRight" => Some("arrowright".to_string()),
+        "ArrowUp" => Some("arrowup".to_string()),
+        "ArrowDown" => Some("arrowdown".to_string()),
+        "Shift" | "Control" | "Alt" | "Meta" | "CapsLock" | "Dead" | "Process" | "Unidentified" => {
+            None
+        }
+        other => {
+            if mods.intersects(Modifiers::CONTROL | Modifiers::META | Modifiers::ALT)
+                && other.chars().count() == 1
+            {
+                Some(other.to_ascii_lowercase())
+            } else {
+                Some(other.to_string())
+            }
+        }
+    }
+}
+
 #[wasm_bindgen]
 impl OpenLarkWebHost {
     pub fn resize(&mut self, css_width: f32, css_height: f32, dpr: f32) {
@@ -112,7 +142,168 @@ impl OpenLarkWebHost {
     }
 
     pub fn on_key_down(&mut self, key: String) {
-        self.host.key_down(&key, Modifiers::empty(), false);
+        if let Some(norm) = normalize_web_key(&key, Modifiers::empty()) {
+            self.host.key_down(&norm, Modifiers::empty(), false);
+        }
+    }
+
+    pub fn on_key_event(
+        &mut self,
+        key: String,
+        shift: bool,
+        ctrl: bool,
+        alt: bool,
+        meta: bool,
+    ) {
+        let mut mods = Modifiers::empty();
+        if shift {
+            mods |= Modifiers::SHIFT;
+        }
+        if ctrl {
+            mods |= Modifiers::CONTROL;
+        }
+        if alt {
+            mods |= Modifiers::ALT;
+        }
+        if meta {
+            mods |= Modifiers::META;
+        }
+        if let Some(norm) = normalize_web_key(&key, mods) {
+            self.host.key_down(&norm, mods, false);
+        }
+    }
+
+    pub fn on_text_input(&mut self, text: String) {
+        if !text.is_empty() {
+            let _ = self.host.text_input(&text);
+        }
+    }
+
+    pub fn set_preedit(&mut self, text: String) {
+        let pre = (!text.is_empty()).then_some(text);
+        self.host.set_ime_preedit(pre);
+    }
+
+    pub fn wants_text_input(&self) -> bool {
+        self.host.wants_text_input()
+    }
+
+    pub fn ime_cursor_rect(&self) -> Option<Vec<f32>> {
+        let r = self.host.ime_cursor_rect()?;
+        Some(vec![r.origin.x, r.origin.y, r.size.x, r.size.y])
+    }
+
+    pub fn connect_server(&mut self, url: String) -> bool {
+        let trimmed = url.trim().to_string();
+        if trimmed.is_empty() {
+            return false;
+        }
+        self.host.update_entity(&self.view, |v, vcx| {
+            v.connect_server(&trimmed, vcx);
+            vcx.notify();
+        });
+        true
+    }
+
+    pub fn poll_sync(&mut self) -> u32 {
+        let mut count = 0u32;
+        self.host.update_entity(&self.view, |v, vcx| {
+            count = v.poll_remote_sync_count(vcx);
+        });
+        count
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.host.read_entity(&self.view, |v| v.server_connected)
+    }
+
+    pub fn sync_status(&self) -> String {
+        self.host
+            .read_entity(&self.view, |v| v.live_sync_status.clone())
+    }
+
+    pub fn export_active_json(&self) -> String {
+        self.host.read_entity(&self.view, |v| {
+            let payload = match v.active_module {
+                NavModule::Doc => {
+                    let meta = v.snapshot.docs.iter().find(|d| d.id == v.active_doc_id);
+                    let content = v
+                        .snapshot
+                        .doc_contents
+                        .iter()
+                        .find(|c| c.doc_id == v.active_doc_id);
+                    json!({
+                        "module": "doc",
+                        "docId": v.active_doc_id,
+                        "meta": meta,
+                        "content": content,
+                    })
+                }
+                NavModule::Sheet => {
+                    let wb = v
+                        .snapshot
+                        .sheets
+                        .iter()
+                        .find(|s| s.doc_id == v.active_sheet_doc_id);
+                    json!({
+                        "module": "sheet",
+                        "docId": v.active_sheet_doc_id,
+                        "activeTabIdx": v.active_sheet_tab_idx,
+                        "workbook": wb,
+                    })
+                }
+                NavModule::Base => {
+                    let table = v
+                        .snapshot
+                        .bases
+                        .iter()
+                        .find(|b| b.doc_id == v.active_base_doc_id);
+                    json!({
+                        "module": "base",
+                        "docId": v.active_base_doc_id,
+                        "table": table,
+                    })
+                }
+                NavModule::Slides => {
+                    let deck = v
+                        .snapshot
+                        .slides
+                        .iter()
+                        .find(|s| s.doc_id == v.active_slides_doc_id);
+                    json!({
+                        "module": "slides",
+                        "docId": v.active_slides_doc_id,
+                        "activeSlideIdx": v.active_slide_idx,
+                        "deck": deck,
+                    })
+                }
+                NavModule::Whiteboard => {
+                    let board = v
+                        .snapshot
+                        .boards
+                        .iter()
+                        .find(|b| b.doc_id == v.active_board_doc_id);
+                    json!({
+                        "module": "board",
+                        "docId": v.active_board_doc_id,
+                        "board": board,
+                    })
+                }
+                other => json!({
+                    "module": other.slug(),
+                    "snapshot": v.snapshot,
+                }),
+            };
+
+            let envelope = json!({
+                "serverConnected": v.server_connected,
+                "serverUrl": v.server_url,
+                "syncStatus": v.live_sync_status,
+                "remotePeers": v.remote_peers,
+                "active": payload,
+            });
+            serde_json::to_string_pretty(&envelope).unwrap_or_else(|_| "{}".to_string())
+        })
     }
 
     pub fn switch_module(&mut self, slug: String) {
@@ -125,6 +316,9 @@ impl OpenLarkWebHost {
     }
 
     pub fn render_frame(&mut self) -> bool {
+        self.host.update_entity(&self.view, |v, vcx| {
+            v.poll_remote_sync(vcx);
+        });
         if self.host.is_surface_attached() {
             self.host.present_surface_frame(|| {}).is_ok()
         } else {

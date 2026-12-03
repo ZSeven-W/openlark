@@ -7,6 +7,7 @@ license.workspace = true
 [features]
 default = []
 native-http = ["openlark-core/native-http"]
+wasm-http = ["openlark-core/wasm-http"]
 
 [dependencies]
 jian-a11y.workspace = true

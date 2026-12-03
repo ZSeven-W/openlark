@@ -15,5 +15,12 @@ pub mod client;
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
 pub mod sync_client;
 
+#[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+pub mod wasm_client;
+#[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+pub mod wasm_sync;
+#[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+pub use wasm_sync as sync_client;
+
 pub use model::*;
 pub use responsive::{compute_layout_profile, LayoutMode, LayoutProfile};

@@ -281,10 +281,18 @@ pub struct OpenLarkAppView {
     pub remote_presenter_slide: Option<(usize, String)>,
     pub share_link_url: Option<String>,
     collab_markdown_shadow: String,
-    #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-http"),
+        all(target_arch = "wasm32", feature = "wasm-http")
+    ))]
     sync_handle: Option<openlark_core::sync_client::OpenLarkSyncHandle>,
-    #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-http"),
+        all(target_arch = "wasm32", feature = "wasm-http")
+    ))]
     on_sync_wake: Option<openlark_core::sync_client::WakeCallback>,
+    #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+    wasm_http: Option<openlark_core::wasm_client::WasmHttpBridge>,
 
     pub focus_handle: FocusHandle,
     pub search_input: Entity<InputState>,
@@ -328,6 +336,12 @@ impl OpenLarkAppView {
                 }
             }
         }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        let initial_wasm_http = server_url.as_deref().and_then(|url| {
+            let bridge = openlark_core::wasm_client::WasmHttpBridge::new(url).ok()?;
+            bridge.request_bootstrap();
+            Some(bridge)
+        });
 
         let initial_doc_title = snapshot
             .docs
@@ -402,7 +416,16 @@ impl OpenLarkAppView {
         let initial_sync_status = if connected {
             "同步中...".to_string()
         } else {
-            "离线模式".to_string()
+            #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+            if initial_wasm_http.is_some() {
+                "连接中...".to_string()
+            } else {
+                "离线模式".to_string()
+            }
+            #[cfg(not(all(target_arch = "wasm32", feature = "wasm-http")))]
+            {
+                "离线模式".to_string()
+            }
         };
 
         app.new_entity(|cx| {
@@ -521,10 +544,18 @@ impl OpenLarkAppView {
                 remote_presenter_slide: None,
                 share_link_url: None,
                 collab_markdown_shadow: initial_doc_md,
-                #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+                #[cfg(any(
+                    all(not(target_arch = "wasm32"), feature = "native-http"),
+                    all(target_arch = "wasm32", feature = "wasm-http")
+                ))]
                 sync_handle: None,
-                #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+                #[cfg(any(
+                    all(not(target_arch = "wasm32"), feature = "native-http"),
+                    all(target_arch = "wasm32", feature = "wasm-http")
+                ))]
                 on_sync_wake: None,
+                #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+                wasm_http: initial_wasm_http,
                 focus_handle: cx.focus_handle(),
                 search_input,
                 formula_input,
@@ -885,6 +916,16 @@ impl OpenLarkAppView {
                 }
             }
         }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(handle) = &self.sync_handle {
+                let _ = handle.send_doc_markdown(doc_id, &md);
+            }
+            if let Some(bridge) = &self.wasm_http {
+                bridge.save_doc_content(doc_id, md.clone());
+            }
+            self.live_sync_status = "同步中...".to_string();
+        }
         if let Some(c) = self.snapshot.doc_contents.iter_mut().find(|c| c.doc_id == doc_id) {
             c.markdown = md;
             c.revision += 1;
@@ -1225,7 +1266,10 @@ impl OpenLarkAppView {
         if let Some(d) = self.snapshot.docs.iter_mut().find(|d| d.id == doc_id) {
             d.updated_at = "刚刚".to_string();
         }
-        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+        #[cfg(any(
+            all(not(target_arch = "wasm32"), feature = "native-http"),
+            all(target_arch = "wasm32", feature = "wasm-http")
+        ))]
         if let Some(handle) = &self.sync_handle {
             let _ = handle.send_doc_markdown(doc_id, &md);
             let _ = handle.send_doc_awareness(doc_id, self.local_awareness_json());
@@ -1878,6 +1922,12 @@ impl OpenLarkAppView {
                 }
             }
         }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.add_comment(doc_id, clean.to_string());
+            }
+        }
         let author = self.snapshot.user.name.clone();
         if let Some(c) = self
             .snapshot
@@ -1933,6 +1983,14 @@ impl OpenLarkAppView {
                 }
             }
         }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(v) = new_val {
+                if let Some(bridge) = &self.wasm_http {
+                    bridge.star_doc(doc_id, v);
+                }
+            }
+        }
         let _ = new_val;
     }
 
@@ -1951,6 +2009,14 @@ impl OpenLarkAppView {
                             *d = updated;
                         }
                     }
+                }
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(v) = new_val {
+                if let Some(bridge) = &self.wasm_http {
+                    bridge.pin_doc(doc_id, v);
                 }
             }
         }
@@ -2033,6 +2099,12 @@ impl OpenLarkAppView {
                 let _ = client.patch_doc(doc_id, &serde_json::json!({ "title": clean }));
             }
         }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.patch_doc(doc_id, serde_json::json!({ "title": clean }));
+            }
+        }
         if let Some(s) = self.snapshot.sheets.iter_mut().find(|s| s.doc_id == doc_id) {
             s.title = clean.to_string();
         }
@@ -2067,6 +2139,12 @@ impl OpenLarkAppView {
                         return;
                     }
                 }
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.duplicate_doc_and_refresh(doc_id);
             }
         }
         let Some(src) = self.snapshot.docs.iter().find(|d| d.id == doc_id).cloned() else {
@@ -2148,6 +2226,12 @@ impl OpenLarkAppView {
                 }
             }
         }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.trash_doc(doc_id);
+            }
+        }
         if let Some(d) = self.snapshot.docs.iter_mut().find(|d| d.id == doc_id) {
             d.trashed = true;
             d.pinned = false;
@@ -2169,6 +2253,12 @@ impl OpenLarkAppView {
                 }
             }
         }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.restore_doc(doc_id);
+            }
+        }
         if let Some(d) = self.snapshot.docs.iter_mut().find(|d| d.id == doc_id) {
             d.trashed = false;
             d.deleted_at = None;
@@ -2181,6 +2271,12 @@ impl OpenLarkAppView {
         if self.server_connected {
             if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
                 let _ = client.delete_doc(doc_id);
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.delete_doc(doc_id);
             }
         }
         self.snapshot.docs.retain(|d| d.id != doc_id);
@@ -2224,6 +2320,29 @@ impl OpenLarkAppView {
                     }
                     return;
                 }
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                let sheet_id = self
+                    .snapshot
+                    .sheets
+                    .iter()
+                    .find(|s| s.doc_id == doc_id)
+                    .and_then(|s| s.sheets.get(tab_idx))
+                    .map(|w| w.id)
+                    .unwrap_or(1);
+                bridge.patch_sheet_cells(
+                    doc_id,
+                    SheetCellsPatchRequest {
+                        sheet_id,
+                        cells: vec![SheetCellPatch {
+                            a1: _a1.clone(),
+                            raw: raw.to_string(),
+                        }],
+                    },
+                );
             }
         }
 
@@ -2289,7 +2408,10 @@ impl OpenLarkAppView {
         if let Some(w) = win {
             w.focus(&self.sheet_grid_focus);
         }
-        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+        #[cfg(any(
+            all(not(target_arch = "wasm32"), feature = "native-http"),
+            all(target_arch = "wasm32", feature = "wasm-http")
+        ))]
         if let Some(handle) = &self.sync_handle {
             let doc_id = self.active_sheet_doc_id;
             let sheet_id = self
@@ -2619,6 +2741,21 @@ impl OpenLarkAppView {
                     );
                 }
             }
+            #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+            if self.server_connected {
+                if let Some(bridge) = &self.wasm_http {
+                    bridge.patch_base_record(
+                        doc_id,
+                        record_id,
+                        PatchBaseRecordRequest {
+                            status: Some(_ns),
+                            progress: Some(_prog),
+                            done: Some(_done),
+                            title: None,
+                        },
+                    );
+                }
+            }
         }
     }
 
@@ -2685,6 +2822,12 @@ impl OpenLarkAppView {
                 }
             }
         }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.create_base_record(doc_id, req.clone());
+            }
+        }
         if let Some(table) = self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id) {
             table.records.push(BaseRecord {
                 id: next_id,
@@ -2723,6 +2866,12 @@ impl OpenLarkAppView {
                     }
                     return;
                 }
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.delete_base_record(doc_id, record_id);
             }
         }
         if let Some(table) = self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id) {
@@ -3661,7 +3810,10 @@ impl OpenLarkAppView {
         } else if delta < 0 {
             self.active_slide_idx = self.active_slide_idx.saturating_sub((-delta) as usize);
         }
-        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+        #[cfg(any(
+            all(not(target_arch = "wasm32"), feature = "native-http"),
+            all(target_arch = "wasm32", feature = "wasm-http")
+        ))]
         if let Some(handle) = &self.sync_handle {
             let _ = handle.send_slides_presenter(
                 self.active_slides_doc_id,
@@ -3986,6 +4138,18 @@ impl OpenLarkAppView {
                 }
             }
         }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.ask_workspace(q.to_string());
+                let ai_handle = self.ai_input.clone();
+                cx.update_entity(&ai_handle, |inp, icx| {
+                    inp.set_value("");
+                    icx.notify();
+                });
+                return;
+            }
+        }
         let final_resp = resp.unwrap_or_else(|| ask_workspace_local(&self.snapshot, q));
         self.snapshot.ai_turns.push(AiTurn {
             id: next_id + 1,
@@ -4014,6 +4178,17 @@ impl OpenLarkAppView {
                 if let Ok(member) = client.invite_org_member(trimmed, &name, "可编辑", "产品研发") {
                     self.snapshot.org_members.push(member);
                 }
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.invite_org_member(
+                    trimmed.to_string(),
+                    name.clone(),
+                    "可编辑".to_string(),
+                    "产品研发".to_string(),
+                );
             }
         }
         self.snapshot.collaborators.push(Collaborator {
@@ -4068,6 +4243,12 @@ impl OpenLarkAppView {
                     });
                     return;
                 }
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.create_wiki_space(clean.to_string(), final_desc.clone());
             }
         }
         self.snapshot.wiki_spaces.push(WikiSpace {
@@ -4146,6 +4327,19 @@ impl OpenLarkAppView {
                 }
             }
         }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.create_doc_and_refresh(
+                    CreateDocRequest {
+                        title: name.to_string(),
+                        kind: "doc".to_string(),
+                        parent_id: None,
+                    },
+                    Some(markdown.to_string()),
+                );
+            }
+        }
         let next_id = self.snapshot.docs.iter().map(|d| d.id).max().unwrap_or(100) + 1;
         self.snapshot.docs.push(DocMeta {
             id: next_id,
@@ -4219,6 +4413,19 @@ impl OpenLarkAppView {
                         return;
                     }
                 }
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                bridge.create_doc_and_refresh(
+                    CreateDocRequest {
+                        title: clean.to_string(),
+                        kind: kind.to_string(),
+                        parent_id,
+                    },
+                    None,
+                );
             }
         }
         let next_id = self.snapshot.docs.iter().map(|d| d.id).max().unwrap_or(100) + 1;
@@ -4406,14 +4613,40 @@ impl OpenLarkAppView {
                 }
             }
         }
-        #[cfg(not(all(not(target_arch = "wasm32"), feature = "native-http")))]
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        {
+            if let Some(prev) = self.sync_handle.take() {
+                prev.shutdown();
+            }
+            match openlark_core::wasm_client::WasmHttpBridge::new(&self.server_url) {
+                Ok(bridge) => {
+                    bridge.request_bootstrap();
+                    self.wasm_http = Some(bridge);
+                    self.server_dialog_open = false;
+                    self.live_sync_status = "连接中...".to_string();
+                }
+                Err(e) => {
+                    self.server_connected = false;
+                    self.live_sync_status = "离线模式".to_string();
+                    self.push_toast(&format!("客户端初始化失败: {e}"), ToastKind::Error, cx);
+                }
+            }
+            return;
+        }
+        #[cfg(not(any(
+            all(not(target_arch = "wasm32"), feature = "native-http"),
+            all(target_arch = "wasm32", feature = "wasm-http")
+        )))]
         {
             let _ = cx;
             self.server_dialog_open = false;
         }
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-http"),
+        all(target_arch = "wasm32", feature = "wasm-http")
+    ))]
     fn local_peer_summary(&self) -> RemotePeer {
         let initials: String = self.snapshot.user.name.chars().take(1).collect();
         RemotePeer {
@@ -4428,7 +4661,10 @@ impl OpenLarkAppView {
         }
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-http"),
+        all(target_arch = "wasm32", feature = "wasm-http")
+    ))]
     fn local_awareness_json(&self) -> serde_json::Value {
         let initials: String = self.snapshot.user.name.chars().take(1).collect();
         serde_json::json!({
@@ -4440,7 +4676,10 @@ impl OpenLarkAppView {
         })
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-http"),
+        all(target_arch = "wasm32", feature = "wasm-http")
+    ))]
     pub fn set_sync_wake_callback(
         &mut self,
         cb: Option<openlark_core::sync_client::WakeCallback>,
@@ -4451,18 +4690,24 @@ impl OpenLarkAppView {
         }
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-http"),
+        all(target_arch = "wasm32", feature = "wasm-http")
+    ))]
     fn sync_subscription_for_active(&self) -> openlark_core::sync_client::SyncSubscription {
         openlark_core::sync_client::SyncSubscription {
             doc_id: Some(self.active_doc_id),
             sheet_id: Some(self.active_sheet_doc_id),
             slides_id: Some(self.active_slides_doc_id),
             base_id: Some(self.active_base_doc_id),
-            rooms: Vec::new(),
+            rooms: vec![format!("board-{}", self.active_board_doc_id)],
         }
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-http"),
+        all(target_arch = "wasm32", feature = "wasm-http")
+    ))]
     pub fn start_or_switch_sync(&mut self) {
         if !self.server_connected {
             return;
@@ -4473,9 +4718,16 @@ impl OpenLarkAppView {
             let _ = handle.send_doc_awareness(self.active_doc_id, self.local_awareness_json());
             return;
         }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        let bearer_token = self
+            .wasm_http
+            .as_ref()
+            .and_then(|b| b.client().bearer_token().map(str::to_string));
+        #[cfg(not(all(target_arch = "wasm32", feature = "wasm-http")))]
+        let bearer_token = None;
         let cfg = openlark_core::sync_client::SyncHandleConfig {
             base_url: self.server_url.clone(),
-            bearer_token: None,
+            bearer_token,
             session_cookie: None,
             subscription: sub,
             on_wake: self.on_sync_wake.clone(),
@@ -4486,168 +4738,425 @@ impl OpenLarkAppView {
         }
     }
 
-    #[cfg(not(all(not(target_arch = "wasm32"), feature = "native-http")))]
+    #[cfg(not(any(
+        all(not(target_arch = "wasm32"), feature = "native-http"),
+        all(target_arch = "wasm32", feature = "wasm-http")
+    )))]
     pub fn start_or_switch_sync(&mut self) {}
 
     /// Drain background CRDT/WebSocket events and apply them to UI state.
     pub fn poll_remote_sync(&mut self, cx: &mut Context<Self>) -> bool {
-        #[cfg(not(all(not(target_arch = "wasm32"), feature = "native-http")))]
+        self.poll_remote_sync_count(cx) > 0
+    }
+
+    /// Drain background CRDT/WebSocket (and WASM async fetch) events, returning the count processed.
+    pub fn poll_remote_sync_count(&mut self, cx: &mut Context<Self>) -> u32 {
+        #[cfg(not(any(
+            all(not(target_arch = "wasm32"), feature = "native-http"),
+            all(target_arch = "wasm32", feature = "wasm-http")
+        )))]
         {
             let _ = cx;
-            false
+            0
         }
-        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+        #[cfg(any(
+            all(not(target_arch = "wasm32"), feature = "native-http"),
+            all(target_arch = "wasm32", feature = "wasm-http")
+        ))]
         {
-            let Some(events) = self.sync_handle.as_ref().map(|h| h.poll_events()) else {
-                return false;
-            };
-            if events.is_empty() {
-                return false;
-            }
+            let mut processed: u32 = 0;
             let mut changed = false;
-            for ev in events {
-                match ev {
-                    RemoteSyncEvent::DocConnected { doc_id, .. } => {
-                        if doc_id == self.active_doc_id {
-                            self.live_sync_status = "已同步".to_string();
-                            if let Some(handle) = &self.sync_handle {
-                                let _ = handle
-                                    .send_doc_awareness(doc_id, self.local_awareness_json());
+
+            #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+            if let Some(http_events) = self.wasm_http.as_ref().map(|b| b.poll_events()) {
+                use openlark_core::wasm_client::WasmHttpEvent;
+                for hev in http_events {
+                    processed = processed.saturating_add(1);
+                    match hev {
+                        WasmHttpEvent::BootstrapLoaded { url, snapshot } => {
+                            if url == self.server_url.trim_end_matches('/') || self.server_url.trim().is_empty() {
+                                self.snapshot = snapshot;
+                                self.server_connected = true;
+                                self.server_dialog_open = false;
+                                self.live_sync_status = "同步中...".to_string();
+                                self.load_active_doc_blocks();
+                                let md = self.collab_markdown_shadow.clone();
+                                let ed_h = self.doc_editor.clone();
+                                cx.update_entity(&ed_h, |ed, ecx| {
+                                    *ed = TextAreaState::new(md).with_wrap_columns(64);
+                                    ecx.notify();
+                                });
+                                self.refresh_drive_tree(cx);
+                                self.start_or_switch_sync();
+                                changed = true;
+                            }
+                        }
+                        WasmHttpEvent::BootstrapFailed { error, .. } => {
+                            self.server_connected = false;
+                            self.live_sync_status = "离线模式".to_string();
+                            self.push_toast(&format!("连接失败: {error}"), ToastKind::Error, cx);
+                            changed = true;
+                        }
+                        WasmHttpEvent::SnapshotRefreshed(remote) => {
+                            self.snapshot = remote;
+                            self.refresh_drive_tree(cx);
+                            changed = true;
+                        }
+                        WasmHttpEvent::DocCreatedAndRefreshed {
+                            doc_id,
+                            kind,
+                            snapshot,
+                        } => {
+                            self.snapshot = snapshot;
+                            self.refresh_drive_tree(cx);
+                            self.template_dialog_open = false;
+                            self.create_dialog_open = false;
+                            self.home_new_menu_open = false;
+                            if kind != "folder" {
+                                self.open_doc(doc_id, cx);
                             }
                             changed = true;
                         }
-                    }
-                    RemoteSyncEvent::DocStatus { doc_id, status, .. } => {
-                        if doc_id == self.active_doc_id {
-                            self.live_sync_status = match status.as_str() {
-                                "synced" => "已同步",
-                                "offline" => "重连中...",
-                                _ => "同步中...",
-                            }
-                            .to_string();
-                            changed = true;
-                        }
-                    }
-                    RemoteSyncEvent::DocSnapshot {
-                        doc_id, markdown, ..
-                    }
-                    | RemoteSyncEvent::DocUpdated {
-                        doc_id,
-                        remote: true,
-                        markdown,
-                        ..
-                    } => {
-                        if doc_id == self.active_doc_id && markdown != self.collab_markdown_shadow {
-                            self.apply_remote_doc_markdown(&markdown, cx);
-                            changed = true;
-                        }
-                    }
-                    RemoteSyncEvent::DocUpdated {
-                        doc_id,
-                        remote: false,
-                        markdown,
-                        ..
-                    } => {
-                        if doc_id == self.active_doc_id {
-                            self.collab_markdown_shadow = markdown;
-                            self.live_sync_status = "已同步".to_string();
-                            changed = true;
-                        }
-                    }
-                    RemoteSyncEvent::DocPeers { doc_id, peers } => {
-                        if doc_id == self.active_doc_id {
-                            self.remote_peers = peers;
-                            changed = true;
-                        }
-                    }
-                    RemoteSyncEvent::SheetCellsPatched {
-                        doc_id,
-                        sheet_id,
-                        cells,
-                    } => {
-                        if let Some(wb) = self.snapshot.sheets.iter_mut().find(|s| s.doc_id == doc_id)
-                        {
-                            let ws_idx = wb
-                                .sheets
-                                .iter()
-                                .position(|ws| ws.id == sheet_id)
-                                .unwrap_or(0);
-                            if let Some(ws) = wb.sheets.get_mut(ws_idx) {
-                                for delta in &cells {
-                                    let (r, c) = parse_a1(&delta.a1)
-                                        .unwrap_or((delta.row, delta.col));
-                                    ws.rows = ws.rows.max(r + 1);
-                                    ws.cols = ws.cols.max(c + 1);
-                                    ws.set_cell_raw(r, c, &delta.raw);
-                                }
-                                recalculate_worksheet(ws);
-                            }
-                            wb.revision += 1;
-                            if doc_id == self.active_sheet_doc_id {
-                                self.sync_formula_input_from_selected(cx);
-                            }
-                            changed = true;
-                        }
-                    }
-                    RemoteSyncEvent::SlidesPresenter {
-                        doc_id,
-                        slide_index,
-                        presenting,
-                        presenter,
-                    } => {
-                        if doc_id == self.active_slides_doc_id {
-                            self.remote_presenter_slide = if presenting {
-                                self.active_slide_idx = slide_index;
-                                Some((slide_index, presenter))
-                            } else {
-                                None
-                            };
-                            changed = true;
-                        }
-                    }
-                    RemoteSyncEvent::BaseChanged { doc_id, .. } => {
-                        if doc_id == self.active_base_doc_id && self.server_connected {
-                            if let Ok(client) =
-                                openlark_core::client::OpenLarkHttpClient::new(&self.server_url)
+                        WasmHttpEvent::DocSaved(updated) => {
+                            if let Some(c) = self
+                                .snapshot
+                                .doc_contents
+                                .iter_mut()
+                                .find(|c| c.doc_id == updated.doc_id)
                             {
-                                if let Ok(remote) = client.snapshot() {
-                                    if let Some(remote_base) =
-                                        remote.bases.into_iter().find(|b| b.doc_id == doc_id)
-                                    {
-                                        if let Some(local_base) = self
-                                            .snapshot
-                                            .bases
-                                            .iter_mut()
-                                            .find(|b| b.doc_id == doc_id)
+                                *c = updated;
+                            }
+                            self.live_sync_status = "已同步".to_string();
+                            changed = true;
+                        }
+                        WasmHttpEvent::DocMetaUpdated(updated) => {
+                            if let Some(d) = self
+                                .snapshot
+                                .docs
+                                .iter_mut()
+                                .find(|d| d.id == updated.id)
+                            {
+                                *d = updated;
+                                self.refresh_drive_tree(cx);
+                                changed = true;
+                            }
+                        }
+                        WasmHttpEvent::CommentAdded { doc_id, comment } => {
+                            if let Some(c) = self
+                                .snapshot
+                                .doc_contents
+                                .iter_mut()
+                                .find(|c| c.doc_id == doc_id)
+                            {
+                                if let Some(last) = c.comments.last_mut() {
+                                    if last.body == comment.body && last.created_at == "刚刚" {
+                                        *last = comment;
+                                    } else {
+                                        c.comments.push(comment);
+                                    }
+                                } else {
+                                    c.comments.push(comment);
+                                }
+                                changed = true;
+                            }
+                        }
+                        WasmHttpEvent::SheetUpdated(updated_wb) => {
+                            let doc_id = updated_wb.doc_id;
+                            if let Some(wb) =
+                                self.snapshot.sheets.iter_mut().find(|s| s.doc_id == doc_id)
+                            {
+                                *wb = updated_wb;
+                                if doc_id == self.active_sheet_doc_id {
+                                    self.sync_formula_input_from_selected(cx);
+                                }
+                                changed = true;
+                            }
+                        }
+                        WasmHttpEvent::BaseUpdated(updated_table) => {
+                            let doc_id = updated_table.doc_id;
+                            if let Some(table) =
+                                self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id)
+                            {
+                                *table = updated_table;
+                                changed = true;
+                            }
+                        }
+                        WasmHttpEvent::SlidesUpdated(updated_deck) => {
+                            let doc_id = updated_deck.doc_id;
+                            if let Some(deck) =
+                                self.snapshot.slides.iter_mut().find(|s| s.doc_id == doc_id)
+                            {
+                                *deck = updated_deck;
+                                changed = true;
+                            }
+                        }
+                        WasmHttpEvent::BoardUpdated(updated_board) => {
+                            let doc_id = updated_board.doc_id;
+                            if let Some(board) =
+                                self.snapshot.boards.iter_mut().find(|b| b.doc_id == doc_id)
+                            {
+                                *board = updated_board;
+                                changed = true;
+                            }
+                        }
+                        WasmHttpEvent::AiAnswer { response, .. } => {
+                            let next_id =
+                                self.snapshot.ai_turns.iter().map(|t| t.id).max().unwrap_or(1) + 1;
+                            self.snapshot.ai_turns.push(AiTurn {
+                                id: next_id,
+                                role: "assistant".to_string(),
+                                content: response.answer,
+                                citations: response.citations,
+                                created_at: "刚刚".to_string(),
+                            });
+                            changed = true;
+                        }
+                        WasmHttpEvent::AiFailed { question, .. } => {
+                            let fallback = ask_workspace_local(&self.snapshot, &question);
+                            let next_id =
+                                self.snapshot.ai_turns.iter().map(|t| t.id).max().unwrap_or(1) + 1;
+                            self.snapshot.ai_turns.push(AiTurn {
+                                id: next_id,
+                                role: "assistant".to_string(),
+                                content: fallback.answer,
+                                citations: fallback.citations,
+                                created_at: "刚刚".to_string(),
+                            });
+                            changed = true;
+                        }
+                        WasmHttpEvent::OrgMemberInvited(member) => {
+                            self.snapshot.org_members.push(member);
+                            changed = true;
+                        }
+                        WasmHttpEvent::WikiSpaceCreated(ws) => {
+                            let wid = ws.id;
+                            if let Some(existing) = self
+                                .snapshot
+                                .wiki_spaces
+                                .iter_mut()
+                                .find(|w| w.name == ws.name)
+                            {
+                                *existing = ws;
+                            } else {
+                                self.snapshot.wiki_spaces.push(ws);
+                            }
+                            self.active_wiki_space_id = Some(wid);
+                            changed = true;
+                        }
+                        WasmHttpEvent::ShareLinkUpdated { doc_id, info } => {
+                            let base = self.server_url.trim_end_matches('/');
+                            let url = if !info.token.is_empty() {
+                                format!("{base}/s/{}", info.token)
+                            } else {
+                                format!("{base}/docs/{doc_id}")
+                            };
+                            self.share_link_url = Some(url.clone());
+                            self.share_drawer_open = false;
+                            self.push_toast(&format!("已生成分享链接: {url}"), ToastKind::Success, cx);
+                            changed = true;
+                        }
+                        WasmHttpEvent::AuthLoggedIn(me) => {
+                            self.snapshot.user = me.user;
+                            if let Some(tok) = me.token {
+                                if let Some(b) = self.wasm_http.as_mut() {
+                                    b.set_bearer_token(Some(tok));
+                                }
+                            }
+                            changed = true;
+                        }
+                        WasmHttpEvent::RequestFailed { op, error } => {
+                            self.push_toast(&format!("同步请求失败({op}): {error}"), ToastKind::Error, cx);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+
+            if let Some(events) = self.sync_handle.as_ref().map(|h| h.poll_events()) {
+                for ev in events {
+                    processed = processed.saturating_add(1);
+                    match ev {
+                        RemoteSyncEvent::DocConnected { doc_id, .. } => {
+                            if doc_id == self.active_doc_id {
+                                self.live_sync_status = "已同步".to_string();
+                                if let Some(handle) = &self.sync_handle {
+                                    let _ = handle
+                                        .send_doc_awareness(doc_id, self.local_awareness_json());
+                                }
+                                changed = true;
+                            }
+                        }
+                        RemoteSyncEvent::DocStatus { doc_id, status, .. } => {
+                            if doc_id == self.active_doc_id {
+                                self.live_sync_status = match status.as_str() {
+                                    "synced" => "已同步",
+                                    "offline" => "重连中...",
+                                    _ => "同步中...",
+                                }
+                                .to_string();
+                                changed = true;
+                            }
+                        }
+                        RemoteSyncEvent::DocSnapshot {
+                            doc_id, markdown, ..
+                        }
+                        | RemoteSyncEvent::DocUpdated {
+                            doc_id,
+                            remote: true,
+                            markdown,
+                            ..
+                        } => {
+                            if doc_id == self.active_doc_id && markdown != self.collab_markdown_shadow
+                            {
+                                self.apply_remote_doc_markdown(&markdown, cx);
+                                changed = true;
+                            }
+                        }
+                        RemoteSyncEvent::DocUpdated {
+                            doc_id,
+                            remote: false,
+                            markdown,
+                            ..
+                        } => {
+                            if doc_id == self.active_doc_id {
+                                self.collab_markdown_shadow = markdown;
+                                self.live_sync_status = "已同步".to_string();
+                                changed = true;
+                            }
+                        }
+                        RemoteSyncEvent::DocPeers { doc_id, peers } => {
+                            if doc_id == self.active_doc_id {
+                                self.remote_peers = peers;
+                                changed = true;
+                            }
+                        }
+                        RemoteSyncEvent::SheetCellsPatched {
+                            doc_id,
+                            sheet_id,
+                            cells,
+                        } => {
+                            if let Some(wb) =
+                                self.snapshot.sheets.iter_mut().find(|s| s.doc_id == doc_id)
+                            {
+                                let ws_idx = wb
+                                    .sheets
+                                    .iter()
+                                    .position(|ws| ws.id == sheet_id)
+                                    .unwrap_or(0);
+                                if let Some(ws) = wb.sheets.get_mut(ws_idx) {
+                                    for delta in &cells {
+                                        let (r, c) = parse_a1(&delta.a1)
+                                            .unwrap_or((delta.row, delta.col));
+                                        ws.rows = ws.rows.max(r + 1);
+                                        ws.cols = ws.cols.max(c + 1);
+                                        ws.set_cell_raw(r, c, &delta.raw);
+                                    }
+                                    recalculate_worksheet(ws);
+                                }
+                                wb.revision += 1;
+                                if doc_id == self.active_sheet_doc_id {
+                                    self.sync_formula_input_from_selected(cx);
+                                }
+                                changed = true;
+                            }
+                        }
+                        RemoteSyncEvent::SlidesPresenter {
+                            doc_id,
+                            slide_index,
+                            presenting,
+                            presenter,
+                        } => {
+                            if doc_id == self.active_slides_doc_id {
+                                self.remote_presenter_slide = if presenting {
+                                    self.active_slide_idx = slide_index;
+                                    Some((slide_index, presenter))
+                                } else {
+                                    None
+                                };
+                                changed = true;
+                            }
+                        }
+                        RemoteSyncEvent::BaseChanged { doc_id, .. } => {
+                            if doc_id == self.active_base_doc_id && self.server_connected {
+                                #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+                                if let Ok(client) =
+                                    openlark_core::client::OpenLarkHttpClient::new(&self.server_url)
+                                {
+                                    if let Ok(remote) = client.snapshot() {
+                                        if let Some(remote_base) =
+                                            remote.bases.into_iter().find(|b| b.doc_id == doc_id)
                                         {
-                                            *local_base = remote_base;
+                                            if let Some(local_base) = self
+                                                .snapshot
+                                                .bases
+                                                .iter_mut()
+                                                .find(|b| b.doc_id == doc_id)
+                                            {
+                                                *local_base = remote_base;
+                                                changed = true;
+                                            }
+                                        }
+                                    }
+                                }
+                                #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+                                if let Some(bridge) = &self.wasm_http {
+                                    bridge.refresh_base(doc_id);
+                                }
+                            }
+                        }
+                        RemoteSyncEvent::RoomMessage { room, payload } => {
+                            if let Some(id_str) = room.strip_prefix("board-") {
+                                if let Ok(board_id) = id_str.parse::<u64>() {
+                                    if let Ok(node) = serde_json::from_value::<BoardNode>(
+                                        payload.get("node").cloned().unwrap_or_default(),
+                                    ) {
+                                        if let Some(board) = self
+                                            .snapshot
+                                            .boards
+                                            .iter_mut()
+                                            .find(|b| b.doc_id == board_id)
+                                        {
+                                            if let Some(existing) =
+                                                board.nodes.iter_mut().find(|n| n.id == node.id)
+                                            {
+                                                *existing = node;
+                                            } else {
+                                                board.nodes.push(node);
+                                            }
                                             changed = true;
                                         }
                                     }
                                 }
                             }
                         }
+                        RemoteSyncEvent::Disconnected { .. }
+                        | RemoteSyncEvent::Reconnecting { .. } => {
+                            self.live_sync_status = "重连中...".to_string();
+                            changed = true;
+                        }
+                        RemoteSyncEvent::SheetCursor { .. }
+                        | RemoteSyncEvent::SlidesCursor { .. }
+                        | RemoteSyncEvent::DocBlocked { .. }
+                        | RemoteSyncEvent::DocError { .. } => {}
                     }
-                    RemoteSyncEvent::Disconnected { .. }
-                    | RemoteSyncEvent::Reconnecting { .. } => {
-                        self.live_sync_status = "重连中...".to_string();
-                        changed = true;
-                    }
-                    RemoteSyncEvent::SheetCursor { .. }
-                    | RemoteSyncEvent::SlidesCursor { .. }
-                    | RemoteSyncEvent::DocBlocked { .. }
-                    | RemoteSyncEvent::DocError { .. }
-                    | RemoteSyncEvent::RoomMessage { .. } => {}
                 }
             }
+
             if changed {
                 cx.notify();
             }
-            changed
+            if changed {
+                processed.max(1)
+            } else {
+                0
+            }
         }
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-http"),
+        all(target_arch = "wasm32", feature = "wasm-http")
+    ))]
     fn apply_remote_doc_markdown(&mut self, markdown: &str, cx: &mut Context<Self>) {
         let doc_id = self.active_doc_id;
         let prev_block_idx = self
@@ -4716,6 +5225,26 @@ impl OpenLarkAppView {
                     self.push_toast(&format!("已生成分享链接: {url}"), ToastKind::Success, cx);
                     return;
                 }
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
+        if self.server_connected {
+            if let Some(bridge) = &self.wasm_http {
+                let role = match self.share_link_role.as_str() {
+                    "可编辑" => "edit",
+                    "仅受邀成员" => "none",
+                    _ => "view",
+                };
+                let access = if role == "none" { "restricted" } else { "anyone" };
+                let req = ShareLinkInfo {
+                    enabled: role != "none",
+                    token: String::new(),
+                    access: access.to_string(),
+                    role: role.to_string(),
+                    has_password: false,
+                    expires_at: None,
+                };
+                bridge.update_share_link(doc_id, req);
             }
         }
         let base = self.server_url.trim_end_matches('/');

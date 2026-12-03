@@ -16,53 +16,383 @@
         height: 100%;
         overflow: hidden;
         background: #ffffff;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      #openlark-stage {
+        position: relative;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
       }
       #openlark-canvas {
         display: block;
-        width: 100vw;
-        height: 100vh;
+        width: 100%;
+        height: 100%;
         touch-action: none;
+        outline: none;
+      }
+      #openlark-ime {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 2px;
+        height: 20px;
+        opacity: 0;
+        pointer-events: none;
+        border: none;
+        padding: 0;
+        margin: 0;
+        resize: none;
+        background: transparent;
+        color: transparent;
+        caret-color: transparent;
+        z-index: 10;
+      }
+      #openlark-toolbar {
+        position: fixed;
+        right: 12px;
+        bottom: 12px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.92);
+        border: 1px solid rgba(31, 35, 41, 0.12);
+        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.1);
+        backdrop-filter: blur(8px);
+        font-size: 12px;
+        color: #1f2329;
+        z-index: 30;
+      }
+      #openlark-toolbar.collapsed .toolbar-body {
+        display: none;
+      }
+      .toolbar-body {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .status-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: #9ca3af;
+        flex-shrink: 0;
+      }
+      .status-dot.connected {
+        background: #10b981;
+      }
+      .status-dot.connecting {
+        background: #f59e0b;
+      }
+      #openlark-server-input {
+        width: 200px;
+        padding: 4px 8px;
+        border-radius: 6px;
+        border: 1px solid #d0d3d6;
+        font-size: 12px;
+        outline: none;
+      }
+      #openlark-server-input:focus {
+        border-color: #1456f0;
+      }
+      .toolbar-btn {
+        padding: 4px 10px;
+        border-radius: 6px;
+        border: 1px solid #d0d3d6;
+        background: #ffffff;
+        color: #1f2329;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .toolbar-btn.primary {
+        background: #1456f0;
+        border-color: #1456f0;
+        color: #ffffff;
+      }
+      .toolbar-btn:hover {
+        opacity: 0.9;
       }
     </style>
   </head>
   <body>
-    <canvas id="openlark-canvas"></canvas>
+    <div id="openlark-stage">
+      <canvas id="openlark-canvas" tabindex="0"></canvas>
+      <textarea
+        id="openlark-ime"
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        spellcheck="false"
+        aria-label="OpenLark IME Input"
+      ></textarea>
+      <div id="openlark-toolbar" class="collapsed">
+        <span id="openlark-status-dot" class="status-dot" title="同步状态"></span>
+        <span id="openlark-status-text">离线模式</span>
+        <div class="toolbar-body">
+          <input
+            id="openlark-server-input"
+            type="text"
+            placeholder="http://127.0.0.1:8080"
+            value="http://127.0.0.1:8080"
+          />
+          <button id="openlark-connect-btn" class="toolbar-btn primary" type="button">连接</button>
+          <button id="openlark-export-btn" class="toolbar-btn" type="button">导出 JSON</button>
+        </div>
+        <button id="openlark-toggle-btn" class="toolbar-btn" type="button" title="展开/收起服务连接栏">
+          服务
+        </button>
+      </div>
+    </div>
+
     <script type="module">
       import init, { start_openlark_web } from "./pkg/openlark_hosts.js";
 
       async function boot() {
         await init();
-        const serverUrl = new URLSearchParams(window.location.search).get("server");
-        const host = await start_openlark_web("openlark-canvas", serverUrl);
+        const params = new URLSearchParams(window.location.search);
+        const queryServer = params.get("server");
+        const stage = document.getElementById("openlark-stage");
         const canvas = document.getElementById("openlark-canvas");
+        const ime = document.getElementById("openlark-ime");
+        const toolbar = document.getElementById("openlark-toolbar");
+        const statusDot = document.getElementById("openlark-status-dot");
+        const statusText = document.getElementById("openlark-status-text");
+        const serverInput = document.getElementById("openlark-server-input");
+        const connectBtn = document.getElementById("openlark-connect-btn");
+        const exportBtn = document.getElementById("openlark-export-btn");
+        const toggleBtn = document.getElementById("openlark-toggle-btn");
+
+        if (queryServer) {
+          serverInput.value = queryServer;
+        }
+
+        const host = await start_openlark_web("openlark-canvas", queryServer || undefined);
+        window.__openlarkHost = host;
+
+        let needsRender = true;
+        let isComposing = false;
+        let lastConnected = null;
+        let lastSyncStatus = "";
+
+        const syncImeOverlay = () => {
+          const wants = host.wants_text_input();
+          if (wants) {
+            const rect = host.ime_cursor_rect();
+            if (rect && rect.length === 4) {
+              const canvasRect = canvas.getBoundingClientRect();
+              ime.style.left = `${Math.max(0, canvasRect.left + rect[0])}px`;
+              ime.style.top = `${Math.max(0, canvasRect.top + rect[1])}px`;
+              ime.style.height = `${Math.max(16, rect[3])}px`;
+            }
+            if (document.activeElement !== ime && document.activeElement !== serverInput) {
+              ime.focus({ preventScroll: true });
+            }
+          } else if (document.activeElement === ime) {
+            ime.blur();
+            canvas.focus({ preventScroll: true });
+          }
+        };
+
+        const updateStatusBadge = () => {
+          const connected = host.is_connected();
+          const status = host.sync_status();
+          if (connected !== lastConnected || status !== lastSyncStatus) {
+            lastConnected = connected;
+            lastSyncStatus = status;
+            statusText.textContent = status || (connected ? "已连接" : "离线模式");
+            statusDot.classList.remove("connected", "connecting");
+            if (connected) {
+              statusDot.classList.add("connected");
+            } else if (status.includes("连接") || status.includes("重连") || status.includes("同步")) {
+              statusDot.classList.add("connecting");
+            }
+          }
+        };
 
         const syncSize = () => {
-          host.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
-          host.render_frame();
+          const rect = stage.getBoundingClientRect();
+          const w = Math.max(1, rect.width || window.innerWidth);
+          const h = Math.max(1, rect.height || window.innerHeight);
+          const dpr = Math.max(1, window.devicePixelRatio || 1);
+          host.resize(w, h, dpr);
+          needsRender = true;
         };
+
+        const resizeObserver = new ResizeObserver(() => syncSize());
+        resizeObserver.observe(stage);
         window.addEventListener("resize", syncSize);
+
+        // Watch HiDPI / zoom DPR transitions across monitors
+        let dprMedia = null;
+        const watchDpr = () => {
+          if (dprMedia) {
+            dprMedia.removeEventListener("change", onDprChange);
+          }
+          dprMedia = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+          dprMedia.addEventListener("change", onDprChange);
+        };
+        const onDprChange = () => {
+          syncSize();
+          watchDpr();
+        };
+        watchDpr();
         syncSize();
 
+        // Pointer & wheel events
         canvas.addEventListener("pointerdown", (e) => {
-          host.on_pointer_down(e.clientX, e.clientY);
-          host.render_frame();
+          const rect = canvas.getBoundingClientRect();
+          host.on_pointer_down(e.clientX - rect.left, e.clientY - rect.top);
+          needsRender = true;
+          syncImeOverlay();
         });
         canvas.addEventListener("pointermove", (e) => {
-          host.on_pointer_move(e.clientX, e.clientY);
+          const rect = canvas.getBoundingClientRect();
+          host.on_pointer_move(e.clientX - rect.left, e.clientY - rect.top);
+          if (e.buttons !== 0) {
+            needsRender = true;
+          }
         });
         canvas.addEventListener("pointerup", (e) => {
-          host.on_pointer_up(e.clientX, e.clientY);
-          host.render_frame();
+          const rect = canvas.getBoundingClientRect();
+          host.on_pointer_up(e.clientX - rect.left, e.clientY - rect.top);
+          needsRender = true;
+          syncImeOverlay();
         });
-        canvas.addEventListener("wheel", (e) => {
-          e.preventDefault();
-          host.on_wheel(e.clientX, e.clientY, -e.deltaX, -e.deltaY);
-          host.render_frame();
-        }, { passive: false });
+        canvas.addEventListener(
+          "wheel",
+          (e) => {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            host.on_wheel(e.clientX - rect.left, e.clientY - rect.top, -e.deltaX, -e.deltaY);
+            needsRender = true;
+          },
+          { passive: false }
+        );
+
+        // IME Composition & Text Input
+        ime.addEventListener("compositionstart", () => {
+          isComposing = true;
+          host.set_preedit("");
+          needsRender = true;
+        });
+        ime.addEventListener("compositionupdate", (e) => {
+          isComposing = true;
+          host.set_preedit(e.data || "");
+          needsRender = true;
+        });
+        ime.addEventListener("compositionend", (e) => {
+          isComposing = false;
+          host.set_preedit("");
+          const committed = e.data || ime.value || "";
+          ime.value = "";
+          if (committed) {
+            host.on_text_input(committed);
+          }
+          needsRender = true;
+        });
+        ime.addEventListener("input", () => {
+          if (isComposing) return;
+          const val = ime.value;
+          if (val) {
+            ime.value = "";
+            host.on_text_input(val);
+            needsRender = true;
+          }
+        });
+
+        // Clipboard Paste
+        const handlePaste = (e) => {
+          if (document.activeElement === serverInput) return;
+          const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+          if (text) {
+            e.preventDefault();
+            host.on_text_input(text);
+            needsRender = true;
+          }
+        };
+        window.addEventListener("paste", handlePaste);
+        ime.addEventListener("paste", handlePaste);
+
+        // Full Keyboard + Modifiers
+        const APP_SHORTCUT_KEYS = new Set(["s", "k", "j", "z", "y", "t", "1", "2", "3", "4", "5", "6", "7", "8"]);
         window.addEventListener("keydown", (e) => {
-          host.on_key_down(e.key);
-          host.render_frame();
+          if (document.activeElement === serverInput) return;
+          if (isComposing || e.isComposing || e.keyCode === 229) return;
+
+          const hasMod = e.ctrlKey || e.metaKey || e.altKey;
+          const lower = (e.key || "").toLowerCase();
+
+          // Let native paste event deliver clipboard text cleanly
+          if ((e.ctrlKey || e.metaKey) && lower === "v") {
+            return;
+          }
+
+          if (
+            (hasMod && APP_SHORTCUT_KEYS.has(lower)) ||
+            e.key === "Tab" ||
+            e.key === "Backspace" ||
+            e.key === "ArrowUp" ||
+            e.key === "ArrowDown" ||
+            e.key === "ArrowLeft" ||
+            e.key === "ArrowRight"
+          ) {
+            e.preventDefault();
+          }
+
+          // When IME textarea is focused and typing plain printable characters, let `input` deliver text
+          const isPrintable = e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
+          if (document.activeElement === ime && isPrintable) {
+            return;
+          }
+
+          host.on_key_event(e.key, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey);
+          needsRender = true;
+          syncImeOverlay();
         });
+
+        // Floating server connection & export toolbar
+        toggleBtn.addEventListener("click", () => {
+          toolbar.classList.toggle("collapsed");
+        });
+        const doConnect = () => {
+          const url = serverInput.value.trim();
+          if (!url) return;
+          host.connect_server(url);
+          needsRender = true;
+          updateStatusBadge();
+        };
+        connectBtn.addEventListener("click", doConnect);
+        serverInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            doConnect();
+          }
+        });
+        exportBtn.addEventListener("click", () => {
+          const jsonText = host.export_active_json();
+          const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "openlark-active-export.json";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+
+        // Main animation loop: drain async HTTP + WebSocket sync events and render
+        const tick = () => {
+          const syncedCount = host.poll_sync();
+          if (syncedCount > 0 || needsRender) {
+            host.render_frame();
+            needsRender = false;
+            syncImeOverlay();
+          }
+          updateStatusBadge();
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
       }
 
       boot().catch((err) => console.error("OpenLark WASM boot failed:", err));
