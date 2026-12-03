@@ -1,5 +1,80 @@
-use jian_kit::Density;
-use jian_platform::{SafeAreaInsets, SizeClass};
+#[cfg(feature = "jian")]
+pub use jian_kit::Density;
+#[cfg(feature = "jian")]
+pub use jian_platform::{SafeAreaInsets, SizeClass};
+
+#[cfg(not(feature = "jian"))]
+pub use fallback::{Density, SafeAreaInsets, SizeClass};
+
+/// Lightweight, API-compatible stand-ins for the `jian-kit` / `jian-platform`
+/// layout types, used by headless builds (server, CLI, Docker) that are compiled
+/// without the `jian` feature and therefore without the sibling `../jian` repo.
+#[cfg(not(feature = "jian"))]
+mod fallback {
+    /// Adaptive density mode (mirrors `jian_kit::Density`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+    pub enum Density {
+        /// Dense desktop spacing.
+        Compact,
+        /// Balanced desktop/web spacing.
+        #[default]
+        Default,
+        /// Touch-ergonomic spacing (`>= 44px` hit targets).
+        Touch,
+    }
+
+    /// Safe-area insets in logical points (mirrors `jian_platform::SafeAreaInsets`).
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    pub struct SafeAreaInsets {
+        pub top: f32,
+        pub right: f32,
+        pub bottom: f32,
+        pub left: f32,
+    }
+
+    impl SafeAreaInsets {
+        /// Create non-negative sanitized safe-area insets.
+        pub fn new(top: f32, right: f32, bottom: f32, left: f32) -> Self {
+            fn sanitize(v: f32) -> f32 {
+                if v.is_finite() && v > 0.0 {
+                    v
+                } else {
+                    0.0
+                }
+            }
+            Self {
+                top: sanitize(top),
+                right: sanitize(right),
+                bottom: sanitize(bottom),
+                left: sanitize(left),
+            }
+        }
+    }
+
+    /// Responsive viewport size class (mirrors `jian_platform::SizeClass`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum SizeClass {
+        /// Phone / narrow pane (`< 600px`).
+        Compact,
+        /// Tablet portrait / split window (`600px..1024px`).
+        Medium,
+        /// Desktop / tablet landscape (`>= 1024px`).
+        Expanded,
+    }
+
+    impl SizeClass {
+        /// Classify a logical viewport width.
+        pub fn from_logical_width(width: f32) -> Self {
+            if width < 600.0 {
+                Self::Compact
+            } else if width < 1024.0 {
+                Self::Medium
+            } else {
+                Self::Expanded
+            }
+        }
+    }
+}
 
 /// Responsive shell layout mode across Desktop, Tablet, and Mobile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

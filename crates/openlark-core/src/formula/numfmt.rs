@@ -209,8 +209,8 @@ fn format_date_code(serial: f64, code: &str) -> String {
         } else if rest.starts_with("mmm") {
             out.push_str(months_short[(m as usize).saturating_sub(1).min(11)]);
             i += 3;
-        } else if rest.starts_with("mm") {
-            let next_is_sec = rest.len() > 2 && rest[2..].trim_start_matches(':').starts_with('s');
+        } else if let Some(after_mm) = rest.strip_prefix("mm") {
+            let next_is_sec = after_mm.trim_start_matches(':').starts_with('s');
             if seen_hour || next_is_sec {
                 out.push_str(&format!("{mm:02}"));
             } else {

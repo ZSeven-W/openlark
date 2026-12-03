@@ -118,9 +118,10 @@ pub struct BaseAttachmentRef {
     pub size: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum BaseCellValue {
+    #[default]
     Null,
     Bool(bool),
     Number(f64),
@@ -128,12 +129,6 @@ pub enum BaseCellValue {
     Ids(Vec<u64>),
     Strings(Vec<String>),
     Attachments(Vec<BaseAttachmentRef>),
-}
-
-impl Default for BaseCellValue {
-    fn default() -> Self {
-        Self::Null
-    }
 }
 
 impl BaseCellValue {
@@ -314,17 +309,12 @@ pub struct FillRule {
     pub color: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FilterConj {
+    #[default]
     And,
     Or,
-}
-
-impl Default for FilterConj {
-    fn default() -> Self {
-        Self::And
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -681,14 +671,12 @@ impl BaseParser {
 
     fn parse_expr(&mut self, min_prec: u8) -> Result<FormulaNode, &'static str> {
         let mut left = self.parse_unary()?;
-        loop {
-            let op = match self.peek() {
-                Some(BTok::Op(o)) => match op_prec(o) {
-                    Some(p) if p >= min_prec => (o.clone(), p),
-                    _ => break,
-                },
-                _ => break,
-            };
+        while let Some(op) = match self.peek() {
+            Some(BTok::Op(o)) => op_prec(o)
+                .filter(|&p| p >= min_prec)
+                .map(|p| (o.clone(), p)),
+            _ => None,
+        } {
             self.next()?;
             let right = self.parse_expr(op.1 + 1)?;
             left = FormulaNode::Bin {
@@ -1768,7 +1756,10 @@ pub fn query_records(
     options: &QueryRecordsOptions,
 ) -> QueryRecordsResult {
     let field_by_id: HashMap<u64, &BaseField> = fields.iter().map(|f| (f.id, f)).collect();
-    let mut out: Vec<BaseRichRecord> = records.to_vec();
+    // Filter/search/sort over borrowed records and only clone the returned page:
+    // cloning every record (each owning a BTreeMap of cells) dominated latency on
+    // large tables.
+    let mut out: Vec<&BaseRichRecord> = records.iter().collect();
 
     if let Some(fg) = &options.filters {
         if !fg.rules.is_empty() {
@@ -1781,24 +1772,26 @@ pub fn query_records(
 
     if let Some(kw) = options.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let lower = kw.to_ascii_lowercase();
+        let field_keys: Vec<String> = fields.iter().map(|f| f.id.to_string()).collect();
         out.retain(|rec| {
-            fields.iter().any(|f| {
+            field_keys.iter().any(|key| {
                 rec.cells
-                    .get(&f.id.to_string())
-                    .map(BaseCellValue::format_text)
-                    .unwrap_or_default()
-                    .to_ascii_lowercase()
-                    .contains(&lower)
+                    .get(key)
+                    .is_some_and(|v| v.format_text().to_ascii_lowercase().contains(&lower))
             })
         });
     }
 
     if !options.sorts.is_empty() {
+        let sort_keys: Vec<(String, Option<&BaseField>, bool)> = options
+            .sorts
+            .iter()
+            .map(|s| (s.f.to_string(), field_by_id.get(&s.f).copied(), s.asc))
+            .collect();
         out.sort_by(|a, b| {
-            for s in &options.sorts {
-                let f = field_by_id.get(&s.f).copied();
-                let va = a.cells.get(&s.f.to_string());
-                let vb = b.cells.get(&s.f.to_string());
+            for (key, f, asc) in &sort_keys {
+                let va = a.cells.get(key);
+                let vb = b.cells.get(key);
                 let ea = va.is_none_or(BaseCellValue::is_empty);
                 let eb = vb.is_none_or(BaseCellValue::is_empty);
                 if ea && eb {
@@ -1810,23 +1803,23 @@ pub fn query_records(
                 if eb {
                     return std::cmp::Ordering::Less;
                 }
-                let cmp = compare_base_cells(va, vb, f);
+                let cmp = compare_base_cells(va, vb, *f);
                 if cmp != std::cmp::Ordering::Equal {
-                    return if s.asc { cmp } else { cmp.reverse() };
+                    return if *asc { cmp } else { cmp.reverse() };
                 }
             }
             a.position.cmp(&b.position).then(a.id.cmp(&b.id))
         });
     }
 
-    let summary_field_id = fields
+    let summary_field_key = fields
         .iter()
         .find(|f| f.field_type.is_numeric())
         .or_else(|| fields.first())
-        .map(|f| f.id);
+        .map(|f| f.id.to_string());
     let summary_vals: Vec<Option<&BaseCellValue>> = out
         .iter()
-        .map(|r| summary_field_id.and_then(|fid| r.cells.get(&fid.to_string())))
+        .map(|r| summary_field_key.as_ref().and_then(|key| r.cells.get(key)))
         .collect();
     let summary = compute_selection_stats(&summary_vals);
 
@@ -1835,9 +1828,9 @@ pub fn query_records(
     let sliced: Vec<BaseRichRecord> = if offset >= out.len() {
         Vec::new()
     } else if let Some(lim) = options.limit {
-        out.into_iter().skip(offset).take(lim).collect()
+        out.into_iter().skip(offset).take(lim).cloned().collect()
     } else {
-        out.into_iter().skip(offset).collect()
+        out.into_iter().skip(offset).cloned().collect()
     };
 
     let mut group_chain = options.groups.clone();

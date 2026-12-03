@@ -1063,8 +1063,8 @@ fn stage_ab_ux_polish_render_cleanly_at_2x() {
         vcx.notify();
     });
     let ai_fh = host.read_entity(&view, |v| {
-        let inp = v.ai_input.clone();
-        inp
+        
+        v.ai_input.clone()
     });
     let ai_fh = host.read_entity(&ai_fh, |inp| inp.focus_handle().clone());
     host.window_mut().focus(&ai_fh);
@@ -2130,7 +2130,7 @@ fn workspace_ai_dialog_renders_polished_layout_and_wraps_full_width() {
         for px in rgba.chunks_exact(4) {
             rgb.extend_from_slice(&px[..3]);
         }
-        let header = format!("P6\n2200 1520\n255\n");
+        let header = "P6\n2200 1520\n255\n".to_string();
         let mut ppm = header.into_bytes();
         ppm.extend_from_slice(&rgb);
         std::fs::write(format!("{out_dir}/ws_ai_dialog_verify_2x.ppm"), ppm)
@@ -2242,7 +2242,7 @@ fn collapsed_sidebar_expand_button_does_not_overlap_page_titles() {
         for px in rgba.chunks_exact(4) {
             rgb.extend_from_slice(&px[..3]);
         }
-        let header = format!("P6\n2200 1520\n255\n");
+        let header = "P6\n2200 1520\n255\n".to_string();
         let mut ppm = header.into_bytes();
         ppm.extend_from_slice(&rgb);
         std::fs::write(format!("{out_dir}/collapsed_home_verify_2x.ppm"), ppm)

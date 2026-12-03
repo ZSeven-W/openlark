@@ -259,7 +259,7 @@ pub fn eval_eager_builtin(name: &str, args: &[FormulaValue]) -> FormulaValue {
             }
         }),
         "FACT" => map_num_1(args, |n| {
-            if n < 0.0 || n > 170.0 {
+            if !(0.0..=170.0).contains(&n) {
                 Err("#NUM!".into())
             } else {
                 let k = n.trunc() as u64;
@@ -800,7 +800,7 @@ fn fn_if(args: &[AstNode], ctx: &mut EvalContext<'_>) -> FormulaValue {
 }
 
 fn fn_ifs(args: &[AstNode], ctx: &mut EvalContext<'_>) -> FormulaValue {
-    if args.is_empty() || args.len() % 2 != 0 {
+    if args.is_empty() || !args.len().is_multiple_of(2) {
         return FormulaValue::Error("#VALUE!".into());
     }
     for pair in args.chunks_exact(2) {
@@ -927,7 +927,7 @@ fn fn_xor(args: &[AstNode], ctx: &mut EvalContext<'_>) -> FormulaValue {
 }
 
 fn fn_let(args: &[AstNode], ctx: &mut EvalContext<'_>) -> FormulaValue {
-    if args.len() < 3 || args.len() % 2 == 0 {
+    if args.len() < 3 || args.len().is_multiple_of(2) {
         return FormulaValue::Error("#VALUE!".into());
     }
     let mut bindings = HashMap::new();
@@ -1359,12 +1359,12 @@ fn fn_single_cond_agg(name: &str, args: &[AstNode], ctx: &mut EvalContext<'_>) -
 
 fn fn_multi_cond_agg(name: &str, args: &[AstNode], ctx: &mut EvalContext<'_>) -> FormulaValue {
     let (target_vals, pair_start) = if name == "COUNTIFS" {
-        if args.is_empty() || args.len() % 2 != 0 {
+        if args.is_empty() || !args.len().is_multiple_of(2) {
             return FormulaValue::Error("#VALUE!".into());
         }
         (None, 0)
     } else {
-        if args.len() < 3 || args.len() % 2 == 0 {
+        if args.len() < 3 || args.len().is_multiple_of(2) {
             return FormulaValue::Error("#VALUE!".into());
         }
         (Some(flatten_arg(&ctx.eval_ast(&args[0]))), 1)
@@ -2044,7 +2044,7 @@ fn fn_rept(args: &[FormulaValue]) -> FormulaValue {
         Err(e) => return FormulaValue::Error(e),
     };
     let n = match arg_num(args, 1) {
-        Ok(v) if v < 0.0 || v > 10_000.0 => return FormulaValue::Error("#VALUE!".into()),
+        Ok(v) if !(0.0..=10_000.0).contains(&v) => return FormulaValue::Error("#VALUE!".into()),
         Ok(v) => v.trunc() as usize,
         Err(e) => return FormulaValue::Error(e),
     };
@@ -2307,7 +2307,7 @@ fn fn_networkdays(args: &[FormulaValue]) -> FormulaValue {
     let (lo, hi) = (start.min(end), start.max(end));
     let mut count = 0i64;
     for d in lo..=hi {
-        let dow = ((d + 6).rem_euclid(7)) as i64;
+        let dow = (d + 6).rem_euclid(7);
         if dow != 0 && dow != 6 && !holidays.contains(&d) {
             count += 1;
         }
@@ -2590,9 +2590,9 @@ fn fn_match(args: &[FormulaValue]) -> FormulaValue {
     let mut best: Option<usize> = None;
     for (i, item) in arr.iter().enumerate() {
         let ord = item.compare_for_sort(key);
-        if match_type > 0 && ord != std::cmp::Ordering::Greater {
-            best = Some(i);
-        } else if match_type < 0 && ord != std::cmp::Ordering::Less {
+        if (match_type > 0 && ord != std::cmp::Ordering::Greater)
+            || (match_type < 0 && ord != std::cmp::Ordering::Less)
+        {
             best = Some(i);
         }
     }
@@ -2956,7 +2956,7 @@ fn fn_filter(args: &[FormulaValue]) -> FormulaValue {
         return FormulaValue::Error("#VALUE!".into());
     }
     let mut out = Vec::new();
-    for (row, cond) in mat.into_iter().zip(conds.into_iter()) {
+    for (row, cond) in mat.into_iter().zip(conds) {
         if cond.as_bool().unwrap_or(false) {
             out.push(row);
         }

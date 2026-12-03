@@ -23,6 +23,10 @@ pub struct OpenLarkMobileHandle {
 }
 
 /// Create a mobile host instance (iOS / Android / HarmonyOS) with initial viewport & safe-area insets.
+///
+/// # Safety
+/// No pointer preconditions. The returned handle must be released exactly once
+/// with `openlark_mobile_destroy` and must not be used afterwards.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_create(
     width: u32,
@@ -167,6 +171,12 @@ pub unsafe extern "C" fn openlark_mobile_detach_surface(
     .unwrap_or(-1)
 }
 
+/// Resize the logical viewport (pixels + DPR) and update top/bottom safe-area insets.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_resize(
     handle: *mut OpenLarkMobileHandle,
@@ -217,6 +227,15 @@ unsafe fn read_rect_slice(ptr: *const f32, count: u32) -> Vec<ReservedRegion> {
 }
 
 /// Update full 4-edge safe-area insets, curved-corner safe area, and hardware occlusion/division rects.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
+/// `occlusion_xywh` must be null or point to at least `4 * occlusion_count` readable, properly
+/// aligned `f32`s (`[x, y, w, h]` per rect; at most 32 rects are read).
+/// `division_xywh` must be null or point to at least `4 * division_count` readable, properly
+/// aligned `f32`s (`[x, y, w, h]` per rect; at most 32 rects are read).
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_set_display_metrics(
     handle: *mut OpenLarkMobileHandle,
@@ -261,6 +280,11 @@ pub unsafe extern "C" fn openlark_mobile_set_display_metrics(
 }
 
 /// `phase`: 0 = Down, 1 = Move, 2 = Up, 3 = Cancelled.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_pointer(
     handle: *mut OpenLarkMobileHandle,
@@ -286,6 +310,12 @@ pub unsafe extern "C" fn openlark_mobile_pointer(
     .unwrap_or(-1)
 }
 
+/// Dispatch a scroll / wheel delta at logical point `(x, y)`.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_scroll(
     handle: *mut OpenLarkMobileHandle,
@@ -310,6 +340,14 @@ pub unsafe extern "C" fn openlark_mobile_scroll(
     .unwrap_or(-1)
 }
 
+/// Dispatch a named key press (UTF-8 key name, e.g. `"Enter"`).
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
+/// `key_utf8` must be null or point to a valid NUL-terminated C string that stays
+/// alive for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_key(
     handle: *mut OpenLarkMobileHandle,
@@ -332,6 +370,14 @@ pub unsafe extern "C" fn openlark_mobile_key(
     .unwrap_or(-1)
 }
 
+/// Insert committed UTF-8 text into the focused text input.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
+/// `text_utf8` must be null or point to a valid NUL-terminated C string that stays
+/// alive for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_text_input(
     handle: *mut OpenLarkMobileHandle,
@@ -355,6 +401,13 @@ pub unsafe extern "C" fn openlark_mobile_text_input(
 }
 
 /// Dispatch a key press with modifier bitmask (`1=Shift`, `2=Control`, `4=Alt`, `8=Meta`).
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
+/// `key_utf8` must be null or point to a valid NUL-terminated C string that stays
+/// alive for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_key_event(
     handle: *mut OpenLarkMobileHandle,
@@ -393,6 +446,11 @@ pub unsafe extern "C" fn openlark_mobile_key_event(
 
 /// Returns `1` when the currently focused element accepts text input (`TextInput`,
 /// `MultilineTextInput`, or `SearchBox`), or `0` otherwise.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_wants_text_input(
     handle: *mut OpenLarkMobileHandle,
@@ -409,6 +467,12 @@ pub unsafe extern "C" fn openlark_mobile_wants_text_input(
 
 /// Writes `[x, y, width, height]` of the active text caret (in logical points) into `out_xywh`
 /// and returns `1`, or returns `0` when no text cursor/entry is active (`-1` on null pointers).
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
+/// `out_xywh` must be null or point to at least 4 writable, properly aligned `f32`s.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_ime_cursor_rect(
     handle: *mut OpenLarkMobileHandle,
@@ -433,6 +497,13 @@ pub unsafe extern "C" fn openlark_mobile_ime_cursor_rect(
 }
 
 /// Update active inline IME preedit / marked composition text (`NULL` or `""` clears).
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
+/// `text_utf8` must be null or point to a valid NUL-terminated C string that stays
+/// alive for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_set_preedit(
     handle: *mut OpenLarkMobileHandle,
@@ -457,6 +528,14 @@ pub unsafe extern "C" fn openlark_mobile_set_preedit(
     .unwrap_or(-1)
 }
 
+/// Switch the active OpenLark module by slug (e.g. `"docs"`, `"sheets"`).
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
+/// `slug_utf8` must be null or point to a valid NUL-terminated C string that stays
+/// alive for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_switch_module(
     handle: *mut OpenLarkMobileHandle,
@@ -483,6 +562,14 @@ pub unsafe extern "C" fn openlark_mobile_switch_module(
     .unwrap_or(-1)
 }
 
+/// Connect the mobile host to an OpenLark server URL for live sync.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
+/// `url_utf8` must be null or point to a valid NUL-terminated C string that stays
+/// alive for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_connect_server(
     handle: *mut OpenLarkMobileHandle,
@@ -507,6 +594,12 @@ pub unsafe extern "C" fn openlark_mobile_connect_server(
     .unwrap_or(-1)
 }
 
+/// Pump pending realtime sync messages into the view.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_poll_sync(handle: *mut OpenLarkMobileHandle) -> i32 {
     if handle.is_null() {
@@ -523,6 +616,12 @@ pub unsafe extern "C" fn openlark_mobile_poll_sync(handle: *mut OpenLarkMobileHa
     .unwrap_or(-1)
 }
 
+/// Lay out and render one frame to the attached surface.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_render_frame(handle: *mut OpenLarkMobileHandle) -> i32 {
     if handle.is_null() {
@@ -550,6 +649,13 @@ pub unsafe extern "C" fn openlark_mobile_render_frame(handle: *mut OpenLarkMobil
     .unwrap_or(-1)
 }
 
+/// Destroy a mobile host instance created by `openlark_mobile_create`.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer returned by `openlark_mobile_create` that
+/// has not yet been passed to `openlark_mobile_destroy`, and must not be used
+/// concurrently from another thread.
+/// After this call the pointer is dangling and must not be used again.
 #[no_mangle]
 pub unsafe extern "C" fn openlark_mobile_destroy(handle: *mut OpenLarkMobileHandle) {
     if !handle.is_null() {

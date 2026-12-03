@@ -1,5 +1,14 @@
-# Multi-stage build for pure-Rust OpenLark Server + CLI (embedded SQLite WAL)
-FROM --platform=$BUILDPLATFORM rust:1.86-bookworm AS builder
+# Multi-stage build for pure-Rust OpenLark Server + CLI (embedded SQLite WAL).
+#
+# The headless server/CLI do not need the sibling `jian` UI repo: the UI crates
+# are dropped from the workspace and every `jian*` line is stripped (root
+# workspace deps + the optional `jian` feature/deps of openlark-core), so the
+# image builds standalone from this repository alone.
+#
+# The builder intentionally runs on the *target* platform (no
+# `--platform=$BUILDPLATFORM`) so multi-arch builds produce native amd64/arm64
+# binaries instead of copying build-host binaries into a foreign-arch image.
+FROM rust:1-bookworm AS builder
 WORKDIR /src
 
 COPY Cargo.toml Cargo.lock ./
@@ -10,6 +19,8 @@ COPY crates/openlark-server crates/openlark-server
 COPY crates/openlark-cli crates/openlark-cli
 
 RUN sed -i '/"crates\/openlark-ui"/d; /"crates\/openlark-desktop"/d; /"crates\/openlark-hosts"/d; /^jian-/d; /^openlark-ui =/d' Cargo.toml \
+ && sed -i 's/^jian = .*/jian = []/; /^jian-/d' crates/openlark-core/Cargo.toml \
+ && ! grep -nE '^[[:space:]]*jian-|\.\./jian' Cargo.toml crates/openlark-core/Cargo.toml \
  && cargo build --release -p openlark-server -p openlark-cli
 
 FROM debian:bookworm-slim

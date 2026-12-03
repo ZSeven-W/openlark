@@ -69,3 +69,12 @@ openlark-ui = { path = "crates/openlark-ui" }
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# Keep the CPU-heavy codec / engine crates optimized in dev & test builds so the
+# debug-profile `openlark bench` SLAs (exercised by `cargo test` and CI on slower
+# shared runners) have real headroom instead of measuring unoptimized code.
+[profile.dev.package.openlark-ooxml]
+opt-level = 2
+
+[profile.dev.package.openlark-core]
+opt-level = 2

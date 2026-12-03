@@ -382,8 +382,10 @@ impl ApplicationHandler for DesktopApp {
         win.set_ime_allowed(true);
         let scale = win.scale_factor() as f32;
         let phys = win.inner_size();
-        let mut cfg = GpuConfig::default();
-        cfg.label = "openlark-desktop".to_string();
+        let cfg = GpuConfig {
+            label: "openlark-desktop".to_string(),
+            ..GpuConfig::default()
+        };
         let mut host = WgpuWindowHost::new_native(cfg, phys.width.max(1), phys.height.max(1), scale)
             .expect("init native wgpu host");
         host.set_clear_color(Color::WHITE);
@@ -514,8 +516,8 @@ impl ApplicationHandler for DesktopApp {
                     host.set_ime_preedit(None);
                     want_redraw = true;
                 }
-                WindowEvent::KeyboardInput { event, .. } => {
-                    if event.state == ElementState::Pressed {
+                WindowEvent::KeyboardInput { event, .. }
+                    if event.state == ElementState::Pressed => {
                         let key_name = match &event.logical_key {
                             Key::Named(NamedKey::Enter) => Some("enter".to_string()),
                             Key::Named(NamedKey::Backspace) => Some("backspace".to_string()),
@@ -547,7 +549,6 @@ impl ApplicationHandler for DesktopApp {
                             }
                         }
                     }
-                }
                 WindowEvent::RedrawRequested => {
                     clear_pending = true;
                     if let Some(view) = self.view.as_ref() {

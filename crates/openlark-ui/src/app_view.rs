@@ -1681,7 +1681,7 @@ impl OpenLarkAppView {
                         let nb_handle = nb.focus_handle.clone();
                         self.doc_blocks.insert(idx + 1, nb);
                         self.active_block_id = Some(new_id);
-                        if let Some(w) = win.as_deref_mut() {
+                        if let Some(w) = win {
                             w.focus(&nb_handle);
                         }
                     }
@@ -1757,7 +1757,7 @@ impl OpenLarkAppView {
             let target_id = self.doc_blocks[target_idx].id;
             let handle = self.doc_blocks[target_idx].focus_handle.clone();
             self.active_block_id = Some(target_id);
-            if let Some(w) = win.as_deref_mut() {
+            if let Some(w) = win {
                 w.focus(&handle);
             }
         }
@@ -4613,20 +4613,17 @@ impl OpenLarkAppView {
                         });
                         self.refresh_drive_tree(cx);
                         self.start_or_switch_sync();
-                        return;
                     }
                     Err(e) => {
                         self.server_connected = false;
                         self.live_sync_status = "离线模式".to_string();
                         self.push_toast(&format!("连接失败: {e}"), ToastKind::Error, cx);
-                        return;
                     }
                 },
                 Err(e) => {
                     self.server_connected = false;
                     self.live_sync_status = "离线模式".to_string();
                     self.push_toast(&format!("客户端初始化失败: {e}"), ToastKind::Error, cx);
-                    return;
                 }
             }
         }
@@ -5490,7 +5487,9 @@ impl Render for OpenLarkAppView {
             }
         };
 
-        let root_div = div()
+        
+
+        div()
             .id("openlark-root")
             .size_full()
             .bg(theme.canvas_bg)
@@ -5619,8 +5618,6 @@ impl Render for OpenLarkAppView {
                 window,
                 cx,
             ))
-            .child(ToastStack::new(self.toasts.clone()).theme(theme.kit));
-
-        root_div
+            .child(ToastStack::new(self.toasts.clone()).theme(theme.kit))
     }
 }

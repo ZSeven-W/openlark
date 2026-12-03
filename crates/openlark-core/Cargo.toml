@@ -8,11 +8,17 @@ license.workspace = true
 default = []
 native-http = ["dep:reqwest", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
 wasm-http = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+# Use the real `jian-kit` / `jian-platform` layout types (`Density`,
+# `SafeAreaInsets`, `SizeClass`) in `responsive`. Enabled by openlark-ui /
+# openlark-hosts / openlark-desktop. Without it, headless builds (server, CLI,
+# Docker, release binaries) use API-compatible built-in fallback types and never
+# need the sibling jian checkout.
+jian = ["dep:jian-kit", "dep:jian-platform"]
 
 [dependencies]
 base64.workspace = true
-jian-kit.workspace = true
-jian-platform.workspace = true
+jian-kit = { workspace = true, optional = true }
+jian-platform = { workspace = true, optional = true }
 openlark-collab.workspace = true
 openlark-ooxml.workspace = true
 regex.workspace = true

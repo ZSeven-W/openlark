@@ -9,7 +9,7 @@ axum.workspace = true
 jian-gpu.workspace = true
 jian-kit.workspace = true
 jian-ui.workspace = true
-openlark-core = { workspace = true, features = ["native-http"] }
+openlark-core = { workspace = true, features = ["jian", "native-http"] }
 openlark-server.workspace = true
 openlark-ui = { workspace = true, features = ["native-http"] }
 png.workspace = true

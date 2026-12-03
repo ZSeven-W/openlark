@@ -107,7 +107,7 @@ fn window_to_board_world(window_pos: Point2D, cam: &CanvasSurfaceState) -> Point
     )
 }
 
-fn hit_test_board_node<'a>(nodes: &'a [BoardNode], world_pt: Point2D) -> Option<&'a BoardNode> {
+fn hit_test_board_node(nodes: &[BoardNode], world_pt: Point2D) -> Option<&BoardNode> {
     nodes.iter().rev().find(|n| {
         world_pt.x >= n.x
             && world_pt.x <= n.x + n.w
@@ -695,6 +695,7 @@ fn paint_selection_and_connect_chrome(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_inline_caret(
     painter: &mut dyn Painter,
     raw_label: &str,
@@ -990,6 +991,7 @@ fn paint_board_node(
 
 // ── Live Interactive Mindmap Renderer (for view.board_mode_mindmap == true) ────────
 
+#[allow(clippy::too_many_arguments)]
 fn paint_live_mindmap_edge(
     painter: &mut dyn Painter,
     rect: Rect,
@@ -2651,11 +2653,12 @@ pub fn render_whiteboard_view(
     });
 
     // ── 5. Floating Left Vertical Tool Dock ────────────────────────────────────────
+    type DockClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
     let dock_btn = |id: &'static str,
                     a11y_label: &'static str,
                     active: bool,
                     icon: SvgIcon,
-                    on_click: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>| {
+                    on_click: DockClickHandler| {
         h_flex()
             .id(id)
             .size(34.0)

@@ -1337,11 +1337,7 @@ fn render_directory_tab(
         .iter()
         .filter(|m| m.mfa_enabled)
         .count();
-    let mfa_pct = if total_members == 0 {
-        0
-    } else {
-        (mfa_count * 100) / total_members
-    };
+    let mfa_pct = (mfa_count * 100).checked_div(total_members).unwrap_or(0);
 
     let mut departments: Vec<String> = Vec::new();
     for m in &view.snapshot.org_members {

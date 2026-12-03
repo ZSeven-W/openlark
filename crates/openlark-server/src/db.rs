@@ -1801,6 +1801,7 @@ impl Db {
         Ok(n)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_pat(
         &self,
         user_id: u64,
@@ -2016,14 +2017,12 @@ impl Db {
         let now = chrono::Utc::now().to_rfc3339();
         let mut guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
         let tx = guard.transaction().map_err(|e| e.to_string())?;
-        let mut seq = first_seq;
-        for op_bytes in encoded_ops {
+        for (seq, op_bytes) in (first_seq..).zip(encoded_ops.iter()) {
             tx.execute(
                 "INSERT OR REPLACE INTO doc_ops (doc_id, seq, author_id, op_bytes, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![doc_id as i64, seq as i64, author_id as i64, op_bytes, now],
             )
             .map_err(|e| e.to_string())?;
-            seq += 1;
         }
         let new_head = first_seq + encoded_ops.len() as u64 - 1;
         tx.execute(
@@ -2108,6 +2107,7 @@ impl Db {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_doc_version(
         &self,
         doc_id: u64,
@@ -2164,9 +2164,11 @@ impl Db {
         Ok(rows.flatten().collect())
     }
 
+    #[allow(clippy::type_complexity)]
     pub fn get_doc_version(&self, doc_id: u64, seq_or_id: u64) -> Result<Option<(DocVersionDetail, Option<Vec<u8>>)>, String> {
         let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
-        let row: Option<(i64, i64, String, String, String, String, Option<Vec<u8>>)> = guard
+        type DocVersionRow = (i64, i64, String, String, String, String, Option<Vec<u8>>);
+        let row: Option<DocVersionRow> = guard
             .query_row(
                 "SELECT seq, doc_id, title, markdown, author_name, created_at, snapshot_bytes
                  FROM doc_version_entries
@@ -3326,6 +3328,7 @@ impl Db {
         Ok(n)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn save_attachment_record(
         &self,
         doc_id: u64,

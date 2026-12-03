@@ -480,7 +480,7 @@ fn verify_and_decode_id_token(
             .hs256_secret
             .as_deref()
             .filter(|s| !s.is_empty())
-            .or_else(|| {
+            .or({
                 if !cfg.client_secret.is_empty() {
                     Some(cfg.client_secret.as_str())
                 } else {
@@ -1182,6 +1182,7 @@ pub async fn put_scim_config(
     .into_response()
 }
 
+#[allow(clippy::result_large_err)]
 fn verify_scim_bearer(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
     let Some(auth) = headers
         .get(header::AUTHORIZATION)
@@ -1275,7 +1276,15 @@ fn load_scim_user_resource(state: &AppState, uid: u64) -> Result<Option<Value>, 
     let Some(rec) = state.db.user_by_id(uid)? else {
         return Ok(None);
     };
-    let meta: Option<(Option<String>, String, bool, Option<String>, Option<String>, String)> =
+    type ScimUserMetaRow = (
+        Option<String>,
+        String,
+        bool,
+        Option<String>,
+        Option<String>,
+        String,
+    );
+    let meta: Option<ScimUserMetaRow> =
         state.db.with_conn(|conn| {
             conn.query_row(
                 "SELECT external_id, user_name, active, given_name, family_name, updated_at FROM scim_users_meta WHERE user_id = ?1",
@@ -1935,10 +1944,15 @@ pub async fn scim_create_group(
     )
 }
 
-fn load_scim_group(
-    state: &AppState,
-    id: &str,
-) -> Result<Option<(Option<String>, String, Vec<ScimGroupMember>, String, String)>, String> {
+type ScimGroupRow = (
+    Option<String>,
+    String,
+    Vec<ScimGroupMember>,
+    String,
+    String,
+);
+
+fn load_scim_group(state: &AppState, id: &str) -> Result<Option<ScimGroupRow>, String> {
     state.db.with_conn(|conn| {
         conn.query_row(
             "SELECT external_id, display_name, members_json, created_at, updated_at FROM scim_groups WHERE id = ?1",
@@ -2050,8 +2064,8 @@ pub async fn scim_patch_group(
         let val = op.get("value");
 
         match kind.as_str() {
-            "add" => {
-                if path_lower == "members" || path_lower.is_empty() {
+            "add"
+                if (path_lower == "members" || path_lower.is_empty()) => {
                     let to_add = if path_lower == "members" {
                         parse_members_array(val)
                     } else {
@@ -2063,7 +2077,6 @@ pub async fn scim_patch_group(
                         }
                     }
                 }
-            }
             "remove" => {
                 if let Some(re) = &member_filter_re {
                     if let Some(caps) = re.captures(path) {

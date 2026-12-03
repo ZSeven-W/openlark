@@ -3527,8 +3527,8 @@ fn render_workspace_ai_dialog(
     let ai_inp = view.ai_input.clone();
     let ai_inp_enter = view.ai_input.clone();
 
-    let ws_ai_w = (profile.viewport_width - 32.0).min(680.0).max(320.0);
-    let ws_ai_h = (profile.viewport_height - 48.0).min(560.0).max(360.0);
+    let ws_ai_w = (profile.viewport_width - 32.0).clamp(320.0, 680.0);
+    let ws_ai_h = (profile.viewport_height - 48.0).clamp(360.0, 560.0);
     let ws_wrap_units = ((ws_ai_w - 86.0) / 7.2).floor().max(26.0) as usize;
     let ws_scroll_y = WS_AI_SCROLL_Y.with(|c| c.get());
     let indexed_count = view.snapshot.docs.iter().filter(|d| !d.trashed).count();

@@ -373,6 +373,7 @@ pub(crate) fn user_agent_public(headers: &HeaderMap) -> String {
     user_agent(headers)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn record_audit_public(
     state: &AppState,
     ws_id: u64,
@@ -534,6 +535,7 @@ fn err_resp(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn record_audit(
     state: &AppState,
     ws_id: u64,
@@ -4800,7 +4802,7 @@ async fn get_public_form_status(State(state): State<AppState>, headers: HeaderMa
         return r;
     }
     let forms = state.db.get_table_json_col("bases", "doc_id", id, "forms_json").unwrap_or(json!({}));
-    let info = forms.get(&vid.to_string()).cloned().unwrap_or(json!({ "enabled": false }));
+    let info = forms.get(vid.to_string()).cloned().unwrap_or(json!({ "enabled": false }));
     Json(info).into_response()
 }
 async fn publish_public_form(State(state): State<AppState>, headers: HeaderMap, AxumPath((id, vid)): AxumPath<(u64, u64)>) -> Response {

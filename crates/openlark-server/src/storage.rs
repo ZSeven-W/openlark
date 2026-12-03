@@ -105,6 +105,7 @@ pub fn aws_uri_encode(input: &str, encode_slash: bool) -> String {
 }
 
 /// Computes AWS Signature Version 4 headers for an S3 HTTP request.
+#[allow(clippy::too_many_arguments)]
 pub fn sign_s3_v4(
     method: &str,
     host: &str,
@@ -192,6 +193,7 @@ pub trait BlobStore: Send + Sync {
         bytes: &'a [u8],
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
 
+    #[allow(clippy::type_complexity)]
     fn get<'a>(
         &'a self,
         blob_key: &'a str,

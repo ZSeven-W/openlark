@@ -465,6 +465,7 @@ impl CollabHub {
     }
 
     /// Serves a binary CRDT WebSocket connection at `GET /api/sync`.
+    #[allow(clippy::too_many_arguments)]
     pub async fn serve_doc_ws(
         &self,
         mut socket: WebSocket,

@@ -892,11 +892,12 @@ async fn enterprise_s3_sigv4_mock_roundtrip_and_cluster_status() {
 
     // Mock S3 HTTP server validating SigV4 headers on PUT / GET / DELETE
     let objects: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
+    type MockS3Store = Arc<Mutex<HashMap<String, Vec<u8>>>>;
     let s3_router = Router::new()
         .route(
             "/{bucket}/{*key}",
             put(
-                |AxumState(store): AxumState<Arc<Mutex<HashMap<String, Vec<u8>>>>>,
+                |AxumState(store): AxumState<MockS3Store>,
                  AxumPath((bucket, key)): AxumPath<(String, String)>,
                  headers: HeaderMap,
                  body: Bytes| async move {
@@ -912,7 +913,7 @@ async fn enterprise_s3_sigv4_mock_roundtrip_and_cluster_status() {
                 },
             )
             .get(
-                |AxumState(store): AxumState<Arc<Mutex<HashMap<String, Vec<u8>>>>>,
+                |AxumState(store): AxumState<MockS3Store>,
                  AxumPath((bucket, key)): AxumPath<(String, String)>,
                  headers: HeaderMap| async move {
                     assert!(headers.contains_key("authorization"));
@@ -923,7 +924,7 @@ async fn enterprise_s3_sigv4_mock_roundtrip_and_cluster_status() {
                 },
             )
             .delete(
-                |AxumState(store): AxumState<Arc<Mutex<HashMap<String, Vec<u8>>>>>,
+                |AxumState(store): AxumState<MockS3Store>,
                  AxumPath((bucket, key)): AxumPath<(String, String)>| async move {
                     store.lock().await.remove(&format!("{bucket}/{key}"));
                     StatusCode::NO_CONTENT

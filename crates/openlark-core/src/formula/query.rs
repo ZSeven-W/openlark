@@ -12,6 +12,7 @@ enum SelectItem {
 #[derive(Debug, Clone)]
 struct OrderSpec {
     col_idx: usize, // index in output or source col
+    #[allow(dead_code)]
     is_agg_idx: bool,
     asc: bool,
 }
@@ -499,7 +500,6 @@ pub fn eval_query_sql(
                 }
             }
         }
-        let _ = specs.iter().map(|s| s.is_agg_idx).count();
         if !specs.is_empty() {
             body_rows.sort_by(|a, b| {
                 for s in &specs {

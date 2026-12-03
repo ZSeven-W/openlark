@@ -957,9 +957,9 @@ impl OpenLarkAppView {
         self.push_slides_undo();
         let accent = self.slides_extras.brand_kit.primary_hex.clone();
         if let Some(deck) = self.active_slide_deck_mut() {
-            let mut next_pid = deck.pages.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+            let first_pid = deck.pages.iter().map(|p| p.id).max().unwrap_or(0) + 1;
             let mut next_eid = 500u64;
-            for p in parsed.pages {
+            for (next_pid, p) in (first_pid..).zip(parsed.pages) {
                 let bullets: Vec<String> = p
                     .body
                     .lines()
@@ -1022,7 +1022,6 @@ impl OpenLarkAppView {
                     notes: p.notes,
                     elements,
                 });
-                next_pid += 1;
             }
             deck.revision += 1;
         }

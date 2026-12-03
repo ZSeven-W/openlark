@@ -610,7 +610,7 @@ impl SurveyState {
                     }
                 }
                 let denom = answered_count.max(1) as f32;
-                for (opt, cnt) in q.options.iter().zip(counts.into_iter()) {
+                for (opt, cnt) in q.options.iter().zip(counts) {
                     buckets.push(AnalyticsBucket {
                         label: opt.clone(),
                         count: cnt,

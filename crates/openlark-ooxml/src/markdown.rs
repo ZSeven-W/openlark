@@ -247,12 +247,11 @@ fn find_link_at(text: &str, start: usize) -> Option<(String, String, usize)> {
                 continue;
             }
         }
-        if bytes[i] == b']' {
-            if bytes.get(i + 1) == Some(&b'(') {
+        if bytes[i] == b']'
+            && bytes.get(i + 1) == Some(&b'(') {
                 close = Some(i);
                 break;
             }
-        }
         let ch = text[i..].chars().next().unwrap();
         i += ch.len_utf8();
     }
@@ -709,11 +708,11 @@ pub fn parse_markdown(md: &str) -> Vec<MdBlock> {
         }
 
         // Block math $$...$$
-        if trimmed.starts_with("$$") {
-            if trimmed.len() > 2 && trimmed.ends_with("$$") && trimmed.len() >= 4 {
+        if let Some(after_open) = trimmed.strip_prefix("$$") {
+            if let Some(inline_math) = after_open.strip_suffix("$$") {
                 blocks.push(MdBlock {
                     kind: "math".to_string(),
-                    text: trimmed[2..trimmed.len() - 2].to_string(),
+                    text: inline_math.to_string(),
                     props: BTreeMap::new(),
                     spans: Vec::new(),
                 });
@@ -721,8 +720,8 @@ pub fn parse_markdown(md: &str) -> Vec<MdBlock> {
                 continue;
             }
             let mut body = Vec::new();
-            if trimmed.len() > 2 {
-                body.push(trimmed[2..].to_string());
+            if !after_open.is_empty() {
+                body.push(after_open.to_string());
             }
             i += 1;
             while i < lines.len() && lines[i].trim() != "$$" {

@@ -443,11 +443,13 @@ fn normalize_hex6(value: &str, context: &str) -> Result<String> {
 }
 
 fn normalize_style(style: &XlsxStyle) -> Result<Option<XlsxStyle>> {
-    let mut out = XlsxStyle::default();
-    out.bold = style.bold;
-    out.italic = style.italic;
-    out.underline = style.underline;
-    out.strike = style.strike;
+    let mut out = XlsxStyle {
+        bold: style.bold,
+        italic: style.italic,
+        underline: style.underline,
+        strike: style.strike,
+        ..XlsxStyle::default()
+    };
     if let Some(ref name) = style.font_name {
         if !name.is_empty() {
             check_xml_text(name, 31, "font name")?;
@@ -2503,19 +2505,21 @@ mod tests {
 
     #[test]
     fn xlsx_roundtrip_multiple_sheets_styles_formulas_merges() {
-        let mut s_bold = XlsxStyle::default();
-        s_bold.bold = true;
-        s_bold.fill = Some("#E1EAFF".to_string());
-        s_bold.color = Some("#1F2329".to_string());
-        s_bold.horizontal = Some(HorizontalAlign::Center);
-        s_bold.num_fmt = Some("0.00%".to_string());
-        s_bold.border = Some(XlsxBorder {
-            top: true,
-            bottom: true,
-            left: true,
-            right: true,
-            color: Some("#3370FF".to_string()),
-        });
+        let s_bold = XlsxStyle {
+            bold: true,
+            fill: Some("#E1EAFF".to_string()),
+            color: Some("#1F2329".to_string()),
+            horizontal: Some(HorizontalAlign::Center),
+            num_fmt: Some("0.00%".to_string()),
+            border: Some(XlsxBorder {
+                top: true,
+                bottom: true,
+                left: true,
+                right: true,
+                color: Some("#3370FF".to_string()),
+            }),
+            ..XlsxStyle::default()
+        };
 
         let wb = XlsxWorkbook {
             sheets: vec![

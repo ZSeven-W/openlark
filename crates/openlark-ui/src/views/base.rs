@@ -59,11 +59,7 @@ pub fn render_base_view(
         .filter(|r| r.done || r.status == BaseStatus::Done)
         .count();
     let visible_days: usize = visible.iter().map(|r| r.estimate_days as usize).sum();
-    let completion_pct: usize = if total_count == 0 {
-        0
-    } else {
-        (done_count * 100) / total_count
-    };
+    let completion_pct: usize = (done_count * 100).checked_div(total_count).unwrap_or(0);
 
     let table_tabs_bar = base_views::render_table_tabs_bar(view, theme, entity.clone());
     let view_bar = render_view_switcher_bar(view, table, compact, dark, theme, entity.clone());
@@ -2613,7 +2609,7 @@ fn render_dashboard(
         .filter(|r| r.status == BaseStatus::Review)
         .count();
     let total_days: usize = table.records.iter().map(|r| r.estimate_days as usize).sum();
-    let completion_pct: usize = if total == 0 { 0 } else { (done * 100) / total };
+    let completion_pct: usize = (done * 100).checked_div(total).unwrap_or(0);
     let avg_prog: usize = table.records.iter().map(|r| r.progress as usize).sum::<usize>() / denom;
 
     let track_bg = if dark {
@@ -2714,7 +2710,7 @@ fn render_dashboard(
     for (i, st) in BaseStatus::ALL.iter().copied().enumerate() {
         let cnt = table.records.iter().filter(|r| r.status == st).count();
         let bar_ratio = cnt as f32 / max_status_cnt as f32;
-        let share_pct = if total == 0 { 0 } else { (cnt * 100) / total };
+        let share_pct = (cnt * 100).checked_div(total).unwrap_or(0);
         let color = status_dot_color(st, theme);
 
         status_card = status_card.child(

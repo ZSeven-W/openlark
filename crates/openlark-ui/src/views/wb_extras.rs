@@ -1092,6 +1092,7 @@ impl IntoElement for BoardMinimapCanvas {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_minimap_overlay(
     view: &OpenLarkAppView,
     board: &WhiteboardDoc,

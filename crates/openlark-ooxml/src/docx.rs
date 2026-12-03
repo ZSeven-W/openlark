@@ -457,7 +457,7 @@ impl<'a> DocxWriter<'a> {
         let rid = self.rel(&format!("{REL_BASE}/image"), &format!("media/{file}"), false);
         let natural = img.width.max(1) as i64;
         let cx = match width_pct {
-            None => (natural * EMUS_PER_PX).min(DOCX_BODY_WIDTH_EMU).max(1),
+            None => (natural * EMUS_PER_PX).clamp(1, DOCX_BODY_WIDTH_EMU),
             Some(pct) => ((DOCX_BODY_WIDTH_EMU as f64 * pct / 100.0).round() as i64).max(1),
         };
         let cy = (cx * img.height.max(1) as i64 / natural).max(1);

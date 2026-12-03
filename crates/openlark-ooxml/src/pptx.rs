@@ -543,6 +543,7 @@ fn build_rich_paragraphs_xml(
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_placeholder_xml(
     id: usize,
     name: &str,
@@ -2324,7 +2325,7 @@ fn render_shape_svg(
             )
         }
         SlideShapeKind::Audio => {
-            let badge_r = (h * 0.32).min(22.0).max(12.0);
+            let badge_r = (h * 0.32).clamp(12.0, 22.0);
             let badge_cx = x + badge_r + 14.0;
             let bar_start = badge_cx + badge_r + 14.0;
             let bar_end = (x + w - 18.0).max(bar_start + 20.0);
@@ -2529,7 +2530,7 @@ mod tests {
         assert_eq!(imported.pages[0].title, "OpenLark Q4 Review");
         assert_eq!(imported.pages[0].layout, SlideLayout::Title);
         assert_eq!(imported.pages[0].notes, "Open with key metrics.");
-        assert_eq!(imported.pages[1].hidden, true);
+        assert!(imported.pages[1].hidden);
         assert_eq!(imported.pages[1].shapes.len(), 3);
         assert_eq!(imported.pages[1].shapes[0].kind, SlideShapeKind::Text);
         assert_eq!(imported.pages[1].shapes[1].kind, SlideShapeKind::Diamond);

@@ -150,7 +150,7 @@ fn format_int_commas(n: i64) -> String {
     }
     let len = digits.len();
     for (idx, ch) in digits.chars().enumerate() {
-        if idx > 0 && (len - idx) % 3 == 0 {
+        if idx > 0 && (len - idx).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -1377,7 +1377,7 @@ fn render_grid(
                     sp_kind, &sp_vals, theme,
                 ));
             } else {
-                let align_mode = cell_align.unwrap_or_else(|| {
+                let align_mode = cell_align.unwrap_or({
                     if !is_error && (is_numeric || (is_formula && !raw_display.is_empty())) {
                         2
                     } else {

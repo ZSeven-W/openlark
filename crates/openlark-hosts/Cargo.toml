@@ -14,11 +14,11 @@ jian-platform.workspace = true
 jian-ui.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-openlark-core = { workspace = true, features = ["native-http"] }
+openlark-core = { workspace = true, features = ["jian", "native-http"] }
 openlark-ui = { workspace = true, features = ["native-http"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-openlark-core = { workspace = true, features = ["wasm-http"] }
+openlark-core = { workspace = true, features = ["jian", "wasm-http"] }
 openlark-ui = { workspace = true, features = ["wasm-http"] }
 js-sys.workspace = true
 serde_json.workspace = true

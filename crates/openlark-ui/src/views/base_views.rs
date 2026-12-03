@@ -1892,7 +1892,7 @@ pub fn render_calendar_view(
         );
     }
 
-    let total_cells = ((offset + total_days + 6) / 7) * 7;
+    let total_cells = (offset + total_days).div_ceil(7) * 7;
     let mut weeks_col = v_flex().w_full().gap(4.0);
     for week in 0..(total_cells / 7) {
         let mut row = h_flex().w_full().gap(4.0);
@@ -2422,9 +2422,9 @@ pub fn flatten_hierarchy_rows<'a>(
         children_map.entry(p).or_default().push(rec);
     }
 
-    fn mark_hidden<'a>(
+    fn mark_hidden(
         parent_id: u64,
-        children_map: &HashMap<Option<u64>, Vec<&'a BaseRecord>>,
+        children_map: &HashMap<Option<u64>, Vec<&BaseRecord>>,
         visited: &mut HashSet<u64>,
     ) {
         if let Some(list) = children_map.get(&Some(parent_id)) {
@@ -2644,7 +2644,7 @@ pub fn render_hierarchy_view(
         .p(16.0)
         .gap(10.0)
         .child(
-            text(format!("层级视图 · 支持父子展开折叠与快速拆解子任务"))
+            text("层级视图 · 支持父子展开折叠与快速拆解子任务".to_string())
                 .size(13.0)
                 .weight(600)
                 .color(theme.kit.text_primary),

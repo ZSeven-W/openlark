@@ -17,7 +17,7 @@ jian-ui.workspace = true
 jian-widgets.workspace = true
 openlark-collab.workspace = true
 openlark-ooxml.workspace = true
-openlark-core.workspace = true
+openlark-core = { workspace = true, features = ["jian"] }
 serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

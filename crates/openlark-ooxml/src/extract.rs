@@ -1005,15 +1005,14 @@ fn parse_pdf_content_stream(stream: &[u8]) -> String {
                         }
                         in_bt = false;
                     }
-                    "Tj" => {
-                        if in_bt {
+                    "Tj"
+                        if in_bt => {
                             if let Some(PdfToken::Str(s)) = operands.last() {
                                 out.push_str(s);
                             }
                         }
-                    }
-                    "TJ" => {
-                        if in_bt {
+                    "TJ"
+                        if in_bt => {
                             if let Some(PdfToken::Array(items)) = operands.last() {
                                 for item in items {
                                     match item {
@@ -1026,32 +1025,27 @@ fn parse_pdf_content_stream(stream: &[u8]) -> String {
                                 }
                             }
                         }
-                    }
-                    "'" | "\"" => {
-                        if in_bt {
+                    "'" | "\""
+                        if in_bt => {
                             if let Some(PdfToken::Str(s)) = operands.last() {
                                 append_sep(&mut out, '\n');
                                 out.push_str(s);
                             }
                         }
-                    }
-                    "T*" => {
-                        if in_bt {
+                    "T*"
+                        if in_bt => {
                             append_sep(&mut out, '\n');
                         }
-                    }
-                    "Td" | "TD" => {
-                        if in_bt {
+                    "Td" | "TD"
+                        if in_bt => {
                             let has_y_shift = operands.len() >= 2
                                 && matches!(operands.last(), Some(PdfToken::Num(n)) if *n != 0.0);
                             append_sep(&mut out, if has_y_shift { '\n' } else { ' ' });
                         }
-                    }
-                    "Tm" => {
-                        if in_bt {
+                    "Tm"
+                        if in_bt => {
                             append_sep(&mut out, ' ');
                         }
-                    }
                     _ => {}
                 }
                 operands.clear();

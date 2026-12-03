@@ -1231,6 +1231,7 @@ pub fn render_home_view(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn action_card(
     id: &'static str,
     icon: icons::SvgIcon,

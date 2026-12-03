@@ -989,6 +989,7 @@ async fn run_json_worker(
                     tokio::select! {
                         cmd = rx.recv() => {
                             match cmd {
+                                #[allow(clippy::collapsible_match)]
                                 Some(WorkerCmd::JsonText(txt)) => {
                                     if sink.send(Message::Text(txt.into())).await.is_err() {
                                         reason = Some("send_failed".into());
@@ -1185,7 +1186,8 @@ mod tests {
                     let auth_c = Arc::clone(&auth_clone);
                     tokio::spawn(async move {
                         let mut path = String::new();
-                        let ws = accept_hdr_async(stream, |req: &Request, resp: Response| {
+                        #[allow(clippy::result_large_err)]
+                    let ws = accept_hdr_async(stream, |req: &Request, resp: Response| {
                             path = req.uri().path().to_string();
                             if req
                                 .headers()
@@ -1305,10 +1307,10 @@ mod tests {
                                 .unwrap();
                         }
                     }
-                    RemoteSyncEvent::DocPeers { peers, .. } => {
-                        if peers.iter().any(|p| p.client_id == 99 && p.name == "Kay") {
-                            got_peer = true;
-                        }
+                    RemoteSyncEvent::DocPeers { peers, .. }
+                        if peers.iter().any(|p| p.client_id == 99 && p.name == "Kay") =>
+                    {
+                        got_peer = true;
                     }
                     RemoteSyncEvent::SheetCursor { a1, .. } if a1 == "B3" => {
                         got_sheet_cursor = true;

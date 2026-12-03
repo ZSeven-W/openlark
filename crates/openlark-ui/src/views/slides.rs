@@ -102,7 +102,7 @@ fn resolve_page_notes<'a>(view: &'a OpenLarkAppView, page: &'a SlidePage) -> &'a
         .unwrap_or(page.notes.as_str())
 }
 
-fn resolve_page_transition<'a>(view: &'a OpenLarkAppView, page_id: u64) -> &'a str {
+fn resolve_page_transition(view: &OpenLarkAppView, page_id: u64) -> &str {
     view.slide_transitions
         .get(&page_id)
         .map(|s| s.as_str())
@@ -2476,7 +2476,7 @@ fn render_slide_canvas(
                 .child(bullets_col)
         }
         SlideLayoutKind::TwoColumn => {
-            let split_at = (page.bullets.len() + 1) / 2;
+            let split_at = page.bullets.len().div_ceil(2);
             let col_font = (12.0 * scale).clamp(9.0, 16.0);
             let col_wrap = (((stage_w - pad_x * 2.0) / 2.0 - 44.0) / (col_font * 0.58))
                 .round()

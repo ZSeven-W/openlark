@@ -2,22 +2,52 @@ name: Pure-Rust CI
 
 on:
   push:
-    branches: ["main", "feat/*"]
+    branches: ["main", "feat/**"]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: short
+
+# The UI crates depend on the public sibling repo `ZSeven-W/jian` through
+# `../jian/crates/*` path dependencies. `actions/checkout` refuses paths outside
+# `$GITHUB_WORKSPACE`, so both repos are checked out side by side
+# (`$GITHUB_WORKSPACE/openlark` + `$GITHUB_WORKSPACE/jian`) and every `run:`
+# step executes inside `openlark/`.
+defaults:
+  run:
+    working-directory: openlark
 
 jobs:
   rust:
     name: Test, Clippy, Bench & WASM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out openlark
+        uses: actions/checkout@v4
+        with:
+          path: openlark
 
-      - name: Check out sibling jian UI dependency
-        if: env.HAS_JIAN == 'true'
+      - name: Check out sibling jian UI dependency (public)
         uses: actions/checkout@v4
         with:
           repository: ZSeven-W/jian
-          path: ../jian
+          path: jian
+
+      # fontique (jian-text) links system fontconfig; winit needs X11/Wayland/xkb
+      # headers for openlark-desktop; Mesa Lavapipe + libvulkan1 provide a
+      # software Vulkan adapter for the headless wgpu UI tests on GPU-less runners.
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev libx11-dev libxkbcommon-dev \
+            libwayland-dev mesa-vulkan-drivers libvulkan1
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -25,18 +55,73 @@ jobs:
           components: clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "openlark -> target"
 
-      - name: Test headless crates (collab, ooxml, core, server, cli)
+      - name: Test headless crates (collab, ooxml, server, cli)
+        run: cargo test -p openlark-collab -p openlark-ooxml -p openlark-server -p openlark-cli
+
+      - name: Test openlark-core (standalone, native-http, jian)
         run: |
-          cargo test -p openlark-collab -p openlark-ooxml -p openlark-server -p openlark-cli
           cargo test -p openlark-core
           cargo test -p openlark-core --features native-http
+          cargo test -p openlark-core --features jian
+
+      # Mesa Lavapipe can crash when several test threads create/destroy
+      # VkDevice instances concurrently, so UI/host tests run single-threaded.
+      - name: Test UI + hosts (headless wgpu via Lavapipe)
+        env:
+          RUST_TEST_THREADS: "1"
+        run: |
+          cargo test -p openlark-ui
+          cargo test -p openlark-ui --features native-http
+          cargo test -p openlark-hosts
 
       - name: Check wasm32-unknown-unknown compatibility
-        run: cargo check -p openlark-collab -p openlark-ooxml -p openlark-core --target wasm32-unknown-unknown
+        run: >-
+          cargo check --target wasm32-unknown-unknown
+          -p openlark-collab -p openlark-ooxml
+          -p openlark-core --features openlark-core/wasm-http
+          -p openlark-ui --features openlark-ui/wasm-http
+          -p openlark-hosts
 
       - name: Clippy (-D warnings)
-        run: cargo clippy -p openlark-collab -p openlark-ooxml -p openlark-core -p openlark-server -p openlark-cli --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run CLI benchmark SLAs
         run: cargo run -p openlark-cli -- bench
+
+  headless-standalone:
+    name: Headless server + CLI without jian (Docker/release parity)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out openlark
+        uses: actions/checkout@v4
+        with:
+          path: openlark
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "openlark -> target"
+          key: headless-standalone
+
+      # Same manifest strip as Dockerfile / release-rust.yml: drop the UI crates
+      # and every `jian-*` dependency (keeping `jian = []` in openlark-core so
+      # `#[cfg(feature = "jian")]` triggers zero `unexpected_cfgs` warnings).
+      - name: Strip UI crates and jian dependencies
+        run: |
+          sed -i '/"crates\/openlark-ui"/d; /"crates\/openlark-desktop"/d; /"crates\/openlark-hosts"/d; /^jian-/d; /^openlark-ui =/d' Cargo.toml
+          sed -i 's/^jian = .*/jian = []/; /^jian-/d' crates/openlark-core/Cargo.toml
+          if grep -nE '^[[:space:]]*jian-|\.\./jian' Cargo.toml crates/openlark-core/Cargo.toml; then
+            echo "::error::jian-* references remain after strip" && exit 1
+          fi
+
+      - name: Build server + CLI and test core without jian
+        run: |
+          cargo build -p openlark-server -p openlark-cli
+          cargo test -p openlark-core -p openlark-collab -p openlark-ooxml
+          cargo clippy -p openlark-core -p openlark-collab -p openlark-ooxml --all-targets -- -D warnings

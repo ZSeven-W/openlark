@@ -600,7 +600,7 @@ mod tests {
         for _ in 0..513 {
             deep.push_str("<a>");
         }
-        deep.push_str("x");
+        deep.push('x');
         for _ in 0..513 {
             deep.push_str("</a>");
         }

@@ -1982,6 +1982,7 @@ fn layout_mind_topics<'a>(
         h
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn place<'a>(
         t: &'a MindTopic,
         x: f64,

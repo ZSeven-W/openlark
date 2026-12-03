@@ -6,9 +6,13 @@ on:
       - "v*"
   workflow_dispatch:
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -16,13 +20,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build pure-Rust server & CLI
+      # The headless server + CLI never need the sibling `jian` UI repo: drop the
+      # UI crates from the workspace and every `jian*` line (workspace deps in the
+      # root manifest, optional `jian` feature + deps in openlark-core).
+      # `sed -i.bak` works with both GNU (Linux) and BSD (macOS) sed.
+      - name: Strip UI crates and jian dependencies
+        shell: bash
         run: |
           sed -i.bak '/"crates\/openlark-ui"/d; /"crates\/openlark-desktop"/d; /"crates\/openlark-hosts"/d; /^jian-/d; /^openlark-ui =/d' Cargo.toml
-          cargo build --release -p openlark-server -p openlark-cli
+          sed -i.bak 's/^jian = .*/jian = []/; /^jian-/d' crates/openlark-core/Cargo.toml
+          rm -f Cargo.toml.bak crates/openlark-core/Cargo.toml.bak
+          if grep -nE '^[[:space:]]*jian-|\.\./jian' Cargo.toml crates/openlark-core/Cargo.toml; then
+            echo "::error::jian-* references remain after strip" && exit 1
+          fi
+      - name: Build pure-Rust server & CLI
+        run: cargo build --release -p openlark-server -p openlark-cli
       - uses: actions/upload-artifact@v4
         with:
           name: openlark-${{ matrix.os }}
           path: |
             target/release/openlark
             target/release/openlark-server
+          if-no-files-found: error

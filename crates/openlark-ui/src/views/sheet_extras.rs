@@ -1020,7 +1020,7 @@ pub fn generate_formula_from_nl(prompt: &str, ws: &Worksheet) -> (String, String
     for token in prompt.split(|c: char| !c.is_ascii_alphanumeric()) {
         if token.len() == 1 {
             if let Some(ch) = token.chars().next() {
-                if ('A'..='Z').contains(&ch) && !mentioned_cols.contains(&ch) {
+                if ch.is_ascii_uppercase() && !mentioned_cols.contains(&ch) {
                     mentioned_cols.push(ch);
                 }
             }
