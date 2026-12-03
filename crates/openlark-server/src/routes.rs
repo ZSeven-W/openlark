@@ -34,6 +34,7 @@ use uuid::Uuid;
 
 use crate::ai_stream;
 use crate::db::{BackupManifest, OrgDepartment, OrgGroup, OrgInvitation};
+use crate::designs;
 use crate::iam;
 use crate::jobs;
 use crate::mcp;
@@ -236,6 +237,37 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/boards/{id}/nodes", post(add_board_node))
         .route("/api/boards/{id}/export", get(export_board))
         .route("/api/boards/{id}/import", post(import_board))
+        // OpenPencil Designs & Built-in AI Harness
+        .route("/api/designs", get(designs::list_designs).post(designs::create_design))
+        .route("/api/designs/templates", get(designs::list_design_templates))
+        .route("/api/designs/from-template", post(designs::create_design_from_template))
+        .route("/api/designs/import", post(designs::import_design))
+        .route(
+            "/api/designs/{id}",
+            get(designs::get_design)
+                .put(designs::update_design)
+                .delete(designs::delete_design),
+        )
+        .route("/api/designs/{id}/svg", get(designs::get_design_svg))
+        .route("/api/designs/{id}/code", get(designs::get_design_code))
+        .route("/api/designs/{id}/lint", get(designs::get_design_lint))
+        .route("/api/designs/{id}/versions", get(designs::list_design_versions))
+        .route(
+            "/api/designs/{id}/restore/{version}",
+            post(designs::restore_design_version),
+        )
+        .route("/api/designs/{id}/export", get(designs::export_design))
+        .route("/api/designs/{id}/backlinks", get(designs::get_design_backlinks))
+        .route("/api/designs/{id}/ai-generate", post(designs::ai_generate_design))
+        .route("/api/designs/{id}/ws", get(designs::ws_design_sync))
+        .route(
+            "/api/docs/{id}/embed/openpencil",
+            post(designs::embed_openpencil_in_doc),
+        )
+        .route(
+            "/api/ai/harness/config",
+            get(designs::get_harness_config).put(designs::put_harness_config),
+        )
         // Surveys
         .route("/api/surveys/{id}", get(get_survey).put(save_survey))
         .route("/api/surveys/{id}/status", post(set_survey_status))
@@ -610,6 +642,12 @@ async fn openapi_spec() -> Json<Value> {
             "/api/docs/{id}/export": { "get": { "summary": "Export doc (md|html|docx)" } },
             "/api/sheets/{id}/cells": { "post": { "summary": "Patch sheet cells" } },
             "/api/bases/{id}/records": { "post": { "summary": "Add base record" } },
+            "/api/designs": { "get": { "summary": "List OpenPencil designs" }, "post": { "summary": "Create OpenPencil design" } },
+            "/api/designs/{id}/svg": { "get": { "summary": "Render OpenPencil design page to SVG" } },
+            "/api/designs/{id}/code": { "get": { "summary": "Export OpenPencil design to HTML/React/CSS/ArkTS" } },
+            "/api/designs/{id}/lint": { "get": { "summary": "Run OpenPencil design lint checks" } },
+            "/api/designs/{id}/ai-generate": { "post": { "summary": "Generate/refine design nodes via Built-in AI Harness" } },
+            "/api/ai/harness/config": { "get": { "summary": "Get Built-in AI Harness config (redacted)" }, "put": { "summary": "Update Built-in AI Harness config" } },
             "/api/mcp": { "post": { "summary": "MCP JSON-RPC 2.0" } }
         }
     }))
@@ -2928,6 +2966,7 @@ async fn put_doc_content(
     let out = c.clone();
     drop(guard);
     state.persist().await;
+    designs::sync_doc_markdown_design_refs(&state, id, &body.markdown);
     let _ = state
         .collab_hub
         .sync_doc_from_markdown(id, &body.markdown, &state.db)
@@ -4109,7 +4148,26 @@ async fn search_workspace(
             json!({ "docId": doc_id, "name": name, "snippet": snippet })
         })
         .collect();
-    Json(json!({ "docs": docs, "attachments": attachments })).into_response()
+    let design_hits: Vec<Value> = state
+        .db
+        .search_designs(&q)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(summary, text_index)| {
+            let snippet: String = text_index.chars().take(180).collect();
+            json!({
+                "id": summary.id,
+                "workspaceId": summary.workspace_id,
+                "title": summary.title,
+                "version": summary.version,
+                "pageCount": summary.page_count,
+                "nodeCount": summary.node_count,
+                "updatedAt": summary.updated_at,
+                "snippet": snippet,
+            })
+        })
+        .collect();
+    Json(json!({ "docs": docs, "attachments": attachments, "designs": design_hits })).into_response()
 }
 
 // ---------------------------------------------------------------------------
@@ -6181,10 +6239,16 @@ async fn ask_workspace(
         Ok(c) => c,
         Err(r) => return r,
     };
-    let local_res = {
+    let mut local_res = {
         let guard = state.inner.read().await;
         ask_workspace_local(&guard.snapshot, &req.question)
     };
+    designs::augment_rag_with_designs(
+        &state,
+        &req.question,
+        &mut local_res.citations,
+        &mut local_res.answer,
+    );
 
     // Optional OpenAI/Anthropic proxy if user configured an API key
     if let Ok(cfg) = state.db.get_user_extra(ctx.user.id, "ai_settings_json") {

@@ -15,6 +15,7 @@ use openlark_core::sdk::{dispatch_tool, list_local_tools};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::design::{list_design_mcp_tools, try_dispatch_design_mcp_tool};
 use crate::error::CliResult;
 use crate::VERSION;
 
@@ -78,7 +79,7 @@ struct SessionStore {
     sessions: HashSet<String>,
 }
 
-/// Pure-Rust MCP JSON-RPC 2.0 server serving all 19 OpenLark local office tools.
+/// Pure-Rust MCP JSON-RPC 2.0 server serving all 28 OpenLark local office & OpenPencil design tools.
 #[derive(Debug, Clone)]
 pub struct McpServer {
     version: String,
@@ -106,7 +107,9 @@ impl McpServer {
     }
 
     pub fn tools(&self) -> Vec<Value> {
-        list_local_tools()
+        let mut tools = list_local_tools();
+        tools.extend(list_design_mcp_tools());
+        tools
     }
 
     /// Process a single JSON-RPC 2.0 MCP request. Returns `None` for notifications.
@@ -150,7 +153,9 @@ impl McpServer {
                         "invalid params: arguments must be an object",
                     ));
                 }
-                match dispatch_tool(name, &args) {
+                let outcome = try_dispatch_design_mcp_tool(name, &args)
+                    .unwrap_or_else(|| dispatch_tool(name, &args));
+                match outcome {
                     Ok(val) => {
                         let text = serde_json::to_string_pretty(&val)
                             .unwrap_or_else(|_| val.to_string());
@@ -383,7 +388,7 @@ mod tests {
     #[test]
     fn mcp_handle_request_errors_and_sessions() {
         let srv = McpServer::new("");
-        assert_eq!(srv.tools().len(), 19);
+        assert_eq!(srv.tools().len(), 28);
 
         // Notification returns None
         assert!(srv

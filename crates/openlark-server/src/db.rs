@@ -10,6 +10,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use openlark_core::model::*;
+use openlark_core::openpencil::{DesignRecord, DesignSummary, DesignVersionSummary};
 use openlark_core::seed::default_snapshot;
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -113,6 +114,19 @@ pub struct BackupManifest {
     pub tables: Vec<TableManifest>,
     pub blob_count: usize,
     pub sha256: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StoredHarnessConfig {
+    pub workspace_id: u64,
+    pub base_url: String,
+    pub model: String,
+    pub api_key_enc: Option<String>,
+    pub api_key_masked: Option<String>,
+    pub temperature: f32,
+    pub system_prompt: String,
+    pub updated_by: u64,
+    pub updated_at: String,
 }
 
 impl Db {
@@ -747,6 +761,52 @@ impl Db {
                     detail TEXT NOT NULL,
                     executed_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS designs (
+                    id INTEGER PRIMARY KEY,
+                    workspace_id INTEGER NOT NULL,
+                    owner_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    op_json TEXT NOT NULL,
+                    text_index TEXT NOT NULL DEFAULT '',
+                    version INTEGER NOT NULL DEFAULT 1,
+                    page_count INTEGER NOT NULL DEFAULT 1,
+                    node_count INTEGER NOT NULL DEFAULT 0,
+                    created_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS design_versions (
+                    id INTEGER PRIMARY KEY,
+                    design_id INTEGER NOT NULL,
+                    version INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    op_json TEXT NOT NULL,
+                    author_name TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(design_id, version)
+                );
+
+                CREATE TABLE IF NOT EXISTS design_doc_refs (
+                    design_id INTEGER NOT NULL,
+                    doc_id INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (design_id, doc_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS ai_harness_configs (
+                    workspace_id INTEGER PRIMARY KEY,
+                    base_url TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    api_key_enc TEXT,
+                    api_key_masked TEXT,
+                    temperature REAL NOT NULL DEFAULT 0.2,
+                    system_prompt TEXT NOT NULL DEFAULT '',
+                    updated_by INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 "#,
             )
             .map_err(|e| format!("init schema failed: {e}"))?;
@@ -847,6 +907,8 @@ impl Db {
             "SELECT COALESCE(MAX(id), 0) FROM doc_shares",
             "SELECT COALESCE(MAX(id), 0) FROM doc_suggestions",
             "SELECT COALESCE(MAX(id), 0) FROM doc_version_entries",
+            "SELECT COALESCE(MAX(id), 0) FROM designs",
+            "SELECT COALESCE(MAX(id), 0) FROM design_versions",
         ] {
             if let Ok(v) = guard.query_row(sql, [], |r| r.get::<_, i64>(0)) {
                 if v > 0 {
@@ -4112,4 +4174,398 @@ impl Db {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    // -----------------------------------------------------------------------
+    // OpenPencil Designs, Version History, Doc Backlinks & Built-in AI Harness
+    // -----------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_design(
+        &self,
+        workspace_id: u64,
+        owner_id: u64,
+        title: &str,
+        op_json: &str,
+        text_index: &str,
+        page_count: usize,
+        node_count: usize,
+        created_by: &str,
+        summary: &str,
+    ) -> Result<DesignRecord, String> {
+        let id = self.alloc_id()?;
+        let ver_id = self.alloc_id()?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .execute(
+                "INSERT INTO designs (id, workspace_id, owner_id, title, op_json, text_index, version, page_count, node_count, created_by, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?10)",
+                params![
+                    id as i64,
+                    workspace_id as i64,
+                    owner_id as i64,
+                    title,
+                    op_json,
+                    text_index,
+                    page_count as i64,
+                    node_count as i64,
+                    created_by,
+                    now
+                ],
+            )
+            .map_err(|e| format!("insert design: {e}"))?;
+        guard
+            .execute(
+                "INSERT INTO design_versions (id, design_id, version, title, op_json, author_name, summary, created_at)
+                 VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    ver_id as i64,
+                    id as i64,
+                    title,
+                    op_json,
+                    created_by,
+                    summary,
+                    now
+                ],
+            )
+            .map_err(|e| format!("insert initial design version: {e}"))?;
+        Ok(DesignRecord {
+            id,
+            workspace_id,
+            owner_id,
+            title: title.to_string(),
+            op_json: op_json.to_string(),
+            version: 1,
+            created_by: created_by.to_string(),
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+
+    pub fn list_designs(&self, workspace_id: Option<u64>) -> Result<Vec<DesignSummary>, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let mut out = Vec::new();
+        if let Some(ws_id) = workspace_id {
+            let mut stmt = guard
+                .prepare(
+                    "SELECT id, workspace_id, owner_id, title, version, page_count, node_count, created_by, created_at, updated_at
+                     FROM designs WHERE workspace_id = ?1 ORDER BY updated_at DESC, id DESC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![ws_id as i64], row_to_design_summary)
+                .map_err(|e| e.to_string())?;
+            for r in rows.flatten() {
+                out.push(r);
+            }
+        } else {
+            let mut stmt = guard
+                .prepare(
+                    "SELECT id, workspace_id, owner_id, title, version, page_count, node_count, created_by, created_at, updated_at
+                     FROM designs ORDER BY updated_at DESC, id DESC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], row_to_design_summary)
+                .map_err(|e| e.to_string())?;
+            for r in rows.flatten() {
+                out.push(r);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn get_design(&self, id: u64) -> Result<Option<DesignRecord>, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .query_row(
+                "SELECT id, workspace_id, owner_id, title, op_json, version, created_by, created_at, updated_at
+                 FROM designs WHERE id = ?1",
+                params![id as i64],
+                |r| {
+                    Ok(DesignRecord {
+                        id: r.get::<_, i64>(0)? as u64,
+                        workspace_id: r.get::<_, i64>(1)? as u64,
+                        owner_id: r.get::<_, i64>(2)? as u64,
+                        title: r.get(3)?,
+                        op_json: r.get(4)?,
+                        version: r.get::<_, i64>(5)? as u64,
+                        created_by: r.get(6)?,
+                        created_at: r.get(7)?,
+                        updated_at: r.get(8)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_design(
+        &self,
+        id: u64,
+        title: &str,
+        op_json: &str,
+        text_index: &str,
+        page_count: usize,
+        node_count: usize,
+        author_name: &str,
+        summary: &str,
+    ) -> Result<Option<DesignRecord>, String> {
+        let ver_id = self.alloc_id()?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let existing: Option<(u64, u64, u64, String, String)> = guard
+            .query_row(
+                "SELECT workspace_id, owner_id, version, created_by, created_at FROM designs WHERE id = ?1",
+                params![id as i64],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)? as u64,
+                        r.get::<_, i64>(1)? as u64,
+                        r.get::<_, i64>(2)? as u64,
+                        r.get(3)?,
+                        r.get(4)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some((workspace_id, owner_id, cur_ver, created_by, created_at)) = existing else {
+            return Ok(None);
+        };
+        let next_ver = cur_ver + 1;
+        guard
+            .execute(
+                "UPDATE designs SET title = ?1, op_json = ?2, text_index = ?3, version = ?4, page_count = ?5, node_count = ?6, updated_at = ?7 WHERE id = ?8",
+                params![
+                    title,
+                    op_json,
+                    text_index,
+                    next_ver as i64,
+                    page_count as i64,
+                    node_count as i64,
+                    now,
+                    id as i64
+                ],
+            )
+            .map_err(|e| format!("update design: {e}"))?;
+        guard
+            .execute(
+                "INSERT INTO design_versions (id, design_id, version, title, op_json, author_name, summary, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    ver_id as i64,
+                    id as i64,
+                    next_ver as i64,
+                    title,
+                    op_json,
+                    author_name,
+                    summary,
+                    now
+                ],
+            )
+            .map_err(|e| format!("insert design version: {e}"))?;
+        Ok(Some(DesignRecord {
+            id,
+            workspace_id,
+            owner_id,
+            title: title.to_string(),
+            op_json: op_json.to_string(),
+            version: next_ver,
+            created_by,
+            created_at,
+            updated_at: now,
+        }))
+    }
+
+    pub fn delete_design(&self, id: u64) -> Result<bool, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let _ = guard.execute("DELETE FROM design_versions WHERE design_id = ?1", params![id as i64]);
+        let _ = guard.execute("DELETE FROM design_doc_refs WHERE design_id = ?1", params![id as i64]);
+        let n = guard
+            .execute("DELETE FROM designs WHERE id = ?1", params![id as i64])
+            .map_err(|e| e.to_string())?;
+        Ok(n > 0)
+    }
+
+    pub fn list_design_versions(&self, design_id: u64) -> Result<Vec<DesignVersionSummary>, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let mut stmt = guard
+            .prepare(
+                "SELECT id, design_id, version, title, author_name, summary, created_at
+                 FROM design_versions WHERE design_id = ?1 ORDER BY version DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![design_id as i64], |r| {
+                Ok(DesignVersionSummary {
+                    id: r.get::<_, i64>(0)? as u64,
+                    design_id: r.get::<_, i64>(1)? as u64,
+                    version: r.get::<_, i64>(2)? as u64,
+                    title: r.get(3)?,
+                    author_name: r.get(4)?,
+                    summary: r.get(5)?,
+                    created_at: r.get(6)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
+    }
+
+    pub fn get_design_version(
+        &self,
+        design_id: u64,
+        version: u64,
+    ) -> Result<Option<(String, String)>, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .query_row(
+                "SELECT title, op_json FROM design_versions WHERE design_id = ?1 AND version = ?2",
+                params![design_id as i64, version as i64],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn search_designs(&self, query: &str) -> Result<Vec<(DesignSummary, String)>, String> {
+        let q = query.trim().to_ascii_lowercase();
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let mut stmt = guard
+            .prepare(
+                "SELECT id, workspace_id, owner_id, title, version, page_count, node_count, created_by, created_at, updated_at, text_index
+                 FROM designs ORDER BY updated_at DESC, id DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                let summary = row_to_design_summary(r)?;
+                let text_index: String = r.get(10)?;
+                Ok((summary, text_index))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows.flatten() {
+            if q.is_empty()
+                || item.0.title.to_ascii_lowercase().contains(&q)
+                || item.1.to_ascii_lowercase().contains(&q)
+            {
+                out.push(item);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn link_design_to_doc(&self, design_id: u64, doc_id: u64) -> Result<(), String> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .execute(
+                "INSERT INTO design_doc_refs (design_id, doc_id, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(design_id, doc_id) DO UPDATE SET updated_at = excluded.updated_at",
+                params![design_id as i64, doc_id as i64, now],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn sync_doc_design_refs(&self, doc_id: u64, design_ids: &[u64]) -> Result<(), String> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .execute("DELETE FROM design_doc_refs WHERE doc_id = ?1", params![doc_id as i64])
+            .map_err(|e| e.to_string())?;
+        for &design_id in design_ids {
+            guard
+                .execute(
+                    "INSERT OR REPLACE INTO design_doc_refs (design_id, doc_id, updated_at) VALUES (?1, ?2, ?3)",
+                    params![design_id as i64, doc_id as i64, now],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn list_design_backlink_doc_ids(&self, design_id: u64) -> Result<Vec<u64>, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let mut stmt = guard
+            .prepare("SELECT doc_id FROM design_doc_refs WHERE design_id = ?1 ORDER BY updated_at DESC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![design_id as i64], |r| Ok(r.get::<_, i64>(0)? as u64))
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
+    }
+
+    pub fn get_harness_config(&self, workspace_id: u64) -> Result<Option<StoredHarnessConfig>, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .query_row(
+                "SELECT workspace_id, base_url, model, api_key_enc, api_key_masked, temperature, system_prompt, updated_by, updated_at
+                 FROM ai_harness_configs WHERE workspace_id = ?1",
+                params![workspace_id as i64],
+                |r| {
+                    Ok(StoredHarnessConfig {
+                        workspace_id: r.get::<_, i64>(0)? as u64,
+                        base_url: r.get(1)?,
+                        model: r.get(2)?,
+                        api_key_enc: r.get(3)?,
+                        api_key_masked: r.get(4)?,
+                        temperature: r.get::<_, f64>(5)? as f32,
+                        system_prompt: r.get(6)?,
+                        updated_by: r.get::<_, i64>(7)? as u64,
+                        updated_at: r.get(8)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn save_harness_config(&self, cfg: &StoredHarnessConfig) -> Result<(), String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .execute(
+                "INSERT INTO ai_harness_configs (workspace_id, base_url, model, api_key_enc, api_key_masked, temperature, system_prompt, updated_by, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(workspace_id) DO UPDATE SET
+                    base_url = excluded.base_url,
+                    model = excluded.model,
+                    api_key_enc = excluded.api_key_enc,
+                    api_key_masked = excluded.api_key_masked,
+                    temperature = excluded.temperature,
+                    system_prompt = excluded.system_prompt,
+                    updated_by = excluded.updated_by,
+                    updated_at = excluded.updated_at",
+                params![
+                    cfg.workspace_id as i64,
+                    cfg.base_url,
+                    cfg.model,
+                    cfg.api_key_enc,
+                    cfg.api_key_masked,
+                    cfg.temperature as f64,
+                    cfg.system_prompt,
+                    cfg.updated_by as i64,
+                    cfg.updated_at,
+                ],
+            )
+            .map_err(|e| format!("save harness config: {e}"))?;
+        Ok(())
+    }
+}
+
+fn row_to_design_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<DesignSummary> {
+    Ok(DesignSummary {
+        id: r.get::<_, i64>(0)? as u64,
+        workspace_id: r.get::<_, i64>(1)? as u64,
+        owner_id: r.get::<_, i64>(2)? as u64,
+        title: r.get(3)?,
+        version: r.get::<_, i64>(4)? as u64,
+        page_count: r.get::<_, i64>(5)?.max(0) as usize,
+        node_count: r.get::<_, i64>(6)?.max(0) as usize,
+        created_by: r.get(7)?,
+        created_at: r.get(8)?,
+        updated_at: r.get(9)?,
+    })
 }

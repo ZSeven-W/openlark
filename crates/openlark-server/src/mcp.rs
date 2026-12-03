@@ -2,8 +2,14 @@ use serde_json::{json, Value};
 
 use openlark_core::formula::recalculate_worksheet;
 use openlark_core::model::*;
+use openlark_core::openpencil::{
+    create_starter_op_doc, export_op_code, extract_op_text_index, format_openpencil_markdown_block,
+    lint_op_document, render_op_to_svg, DesignAiGenerateRequest, OpCodeTarget, OpDocument,
+    OpTemplateKind,
+};
 use openlark_core::rag::ask_workspace_local;
 
+use crate::designs;
 use crate::state::AppState;
 
 pub fn list_tools() -> Vec<Value> {
@@ -79,11 +85,140 @@ pub fn list_tools() -> Vec<Value> {
         }),
         json!({
             "name": "workspace_search",
-            "description": "Run local workspace RAG search across docs, sheets, and bases",
+            "description": "Run local workspace RAG search across docs, sheets, bases, and OpenPencil designs",
             "inputSchema": {
                 "type": "object",
                 "properties": { "question": { "type": "string" } },
                 "required": ["question"]
+            }
+        }),
+        json!({
+            "name": "design_list",
+            "description": "List stored OpenPencil designs in the OpenLark workspace",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "workspaceId": { "type": "integer" }
+                }
+            }
+        }),
+        json!({
+            "name": "design_get",
+            "description": "Fetch a stored OpenPencil design record including its full .op JSON",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "designId": { "type": "integer" }
+                },
+                "required": ["designId"]
+            }
+        }),
+        json!({
+            "name": "design_create",
+            "description": "Create a new OpenPencil design from a built-in starter template or raw .op JSON",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string" },
+                    "template": {
+                        "type": "string",
+                        "enum": ["ui-card", "mobile-screen", "landing-hero", "architecture-diagram", "component-kit"]
+                    },
+                    "opJson": { "type": "string" },
+                    "workspaceId": { "type": "integer" }
+                }
+            }
+        }),
+        json!({
+            "name": "design_update_node",
+            "description": "Mutate a node inside a stored OpenPencil design (text, fill, name, move, resize, visible, locked)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "designId": { "type": "integer" },
+                    "nodeId": { "type": "string" },
+                    "page": { "type": "integer" },
+                    "name": { "type": "string" },
+                    "text": { "type": "string" },
+                    "content": { "type": "string" },
+                    "fill": { "type": "string" },
+                    "dx": { "type": "number" },
+                    "dy": { "type": "number" },
+                    "width": { "type": "number" },
+                    "height": { "type": "number" },
+                    "visible": { "type": "boolean" },
+                    "locked": { "type": "boolean" }
+                },
+                "required": ["designId", "nodeId"]
+            }
+        }),
+        json!({
+            "name": "design_export_svg",
+            "description": "Render a stored OpenPencil design page to SVG",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "designId": { "type": "integer" },
+                    "page": { "type": "integer" }
+                },
+                "required": ["designId"]
+            }
+        }),
+        json!({
+            "name": "design_export_code",
+            "description": "Export a stored OpenPencil design page to HTML+Tailwind, React JSX, CSS variables, or ArkTS",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "designId": { "type": "integer" },
+                    "target": {
+                        "type": "string",
+                        "enum": ["html", "react", "css", "arkts"]
+                    },
+                    "page": { "type": "integer" }
+                },
+                "required": ["designId", "target"]
+            }
+        }),
+        json!({
+            "name": "design_lint",
+            "description": "Run automated accessibility and design-system lint checks on a stored OpenPencil design",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "designId": { "type": "integer" },
+                    "page": { "type": "integer" }
+                },
+                "required": ["designId"]
+            }
+        }),
+        json!({
+            "name": "design_ai_generate",
+            "description": "Generate or refine OpenPencil design nodes using OpenLark's Built-in AI Harness",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "designId": { "type": "integer" },
+                    "prompt": { "type": "string" },
+                    "page": { "type": "integer" },
+                    "mode": { "type": "string", "enum": ["refine", "replace"] }
+                },
+                "required": ["designId", "prompt"]
+            }
+        }),
+        json!({
+            "name": "doc_insert_openpencil",
+            "description": "Append a fenced ```openpencil block containing .op JSON to an OpenLark Cloud Doc",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "docId": { "type": "integer" },
+                    "designId": { "type": "integer" },
+                    "opJson": { "type": "string" },
+                    "template": { "type": "string" },
+                    "page": { "type": "integer" }
+                },
+                "required": ["docId"]
             }
         }),
     ]
@@ -122,6 +257,7 @@ pub async fn call_tool(state: &AppState, name: &str, args: &Value) -> Result<Val
             let updated = entry.clone();
             drop(guard);
             state.persist().await;
+            designs::sync_doc_markdown_design_refs(state, doc_id, markdown);
             let _ = state
                 .collab_hub
                 .sync_doc_from_markdown(doc_id, markdown, &state.db)
@@ -256,9 +392,327 @@ pub async fn call_tool(state: &AppState, name: &str, args: &Value) -> Result<Val
         }
         "workspace_search" => {
             let question = args.get("question").and_then(Value::as_str).unwrap_or("");
-            let guard = state.inner.read().await;
-            let res = ask_workspace_local(&guard.snapshot, question);
+            let mut res = {
+                let guard = state.inner.read().await;
+                ask_workspace_local(&guard.snapshot, question)
+            };
+            designs::augment_rag_with_designs(state, question, &mut res.citations, &mut res.answer);
             Ok(json!(res))
+        }
+        "design_list" => {
+            let ws_id = args.get("workspaceId").and_then(Value::as_u64);
+            let list = state
+                .db
+                .list_designs(ws_id)
+                .map_err(|e| (500u16, e))?;
+            Ok(json!({ "designs": list }))
+        }
+        "design_get" => {
+            let design_id = args
+                .get("designId")
+                .and_then(Value::as_u64)
+                .ok_or((400, "missing designId".into()))?;
+            let rec = state
+                .db
+                .get_design(design_id)
+                .map_err(|e| (500u16, e))?
+                .ok_or((404, "design not found".into()))?;
+            Ok(json!(rec))
+        }
+        "design_create" => {
+            let ws_id = args.get("workspaceId").and_then(Value::as_u64).unwrap_or(1);
+            let mut doc = if let Some(op_json) = args.get("opJson").and_then(Value::as_str) {
+                OpDocument::from_op_json(op_json).map_err(|e| (400u16, e))?
+            } else if let Some(doc_val) = args.get("document") {
+                let s = serde_json::to_string(doc_val).map_err(|e| (400u16, e.to_string()))?;
+                OpDocument::from_op_json(&s).map_err(|e| (400u16, e))?
+            } else {
+                let tpl = args
+                    .get("template")
+                    .and_then(Value::as_str)
+                    .unwrap_or("ui-card");
+                let kind = OpTemplateKind::from_str_loose(tpl)
+                    .ok_or((400, format!("unknown template '{tpl}'")))?;
+                create_starter_op_doc(kind)
+            };
+            let title = args
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .unwrap_or_else(|| {
+                    if doc.name.trim().is_empty() {
+                        "Untitled Design".to_string()
+                    } else {
+                        doc.name.clone()
+                    }
+                });
+            doc.name = title.clone();
+            let op_json = doc.to_op_json_pretty().map_err(|e| (500u16, e))?;
+            let text_index = extract_op_text_index(&doc);
+            let (owner_id, author_name) = {
+                let g = state.inner.read().await;
+                (g.snapshot.user.id, g.snapshot.user.name.clone())
+            };
+            let rec = state
+                .db
+                .create_design(
+                    ws_id,
+                    owner_id,
+                    &title,
+                    &op_json,
+                    &text_index,
+                    doc.pages.len(),
+                    doc.total_node_count(),
+                    &author_name,
+                    "Created via MCP design_create",
+                )
+                .map_err(|e| (500u16, e))?;
+            Ok(json!(rec))
+        }
+        "design_update_node" => {
+            let design_id = args
+                .get("designId")
+                .and_then(Value::as_u64)
+                .ok_or((400, "missing designId".into()))?;
+            let node_id = args
+                .get("nodeId")
+                .and_then(Value::as_str)
+                .ok_or((400, "missing nodeId".into()))?;
+            let page_idx = args.get("page").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let rec = state
+                .db
+                .get_design(design_id)
+                .map_err(|e| (500u16, e))?
+                .ok_or((404, "design not found".into()))?;
+            let mut doc = OpDocument::from_op_json(&rec.op_json).map_err(|e| (500u16, e))?;
+            if doc.find_node(page_idx, node_id).is_none() {
+                return Err((404, format!("node '{node_id}' not found on page {page_idx}")));
+            }
+            if let Some(text) = args
+                .get("text")
+                .or_else(|| args.get("content"))
+                .and_then(Value::as_str)
+            {
+                doc.update_node_text(page_idx, node_id, text);
+            }
+            if let Some(fill) = args.get("fill").and_then(Value::as_str) {
+                doc.update_node_fill(page_idx, node_id, fill);
+            }
+            if args.get("dx").is_some() || args.get("dy").is_some() {
+                let dx = args.get("dx").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                doc.move_node(page_idx, node_id, dx, dy);
+            }
+            if let (Some(w), Some(h)) = (
+                args.get("width").and_then(Value::as_f64),
+                args.get("height").and_then(Value::as_f64),
+            ) {
+                doc.resize_node(page_idx, node_id, w as f32, h as f32);
+            }
+            if let Some(node) = doc.find_node_mut(page_idx, node_id) {
+                if let Some(name) = args.get("name").and_then(Value::as_str) {
+                    node.name = Some(name.to_string());
+                }
+                if let Some(vis) = args.get("visible").and_then(Value::as_bool) {
+                    node.visible = vis;
+                }
+                if let Some(locked) = args.get("locked").and_then(Value::as_bool) {
+                    node.locked = locked;
+                }
+            }
+            let op_json = doc.to_op_json_pretty().map_err(|e| (500u16, e))?;
+            let text_index = extract_op_text_index(&doc);
+            let author_name = {
+                let g = state.inner.read().await;
+                g.snapshot.user.name.clone()
+            };
+            let updated = state
+                .db
+                .update_design(
+                    design_id,
+                    &rec.title,
+                    &op_json,
+                    &text_index,
+                    doc.pages.len(),
+                    doc.total_node_count(),
+                    &author_name,
+                    &format!("Updated node '{node_id}' via MCP"),
+                )
+                .map_err(|e| (500u16, e))?
+                .ok_or((404, "design not found".into()))?;
+            Ok(json!(updated))
+        }
+        "design_export_svg" => {
+            let design_id = args
+                .get("designId")
+                .and_then(Value::as_u64)
+                .ok_or((400, "missing designId".into()))?;
+            let page_idx = args.get("page").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let rec = state
+                .db
+                .get_design(design_id)
+                .map_err(|e| (500u16, e))?
+                .ok_or((404, "design not found".into()))?;
+            let doc = OpDocument::from_op_json(&rec.op_json).map_err(|e| (500u16, e))?;
+            if page_idx >= doc.pages.len() {
+                return Err((400, format!("page {page_idx} out of bounds")));
+            }
+            let svg = render_op_to_svg(&doc, page_idx);
+            Ok(json!({ "designId": design_id, "page": page_idx, "svg": svg }))
+        }
+        "design_export_code" => {
+            let design_id = args
+                .get("designId")
+                .and_then(Value::as_u64)
+                .ok_or((400, "missing designId".into()))?;
+            let target_str = args
+                .get("target")
+                .and_then(Value::as_str)
+                .unwrap_or("html");
+            let target = OpCodeTarget::from_str_loose(target_str)
+                .ok_or((400, format!("unsupported code target '{target_str}'")))?;
+            let page_idx = args.get("page").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let rec = state
+                .db
+                .get_design(design_id)
+                .map_err(|e| (500u16, e))?
+                .ok_or((404, "design not found".into()))?;
+            let doc = OpDocument::from_op_json(&rec.op_json).map_err(|e| (500u16, e))?;
+            if page_idx >= doc.pages.len() {
+                return Err((400, format!("page {page_idx} out of bounds")));
+            }
+            let code = export_op_code(&doc, page_idx, target);
+            Ok(json!({
+                "designId": design_id,
+                "page": page_idx,
+                "target": target.as_str(),
+                "code": code,
+            }))
+        }
+        "design_lint" => {
+            let design_id = args
+                .get("designId")
+                .and_then(Value::as_u64)
+                .ok_or((400, "missing designId".into()))?;
+            let page_idx = args.get("page").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let rec = state
+                .db
+                .get_design(design_id)
+                .map_err(|e| (500u16, e))?
+                .ok_or((404, "design not found".into()))?;
+            let doc = OpDocument::from_op_json(&rec.op_json).map_err(|e| (500u16, e))?;
+            if page_idx >= doc.pages.len() {
+                return Err((400, format!("page {page_idx} out of bounds")));
+            }
+            let issues = lint_op_document(&doc, page_idx);
+            Ok(json!({
+                "designId": design_id,
+                "page": page_idx,
+                "issueCount": issues.len(),
+                "issues": issues,
+            }))
+        }
+        "design_ai_generate" => {
+            let design_id = args
+                .get("designId")
+                .and_then(Value::as_u64)
+                .ok_or((400, "missing designId".into()))?;
+            let prompt = args
+                .get("prompt")
+                .and_then(Value::as_str)
+                .ok_or((400, "missing prompt".into()))?
+                .to_string();
+            let page = args.get("page").and_then(Value::as_u64).map(|p| p as usize);
+            let mode = args.get("mode").and_then(Value::as_str).map(ToString::to_string);
+            let actor = {
+                let g = state.inner.read().await;
+                g.snapshot.user.clone()
+            };
+            let resp = designs::ai_generate_design_internal(
+                state,
+                design_id,
+                &DesignAiGenerateRequest { prompt, page, mode },
+                &actor,
+                "127.0.0.1",
+            )
+            .await
+            .map_err(|(status, msg)| (status.as_u16(), msg))?;
+            Ok(json!(resp))
+        }
+        "doc_insert_openpencil" => {
+            let doc_id = args
+                .get("docId")
+                .and_then(Value::as_u64)
+                .ok_or((400, "missing docId".into()))?;
+            let explicit_design_id = args.get("designId").and_then(Value::as_u64);
+            let mut op_doc = if let Some(op_json) = args.get("opJson").and_then(Value::as_str) {
+                OpDocument::from_op_json(op_json).map_err(|e| (400u16, e))?
+            } else if let Some(doc_val) = args.get("document") {
+                let s = serde_json::to_string(doc_val).map_err(|e| (400u16, e.to_string()))?;
+                OpDocument::from_op_json(&s).map_err(|e| (400u16, e))?
+            } else if let Some(did) = explicit_design_id {
+                let rec = state
+                    .db
+                    .get_design(did)
+                    .map_err(|e| (500u16, e))?
+                    .ok_or((404, "design not found".into()))?;
+                OpDocument::from_op_json(&rec.op_json).map_err(|e| (500u16, e))?
+            } else if let Some(tpl) = args.get("template").and_then(Value::as_str) {
+                let kind = OpTemplateKind::from_str_loose(tpl)
+                    .ok_or((400, format!("unknown template '{tpl}'")))?;
+                create_starter_op_doc(kind)
+            } else {
+                return Err((
+                    400,
+                    "provide one of designId, opJson, document, or template".into(),
+                ));
+            };
+
+            if let Some(did) = explicit_design_id {
+                op_doc
+                    .extra
+                    .insert("x-openlark-design-id".to_string(), json!(did));
+            }
+            if let Some(page) = args.get("page").and_then(Value::as_u64) {
+                op_doc.extra.insert("x-openlark-page".to_string(), json!(page));
+            }
+
+            let fenced_block =
+                format_openpencil_markdown_block(&op_doc).map_err(|e| (500u16, e))?;
+            let (updated, full_markdown) = {
+                let mut guard = state.inner.write().await;
+                let entry = guard
+                    .snapshot
+                    .doc_contents
+                    .iter_mut()
+                    .find(|c| c.doc_id == doc_id)
+                    .ok_or((404, "doc content not found".into()))?;
+                if !entry.markdown.is_empty() && !entry.markdown.ends_with('\n') {
+                    entry.markdown.push('\n');
+                }
+                if !entry.markdown.is_empty() {
+                    entry.markdown.push('\n');
+                }
+                entry.markdown.push_str(&fenced_block);
+                entry.markdown.push('\n');
+                entry.revision += 1;
+                (entry.clone(), entry.markdown.clone())
+            };
+            state.persist().await;
+            designs::sync_doc_markdown_design_refs(state, doc_id, &full_markdown);
+            let _ = state
+                .collab_hub
+                .sync_doc_from_markdown(doc_id, &full_markdown, &state.db)
+                .await;
+            Ok(json!({
+                "docId": doc_id,
+                "designId": explicit_design_id,
+                "revision": updated.revision,
+                "markdown": updated.markdown,
+                "block": fenced_block,
+            }))
         }
         _ => Err((404, format!("unknown tool: {name}"))),
     }

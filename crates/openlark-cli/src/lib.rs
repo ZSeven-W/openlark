@@ -1,5 +1,6 @@
 pub mod bench;
 pub mod cli;
+pub mod design;
 pub mod error;
 pub mod local;
 pub mod mcp;
@@ -99,6 +100,7 @@ pub fn execute(cli: Cli) -> CliResult<Option<String>> {
         Command::Board { action, file, out } => {
             render_output(local::run_board(action, &file, out.as_deref())?)
         }
+        Command::Design { action } => render_output(design::run_design(action)?),
         Command::Base {
             action,
             file,

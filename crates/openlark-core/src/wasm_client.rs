@@ -12,6 +12,11 @@ use wasm_bindgen_futures::{spawn_local, JsFuture};
 use web_sys::{Headers, Request, RequestCredentials, RequestInit, RequestMode, Response};
 
 use crate::model::*;
+use crate::openpencil::{
+    DesignAiGenerateRequest, DesignAiGenerateResponse, DesignCodeResponse, DesignEmbedResponse,
+    DesignLintResponse, DesignRecord, DesignSummary, DesignTemplateInfo, DesignVersionSummary,
+    HarnessConfigUpdate, HarnessConfigView,
+};
 
 #[derive(Debug, Error)]
 pub enum WasmClientError {
@@ -534,6 +539,181 @@ impl OpenLarkHttpClient {
     pub async fn search(&self, query: &str) -> WasmClientResult<Value> {
         let q = percent_encode_query(query);
         self.get_raw(&format!("/api/search?q={q}")).await
+    }
+
+    // -----------------------------------------------------------------------
+    // OpenPencil Designs & Built-in AI Harness
+    // -----------------------------------------------------------------------
+
+    pub async fn list_designs(&self) -> WasmClientResult<Vec<DesignSummary>> {
+        let val = self.get_raw("/api/designs").await?;
+        extract_vec(val, &["designs", "items"])
+    }
+
+    pub async fn create_design(
+        &self,
+        title: &str,
+        op_json: &str,
+    ) -> WasmClientResult<DesignRecord> {
+        self.post_json(
+            "/api/designs",
+            &json!({
+                "title": title,
+                "opJson": op_json,
+            }),
+        )
+        .await
+    }
+
+    pub async fn get_design(&self, id: u64) -> WasmClientResult<DesignRecord> {
+        self.get_json(&format!("/api/designs/{id}")).await
+    }
+
+    pub async fn update_design(
+        &self,
+        id: u64,
+        title: Option<&str>,
+        op_json: &str,
+    ) -> WasmClientResult<DesignRecord> {
+        self.put_json(
+            &format!("/api/designs/{id}"),
+            &json!({
+                "title": title,
+                "opJson": op_json,
+            }),
+        )
+        .await
+    }
+
+    pub async fn delete_design(&self, id: u64) -> WasmClientResult<Value> {
+        self.delete_raw(&format!("/api/designs/{id}")).await
+    }
+
+    pub async fn get_design_svg(&self, id: u64, page: usize) -> WasmClientResult<String> {
+        self.send_text("GET", &format!("/api/designs/{id}/svg?page={page}"), None)
+            .await
+    }
+
+    pub async fn get_design_code(
+        &self,
+        id: u64,
+        target: &str,
+        page: usize,
+    ) -> WasmClientResult<DesignCodeResponse> {
+        let t = percent_encode_query(target);
+        self.get_json(&format!("/api/designs/{id}/code?target={t}&page={page}"))
+            .await
+    }
+
+    pub async fn get_design_lint(
+        &self,
+        id: u64,
+        page: usize,
+    ) -> WasmClientResult<DesignLintResponse> {
+        self.get_json(&format!("/api/designs/{id}/lint?page={page}"))
+            .await
+    }
+
+    pub async fn list_design_versions(
+        &self,
+        id: u64,
+    ) -> WasmClientResult<Vec<DesignVersionSummary>> {
+        let val = self.get_raw(&format!("/api/designs/{id}/versions")).await?;
+        extract_vec(val, &["versions", "items"])
+    }
+
+    pub async fn restore_design_version(
+        &self,
+        id: u64,
+        version: u64,
+    ) -> WasmClientResult<DesignRecord> {
+        self.post_json(&format!("/api/designs/{id}/restore/{version}"), &json!({}))
+            .await
+    }
+
+    pub async fn import_design_op(
+        &self,
+        op_json: &str,
+        title: Option<&str>,
+    ) -> WasmClientResult<DesignRecord> {
+        self.post_json(
+            "/api/designs/import",
+            &json!({
+                "title": title,
+                "opJson": op_json,
+            }),
+        )
+        .await
+    }
+
+    pub async fn export_design_op(&self, id: u64) -> WasmClientResult<String> {
+        self.send_text("GET", &format!("/api/designs/{id}/export"), None)
+            .await
+    }
+
+    pub async fn list_design_templates(&self) -> WasmClientResult<Vec<DesignTemplateInfo>> {
+        let val = self.get_raw("/api/designs/templates").await?;
+        extract_vec(val, &["templates", "items"])
+    }
+
+    pub async fn create_design_from_template(
+        &self,
+        template: &str,
+        title: Option<&str>,
+    ) -> WasmClientResult<DesignRecord> {
+        self.post_json(
+            "/api/designs/from-template",
+            &json!({
+                "template": template,
+                "title": title,
+            }),
+        )
+        .await
+    }
+
+    pub async fn embed_openpencil_in_doc(
+        &self,
+        doc_id: u64,
+        op_json: &str,
+        design_id: Option<u64>,
+        page: Option<usize>,
+    ) -> WasmClientResult<DesignEmbedResponse> {
+        self.post_json(
+            &format!("/api/docs/{doc_id}/embed/openpencil"),
+            &json!({
+                "opJson": op_json,
+                "designId": design_id,
+                "page": page,
+            }),
+        )
+        .await
+    }
+
+    pub async fn get_design_backlinks(&self, id: u64) -> WasmClientResult<Vec<DocMeta>> {
+        let val = self
+            .get_raw(&format!("/api/designs/{id}/backlinks"))
+            .await?;
+        extract_vec(val, &["references", "backlinks", "docs"])
+    }
+
+    pub async fn get_harness_config(&self) -> WasmClientResult<HarnessConfigView> {
+        self.get_json("/api/ai/harness/config").await
+    }
+
+    pub async fn put_harness_config(
+        &self,
+        req: &HarnessConfigUpdate,
+    ) -> WasmClientResult<HarnessConfigView> {
+        self.put_json("/api/ai/harness/config", req).await
+    }
+
+    pub async fn ai_generate_design(
+        &self,
+        id: u64,
+        req: &DesignAiGenerateRequest,
+    ) -> WasmClientResult<DesignAiGenerateResponse> {
+        self.post_json(&format!("/api/designs/{id}/ai-generate"), req)
+            .await
     }
 }
 

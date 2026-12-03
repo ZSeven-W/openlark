@@ -94,6 +94,12 @@ pub enum Command {
         out: Option<PathBuf>,
     },
 
+    /// Create, lint, render, export, generate, push, or pull OpenPencil (.op) designs
+    Design {
+        #[command(subcommand)]
+        action: DesignCommand,
+    },
+
     /// Inspect, query, patch, or verify structured Base tables (.json, .csv)
     Base {
         #[arg(value_enum)]
@@ -232,4 +238,87 @@ pub enum RemoteAction {
     Post,
     Patch,
     Delete,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DesignCommand {
+    /// Create a new .op design from a built-in starter template (offline)
+    New {
+        #[arg(long, default_value = "ui-card")]
+        template: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(short = 'o', long = "out")]
+        out: Option<PathBuf>,
+    },
+
+    /// Run automated accessibility and design-system lint checks on a .op file (offline)
+    Lint {
+        file: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        page: usize,
+    },
+
+    /// Render a .op file page to SVG (offline)
+    Svg {
+        file: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        page: usize,
+        #[arg(short = 'o', long = "out")]
+        out: Option<PathBuf>,
+    },
+
+    /// Export a .op file page to HTML+Tailwind, React JSX, CSS variables, or ArkTS (offline)
+    Code {
+        file: PathBuf,
+        #[arg(long, default_value = "html")]
+        target: String,
+        #[arg(long, default_value_t = 0)]
+        page: usize,
+        #[arg(short = 'o', long = "out")]
+        out: Option<PathBuf>,
+    },
+
+    /// Generate or refine a .op design using OpenLark's Built-in AI Harness (offline or server-backed)
+    Generate {
+        prompt: String,
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(short = 'o', long = "out")]
+        out: Option<PathBuf>,
+        #[arg(long, default_value_t = 0)]
+        page: usize,
+        #[arg(long, default_value = "refine")]
+        mode: String,
+        #[arg(long, env = "OPENLARK_SERVER")]
+        server: Option<String>,
+        #[arg(long, env = "OPENLARK_TOKEN")]
+        token: Option<String>,
+        #[arg(long)]
+        design_id: Option<u64>,
+    },
+
+    /// Upload a local .op file to an OpenLark server
+    Push {
+        file: PathBuf,
+        #[arg(long, env = "OPENLARK_SERVER")]
+        server: Option<String>,
+        #[arg(long, env = "OPENLARK_TOKEN")]
+        token: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        id: Option<u64>,
+    },
+
+    /// Download a stored .op design from an OpenLark server by ID
+    Pull {
+        id: u64,
+        #[arg(long, env = "OPENLARK_SERVER")]
+        server: Option<String>,
+        #[arg(long, env = "OPENLARK_TOKEN")]
+        token: Option<String>,
+        #[arg(short = 'o', long = "out")]
+        out: Option<PathBuf>,
+    },
 }

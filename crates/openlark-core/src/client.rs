@@ -7,6 +7,11 @@ use serde_json::{json, Value};
 use thiserror::Error;
 
 use crate::model::*;
+use crate::openpencil::{
+    DesignAiGenerateRequest, DesignAiGenerateResponse, DesignCodeResponse, DesignEmbedResponse,
+    DesignLintResponse, DesignRecord, DesignSummary, DesignTemplateInfo, DesignVersionSummary,
+    HarnessConfigUpdate, HarnessConfigView,
+};
 
 #[derive(Debug, Error)]
 pub enum ClientError {
@@ -567,6 +572,166 @@ impl OpenLarkHttpClient {
     pub fn call_tool(&self, name: &str, args: Value) -> ClientResult<Value> {
         let enc = percent_encode_query(name);
         self.post_json(&format!("/api/ai/tools/{enc}"), &args)
+    }
+
+    // -----------------------------------------------------------------------
+    // OpenPencil Designs & Built-in AI Harness
+    // -----------------------------------------------------------------------
+
+    fn get_text(&self, path: &str) -> ClientResult<String> {
+        let resp = self.auth(self.client.get(self.url(path))).send()?;
+        let status = resp.status();
+        let body = resp.text().unwrap_or_default();
+        if !status.is_success() {
+            return Err(ClientError::Api {
+                status: status.as_u16(),
+                body,
+            });
+        }
+        Ok(body)
+    }
+
+    pub fn list_designs(&self) -> ClientResult<Vec<DesignSummary>> {
+        let val = self.get_raw("/api/designs")?;
+        extract_vec(val, &["designs", "items"])
+    }
+
+    pub fn create_design(&self, title: &str, op_json: &str) -> ClientResult<DesignRecord> {
+        self.post_json(
+            "/api/designs",
+            &json!({
+                "title": title,
+                "opJson": op_json,
+            }),
+        )
+    }
+
+    pub fn get_design(&self, id: u64) -> ClientResult<DesignRecord> {
+        self.get_json(&format!("/api/designs/{id}"))
+    }
+
+    pub fn update_design(
+        &self,
+        id: u64,
+        title: Option<&str>,
+        op_json: &str,
+    ) -> ClientResult<DesignRecord> {
+        self.put_json(
+            &format!("/api/designs/{id}"),
+            &json!({
+                "title": title,
+                "opJson": op_json,
+            }),
+        )
+    }
+
+    pub fn delete_design(&self, id: u64) -> ClientResult<Value> {
+        self.delete_raw(&format!("/api/designs/{id}"))
+    }
+
+    pub fn get_design_svg(&self, id: u64, page: usize) -> ClientResult<String> {
+        self.get_text(&format!("/api/designs/{id}/svg?page={page}"))
+    }
+
+    pub fn get_design_code(
+        &self,
+        id: u64,
+        target: &str,
+        page: usize,
+    ) -> ClientResult<DesignCodeResponse> {
+        let t = percent_encode_query(target);
+        self.get_json(&format!("/api/designs/{id}/code?target={t}&page={page}"))
+    }
+
+    pub fn get_design_lint(&self, id: u64, page: usize) -> ClientResult<DesignLintResponse> {
+        self.get_json(&format!("/api/designs/{id}/lint?page={page}"))
+    }
+
+    pub fn list_design_versions(&self, id: u64) -> ClientResult<Vec<DesignVersionSummary>> {
+        let val = self.get_raw(&format!("/api/designs/{id}/versions"))?;
+        extract_vec(val, &["versions", "items"])
+    }
+
+    pub fn restore_design_version(&self, id: u64, version: u64) -> ClientResult<DesignRecord> {
+        self.post_json(&format!("/api/designs/{id}/restore/{version}"), &json!({}))
+    }
+
+    pub fn import_design_op(
+        &self,
+        op_json: &str,
+        title: Option<&str>,
+    ) -> ClientResult<DesignRecord> {
+        self.post_json(
+            "/api/designs/import",
+            &json!({
+                "title": title,
+                "opJson": op_json,
+            }),
+        )
+    }
+
+    pub fn export_design_op(&self, id: u64) -> ClientResult<String> {
+        self.get_text(&format!("/api/designs/{id}/export"))
+    }
+
+    pub fn list_design_templates(&self) -> ClientResult<Vec<DesignTemplateInfo>> {
+        let val = self.get_raw("/api/designs/templates")?;
+        extract_vec(val, &["templates", "items"])
+    }
+
+    pub fn create_design_from_template(
+        &self,
+        template: &str,
+        title: Option<&str>,
+    ) -> ClientResult<DesignRecord> {
+        self.post_json(
+            "/api/designs/from-template",
+            &json!({
+                "template": template,
+                "title": title,
+            }),
+        )
+    }
+
+    pub fn embed_openpencil_in_doc(
+        &self,
+        doc_id: u64,
+        op_json: &str,
+        design_id: Option<u64>,
+        page: Option<usize>,
+    ) -> ClientResult<DesignEmbedResponse> {
+        self.post_json(
+            &format!("/api/docs/{doc_id}/embed/openpencil"),
+            &json!({
+                "opJson": op_json,
+                "designId": design_id,
+                "page": page,
+            }),
+        )
+    }
+
+    pub fn get_design_backlinks(&self, id: u64) -> ClientResult<Vec<DocMeta>> {
+        let val = self.get_raw(&format!("/api/designs/{id}/backlinks"))?;
+        extract_vec(val, &["references", "backlinks", "docs"])
+    }
+
+    pub fn get_harness_config(&self) -> ClientResult<HarnessConfigView> {
+        self.get_json("/api/ai/harness/config")
+    }
+
+    pub fn put_harness_config(
+        &self,
+        req: &HarnessConfigUpdate,
+    ) -> ClientResult<HarnessConfigView> {
+        self.put_json("/api/ai/harness/config", req)
+    }
+
+    pub fn ai_generate_design(
+        &self,
+        id: u64,
+        req: &DesignAiGenerateRequest,
+    ) -> ClientResult<DesignAiGenerateResponse> {
+        self.post_json(&format!("/api/designs/{id}/ai-generate"), req)
     }
 }
 

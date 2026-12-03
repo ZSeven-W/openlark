@@ -171,7 +171,7 @@ fn mcp_stdio_roundtrip_via_binary() {
 
     assert_eq!(lines[2]["id"], 3);
     let tools = lines[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 19);
+    assert_eq!(tools.len(), 28);
 
     assert_eq!(lines[3]["id"], 4);
     let sheet_text = lines[3]["result"]["content"][0]["text"].as_str().unwrap();

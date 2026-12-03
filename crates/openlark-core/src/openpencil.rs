@@ -1872,6 +1872,29 @@ pub enum OpCodeTarget {
     ArkTs,
 }
 
+impl OpCodeTarget {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HtmlTailwind => "html",
+            Self::ReactJsx => "react",
+            Self::CssVariables => "css",
+            Self::ArkTs => "arkts",
+        }
+    }
+
+    pub fn from_str_loose(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "html" | "html-tailwind" | "html_tailwind" | "tailwind" => Some(Self::HtmlTailwind),
+            "react" | "jsx" | "tsx" | "react-jsx" | "react_jsx" => Some(Self::ReactJsx),
+            "css" | "css-vars" | "css-variables" | "css_variables" | "tokens" => {
+                Some(Self::CssVariables)
+            }
+            "arkts" | "ark-ts" | "ark_ts" | "harmony" | "ohos" => Some(Self::ArkTs),
+            _ => None,
+        }
+    }
+}
+
 /// Generates clean, structured source code for `page_idx` in the requested `OpCodeTarget`.
 pub fn export_op_code(doc: &OpDocument, page_idx: usize, target: OpCodeTarget) -> String {
     let Some(page) = doc.pages.get(page_idx) else {
@@ -2609,6 +2632,63 @@ pub enum OpTemplateKind {
     ComponentKit,
 }
 
+impl OpTemplateKind {
+    pub fn all() -> &'static [OpTemplateKind] {
+        &[
+            Self::UiCard,
+            Self::MobileScreen,
+            Self::LandingHero,
+            Self::ArchitectureDiagram,
+            Self::ComponentKit,
+        ]
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::UiCard => "ui-card",
+            Self::MobileScreen => "mobile-screen",
+            Self::LandingHero => "landing-hero",
+            Self::ArchitectureDiagram => "architecture-diagram",
+            Self::ComponentKit => "component-kit",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::UiCard => "UI Metric Card",
+            Self::MobileScreen => "Mobile App Screen",
+            Self::LandingHero => "Landing Page Hero",
+            Self::ArchitectureDiagram => "System Architecture Diagram",
+            Self::ComponentKit => "UI Component Kit",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::UiCard => "KPI metric card with trend badge, sparkline path, and primary CTA button",
+            Self::MobileScreen => "iOS-sized mobile inbox screen with search bar, list cards, and bottom tabs",
+            Self::LandingHero => "1280x720 desktop landing hero with navbar, dual CTAs, and canvas preview",
+            Self::ArchitectureDiagram => "Multi-tier system architecture diagram with service nodes and connectors",
+            Self::ComponentKit => "Design system token swatches, button variants, text input, and alert banner",
+        }
+    }
+
+    pub fn from_str_loose(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+            "ui-card" | "uicard" | "card" | "metric-card" => Some(Self::UiCard),
+            "mobile-screen" | "mobilescreen" | "mobile" | "ios" => Some(Self::MobileScreen),
+            "landing-hero" | "landinghero" | "landing" | "hero" => Some(Self::LandingHero),
+            "architecture-diagram" | "architecturediagram" | "architecture" | "arch" | "diagram" => {
+                Some(Self::ArchitectureDiagram)
+            }
+            "component-kit" | "componentkit" | "kit" | "components" | "design-system" => {
+                Some(Self::ComponentKit)
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Creates a rich, visually clean starter `.op` document ready for OpenPencil Studio
 /// or embedding into OpenLark Cloud Docs.
 pub fn create_starter_op_doc(kind: OpTemplateKind) -> OpDocument {
@@ -3266,6 +3346,422 @@ pub mod mcp {
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
 pub use mcp::OpenPencilMcpClient;
+
+// ---------------------------------------------------------------------------
+// 8. Indexing, Markdown Embed Codec, Built-in Harness Offline Generator & DTOs
+// ---------------------------------------------------------------------------
+
+/// Extracts all searchable text from an `OpDocument` (document name, page names,
+/// node names, text node contents, and `text_input` values) for workspace search,
+/// RAG indexing, and DLP scanning.
+pub fn extract_op_text_index(doc: &OpDocument) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if !doc.name.trim().is_empty() {
+        parts.push(doc.name.trim().to_string());
+    }
+    for page in &doc.pages {
+        if !page.name.trim().is_empty() {
+            parts.push(page.name.trim().to_string());
+        }
+        collect_node_text(&page.children, &mut parts);
+    }
+    parts.join(" ")
+}
+
+fn collect_node_text(nodes: &[OpNode], out: &mut Vec<String>) {
+    for node in nodes {
+        if let Some(name) = node.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            out.push(name.to_string());
+        }
+        if let Some(content) = node
+            .content
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            out.push(content.to_string());
+        }
+        if let Some(val) = node
+            .extra
+            .get("value")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            out.push(val.to_string());
+        }
+        collect_node_text(&node.children, out);
+    }
+}
+
+/// Formats an `OpDocument` into the canonical fenced Markdown block used inside
+/// OpenLark Cloud Docs (` ```openpencil\n<json>\n``` `).
+pub fn format_openpencil_markdown_block(doc: &OpDocument) -> Result<String, String> {
+    let json_body = doc.to_op_json_pretty()?;
+    Ok(format!("```openpencil\n{json_body}\n```"))
+}
+
+/// Extracts all valid `OpDocument` payloads from fenced ` ```openpencil ` blocks in Markdown.
+pub fn extract_openpencil_blocks_from_markdown(markdown: &str) -> Vec<OpDocument> {
+    let mut docs = Vec::new();
+    let mut in_block = false;
+    let mut buf = String::new();
+    for line in markdown.lines() {
+        let trimmed = line.trim();
+        if !in_block {
+            if trimmed == "```openpencil" || trimmed.starts_with("```openpencil ") {
+                in_block = true;
+                buf.clear();
+            }
+        } else if trimmed == "```" {
+            in_block = false;
+            if let Ok(doc) = OpDocument::from_op_json(buf.trim()) {
+                docs.push(doc);
+            }
+            buf.clear();
+        } else {
+            buf.push_str(line);
+            buf.push('\n');
+        }
+    }
+    docs
+}
+
+/// Extracts referenced stored design IDs from Markdown via either:
+/// 1. `x-openlark-design-id` in an embedded ```` ```openpencil ```` block's `extra` metadata, or
+/// 2. `/designs/<id>` references in the Markdown text.
+pub fn extract_design_refs_from_markdown(markdown: &str) -> Vec<u64> {
+    let mut ids = Vec::new();
+    let mut seen = HashSet::new();
+
+    for doc in extract_openpencil_blocks_from_markdown(markdown) {
+        if let Some(id) = doc.extra.get("x-openlark-design-id").and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+        }) {
+            if seen.insert(id) {
+                ids.push(id);
+            }
+        }
+    }
+
+    let mut rest = markdown;
+    while let Some(pos) = rest.find("/designs/") {
+        let after = &rest[pos + "/designs/".len()..];
+        let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(id) = digits.parse::<u64>() {
+            if id > 0 && seen.insert(id) {
+                ids.push(id);
+            }
+        }
+        rest = after;
+    }
+
+    ids
+}
+
+/// Deterministic offline Built-in Harness generator & refiner.
+///
+/// When `base` is `None` (or `replace` mode is requested), builds a tailored starter `.op`
+/// document from prompt intent keywords. When `base` is `Some(doc)`, clones the document and
+/// appends a prompt-driven frame/card section on `page_idx` while preserving existing nodes.
+pub fn generate_op_design_offline(
+    base: Option<&OpDocument>,
+    prompt: &str,
+    page_idx: usize,
+) -> (OpDocument, String) {
+    let trimmed = prompt.trim();
+    let low = trimmed.to_ascii_lowercase();
+
+    let accent = if low.contains("green") || low.contains("success") || low.contains("绿") {
+        "#00B42A"
+    } else if low.contains("red") || low.contains("danger") || low.contains("alert") || low.contains("红") {
+        "#F54A45"
+    } else if low.contains("orange") || low.contains("warm") || low.contains("橙") {
+        "#FF8800"
+    } else if low.contains("purple") || low.contains("violet") || low.contains("紫") {
+        "#7F3BF5"
+    } else {
+        "$primary"
+    };
+    let is_dark = low.contains("dark") || low.contains("暗黑") || low.contains("深色");
+    let surface_bg = if is_dark { "#161B22" } else { "$canvas" };
+    let heading_fg = if is_dark { "#F0F6FC" } else { "$text" };
+    let body_fg = if is_dark { "#8B949E" } else { "$text-secondary" };
+
+    let chosen_template = if low.contains("mobile") || low.contains("ios") || low.contains("手机") || low.contains("移动") {
+        OpTemplateKind::MobileScreen
+    } else if low.contains("landing") || low.contains("hero") || low.contains("官网") || low.contains("首页") {
+        OpTemplateKind::LandingHero
+    } else if low.contains("arch") || low.contains("diagram") || low.contains("架构") || low.contains("拓扑") {
+        OpTemplateKind::ArchitectureDiagram
+    } else if low.contains("kit") || low.contains("token") || low.contains("组件") || low.contains("规范") {
+        OpTemplateKind::ComponentKit
+    } else {
+        OpTemplateKind::UiCard
+    };
+
+    let Some(existing) = base else {
+        let mut doc = create_starter_op_doc(chosen_template);
+        if !trimmed.is_empty() {
+            let short_title: String = trimmed.chars().take(48).collect();
+            doc.name = short_title.clone();
+            if is_dark {
+                doc.set_variable("canvas", OpVariable::color("#0D1117"));
+                doc.set_variable("surface", OpVariable::color("#161B22"));
+                doc.set_variable("border", OpVariable::color("#30363D"));
+                doc.set_variable("text", OpVariable::color("#F0F6FC"));
+                doc.set_variable("text-secondary", OpVariable::color("#8B949E"));
+            }
+            if accent != "$primary" {
+                doc.set_variable("primary", OpVariable::color(accent));
+            }
+            let _ = append_harness_section(
+                &mut doc,
+                0,
+                &short_title,
+                trimmed,
+                surface_bg,
+                heading_fg,
+                body_fg,
+                accent,
+            );
+        }
+        let summary = format!(
+            "Generated '{}' from built-in template '{}' ({} nodes)",
+            doc.name,
+            chosen_template.slug(),
+            doc.total_node_count()
+        );
+        return (doc, summary);
+    };
+
+    let mut doc = existing.clone();
+    if doc.variables.is_empty() {
+        add_standard_tokens(&mut doc);
+    }
+    let target_page = page_idx.min(doc.pages.len().saturating_sub(1));
+    let heading = if trimmed.is_empty() {
+        "AI Generated Section".to_string()
+    } else {
+        trimmed.chars().take(44).collect()
+    };
+    let added_id = append_harness_section(
+        &mut doc,
+        target_page,
+        &heading,
+        if trimmed.is_empty() {
+            "Structured layout section created by OpenLark Built-in Harness."
+        } else {
+            trimmed
+        },
+        surface_bg,
+        heading_fg,
+        body_fg,
+        accent,
+    );
+    let summary = format!(
+        "Added built-in Harness section '{}' ({added_id}) on page {} ({} total nodes)",
+        heading,
+        target_page,
+        doc.total_node_count()
+    );
+    (doc, summary)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_harness_section(
+    doc: &mut OpDocument,
+    page_idx: usize,
+    heading: &str,
+    prompt_body: &str,
+    surface_bg: &str,
+    heading_fg: &str,
+    body_fg: &str,
+    accent: &str,
+) -> String {
+    let rects = compute_scene_rects(doc, page_idx);
+    let next_y = rects
+        .iter()
+        .map(|r| r.y + r.height)
+        .fold(24.0_f32, f32::max);
+    let base_y = if rects.is_empty() { 24.0 } else { next_y + 28.0 };
+
+    let sec_id = doc.next_unique_id(page_idx, "ai-sec");
+    let title_id = format!("{sec_id}-title");
+    let desc_id = format!("{sec_id}-desc");
+    let cta_id = format!("{sec_id}-cta");
+    let cta_lbl_id = format!("{sec_id}-cta-lbl");
+
+    let mut section = OpNode::frame(sec_id.clone(), heading, 420.0, 176.0);
+    section.x = Some(24.0);
+    section.y = Some(base_y);
+    section.layout = Some(OpLayout::Vertical);
+    section.gap = Some(12.0);
+    section.padding = Some(OpPadding::Uniform(20.0));
+    section.corner_radius = Some(OpCornerRadius::Uniform(12.0));
+    section.fill = vec![OpFill::solid(surface_bg)];
+    section.stroke = Some(OpStroke::solid("$border", 1.0));
+
+    let mut title_node = OpNode::text(title_id, "Section Heading", heading, 18.0, heading_fg);
+    title_node.font_weight = Some(700);
+
+    let desc_text: String = prompt_body.chars().take(140).collect();
+    let desc_node = OpNode::text(desc_id, "Section Description", desc_text, 13.0, body_fg);
+
+    let mut cta = OpNode::frame(cta_id, "Primary Action", 148.0, 36.0);
+    cta.layout = Some(OpLayout::Horizontal);
+    cta.justify_content = Some("center".to_string());
+    cta.align_items = Some("center".to_string());
+    cta.corner_radius = Some(OpCornerRadius::Uniform(8.0));
+    cta.fill = vec![OpFill::solid(accent)];
+    cta.extra
+        .insert("role".to_string(), Value::String("button".to_string()));
+    let mut cta_lbl = OpNode::text(cta_lbl_id, "CTA Label", "Continue", 13.0, "#FFFFFF");
+    cta_lbl.font_weight = Some(600);
+    cta.children.push(cta_lbl);
+
+    section.children = vec![title_node, desc_node, cta];
+    let _ = doc.add_node(page_idx, None, section);
+    sec_id
+}
+
+/// Summary metadata for a stored OpenPencil design returned by `GET /api/designs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignSummary {
+    pub id: u64,
+    pub workspace_id: u64,
+    pub owner_id: u64,
+    pub title: String,
+    pub version: u64,
+    pub page_count: usize,
+    pub node_count: usize,
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Full stored OpenPencil design record returned by `GET/POST/PUT /api/designs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignRecord {
+    pub id: u64,
+    pub workspace_id: u64,
+    pub owner_id: u64,
+    pub title: String,
+    pub op_json: String,
+    pub version: u64,
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Historical version entry for a stored OpenPencil design.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignVersionSummary {
+    pub id: u64,
+    pub design_id: u64,
+    pub version: u64,
+    pub title: String,
+    pub author_name: String,
+    pub summary: String,
+    pub created_at: String,
+}
+
+/// Metadata describing a built-in OpenPencil starter template.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignTemplateInfo {
+    pub kind: String,
+    pub name: String,
+    pub description: String,
+    pub page_count: usize,
+    pub node_count: usize,
+}
+
+/// Response from `POST /api/docs/{doc_id}/embed/openpencil`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignEmbedResponse {
+    pub doc_id: u64,
+    pub design_id: Option<u64>,
+    pub name: String,
+    pub page: usize,
+    pub page_count: usize,
+    pub node_count: usize,
+    pub svg: String,
+    pub markdown_block: String,
+}
+
+/// Response from `GET /api/designs/{id}/code`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignCodeResponse {
+    pub design_id: u64,
+    pub page: usize,
+    pub target: String,
+    pub code: String,
+}
+
+/// Response from `GET /api/designs/{id}/lint`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignLintResponse {
+    pub design_id: u64,
+    pub page: usize,
+    pub issue_count: usize,
+    pub issues: Vec<OpLintIssue>,
+}
+
+/// Redacted view of the workspace's Built-in AI Harness configuration (`GET/PUT /api/ai/harness/config`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessConfigView {
+    pub base_url: String,
+    pub model: String,
+    pub temperature: f32,
+    pub system_prompt: String,
+    pub has_api_key: bool,
+    pub api_key_masked: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Request payload for `PUT /api/ai/harness/config`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessConfigUpdate {
+    pub base_url: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+}
+
+/// Request payload for `POST /api/designs/{id}/ai-generate`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignAiGenerateRequest {
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+
+/// Response from `POST /api/designs/{id}/ai-generate`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignAiGenerateResponse {
+    pub design: DesignRecord,
+    pub engine: String,
+    pub summary: String,
+    pub svg: String,
+}
 
 // ---------------------------------------------------------------------------
 // Internal Formatting Helpers

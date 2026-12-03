@@ -5,6 +5,7 @@
 pub mod ai_stream;
 pub mod collab_hub;
 pub mod db;
+pub mod designs;
 pub mod iam;
 pub mod jobs;
 pub mod mcp;
