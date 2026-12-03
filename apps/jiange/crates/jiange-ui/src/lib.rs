@@ -1,0 +1,14 @@
+//! Multi-platform Pure-Rust Jiange UI built on `jian-ui` + `jian-kit` + `jian-platform`,
+//! aligned with Jiange's visual design system (`#FFFFFF` canvas, `#F5F6F7` sidebar, `#1456F0` primary).
+
+pub mod app_view;
+pub mod block_editor;
+pub mod caret_text;
+pub mod icons;
+pub mod shell;
+pub mod text_wrap;
+pub mod theme;
+pub mod views;
+
+pub use app_view::JiangeAppView;
+pub use theme::JiangeTheme;

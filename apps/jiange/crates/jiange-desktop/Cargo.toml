@@ -1,0 +1,17 @@
+[package]
+name = "jiange-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axum.workspace = true
+jian-gpu.workspace = true
+jian-kit.workspace = true
+jian-ui.workspace = true
+jiange-core = { workspace = true, features = ["native-http"] }
+jiange-server.workspace = true
+jiange-ui = { workspace = true, features = ["native-http"] }
+png.workspace = true
+tokio.workspace = true
+winit.workspace = true

@@ -1,0 +1,87 @@
+pub mod ai;
+pub mod base;
+pub mod doc;
+pub mod drive;
+pub mod home;
+pub mod org;
+pub mod overlays;
+pub mod sheet;
+pub mod slides;
+pub mod trash;
+pub mod whiteboard;
+
+use jian_ui::prelude::*;
+
+use jiange_core::model::NavModule;
+use jiange_core::responsive::{LayoutMode, LayoutProfile};
+
+use crate::app_view::JiangeAppView;
+use crate::theme::JiangeTheme;
+
+pub(crate) fn collapsed_sidebar_button(
+    view: &JiangeAppView,
+    profile: LayoutProfile,
+    theme: JiangeTheme,
+    entity: Entity<JiangeAppView>,
+) -> Option<Div> {
+    if profile.mode == LayoutMode::Expanded && view.sidebar_collapsed {
+        Some(
+            crate::icons::icon_button(
+                "floating-open-sb",
+                crate::icons::sidebar_fold(true, 16.0, theme.kit.text_secondary),
+                30.0,
+                theme.hover_bg,
+                move |_, _, app| {
+                    entity.update(app, |this, tcx| {
+                        this.sidebar_collapsed = false;
+                        tcx.notify();
+                    });
+                },
+            )
+            .flex_shrink_0(),
+        )
+    } else {
+        None
+    }
+}
+
+pub(crate) fn top_band_extra_insets(
+    window: &Window,
+    has_top_bar: bool,
+    band_height: f32,
+) -> (f32, f32) {
+    let dm = window.display_metrics();
+    let sa = dm.effective_safe_area();
+    let (vw, _) = window.viewport_size();
+    let top_y = sa.top + if has_top_bar { 52.0 } else { 0.0 };
+    let (lead_occ, trail_occ) = dm.band_occlusion_insets(vw, top_y, top_y + band_height.max(0.0));
+    ((lead_occ - sa.left).max(0.0), (trail_occ - sa.right).max(0.0))
+}
+
+pub fn render_active_module(
+    view: &JiangeAppView,
+    profile: LayoutProfile,
+    theme: JiangeTheme,
+    entity: Entity<JiangeAppView>,
+    window: &mut Window,
+    cx: &mut Context<JiangeAppView>,
+) -> Div {
+    match view.active_module {
+        NavModule::Home | NavModule::Recent | NavModule::Favorites => {
+            home::render_home_view(view, profile, theme, entity, window, cx)
+        }
+        NavModule::Drive | NavModule::Wiki => {
+            drive::render_drive_view(view, profile, theme, entity, window, cx)
+        }
+        NavModule::Org => org::render_org_view(view, profile, theme, entity, window, cx),
+        NavModule::Trash => trash::render_trash_view(view, profile, theme, entity, window, cx),
+        NavModule::Doc => doc::render_doc_view(view, profile, theme, entity, window, cx),
+        NavModule::Sheet => sheet::render_sheet_view(view, profile, theme, entity, cx),
+        NavModule::Base => base::render_base_view(view, profile, theme, entity, cx),
+        NavModule::Slides => slides::render_slides_view(view, profile, theme, entity, window, cx),
+        NavModule::Whiteboard => {
+            whiteboard::render_whiteboard_view(view, profile, theme, entity, cx)
+        }
+        NavModule::Ai => ai::render_ai_panel(view, profile, theme, entity, false, window, cx),
+    }
+}

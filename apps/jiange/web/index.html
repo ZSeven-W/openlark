@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Jiange 云文档 · Pure-Rust WebGPU / WebGL2</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #ffffff;
+      }
+      #jiange-canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        touch-action: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="jiange-canvas"></canvas>
+    <script type="module">
+      import init, { start_jiange_web } from "./pkg/jiange_hosts.js";
+
+      async function boot() {
+        await init();
+        const serverUrl = new URLSearchParams(window.location.search).get("server");
+        const host = await start_jiange_web("jiange-canvas", serverUrl);
+        const canvas = document.getElementById("jiange-canvas");
+
+        const syncSize = () => {
+          host.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
+          host.render_frame();
+        };
+        window.addEventListener("resize", syncSize);
+        syncSize();
+
+        canvas.addEventListener("pointerdown", (e) => {
+          host.on_pointer_down(e.clientX, e.clientY);
+          host.render_frame();
+        });
+        canvas.addEventListener("pointermove", (e) => {
+          host.on_pointer_move(e.clientX, e.clientY);
+        });
+        canvas.addEventListener("pointerup", (e) => {
+          host.on_pointer_up(e.clientX, e.clientY);
+          host.render_frame();
+        });
+        canvas.addEventListener("wheel", (e) => {
+          e.preventDefault();
+          host.on_wheel(e.clientX, e.clientY, -e.deltaX, -e.deltaY);
+          host.render_frame();
+        }, { passive: false });
+        window.addEventListener("keydown", (e) => {
+          host.on_key_down(e.key);
+          host.render_frame();
+        });
+      }
+
+      boot().catch((err) => console.error("Jiange WASM boot failed:", err));
+    </script>
+  </body>
+</html>
