@@ -71,8 +71,8 @@ fn version_command_prints_pure_rust_version() {
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("openlark 0.2.0"),
-        "expected 'openlark 0.2.0', got: {stdout}"
+        stdout.contains(&format!("openlark {}", env!("CARGO_PKG_VERSION"))),
+        "expected the crate version, got: {stdout}"
     );
 }
 

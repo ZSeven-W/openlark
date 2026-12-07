@@ -10,7 +10,7 @@ pub mod remote;
 pub mod server_cmd;
 pub mod workspace_cmd;
 
-pub const VERSION: &str = "0.2.0";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 use crate::cli::{Cli, Command, McpTransport};
 use crate::error::{CliError, CliResult};

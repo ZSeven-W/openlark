@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### 修复
+- Docker 镜像构建缺少新增的 `openlark-wasm` crate，导致 GHCR 镜像发布失败
+- `openlark version`、`/healthz`、OpenAPI 与 MCP 服务信息改为读取 crate 版本，不再硬编码旧版本号
+
 ## 0.3.0
 
 项目更名为 **OpenLark**，并以 100% 纯 Rust 重写全栈（服务端、客户端、CLI 与 SDK 引擎），移除 Go 与 TypeScript 应用实现。
