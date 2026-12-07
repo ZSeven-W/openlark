@@ -954,7 +954,7 @@ pub async fn handle_mcp_rpc(state: &AppState, body: Value) -> Value {
             "id": id,
             "result": {
                 "protocolVersion": "2025-03-26",
-                "serverInfo": { "name": "openlark-rust-server", "version": "0.1.0" },
+                "serverInfo": { "name": "openlark-rust-server", "version": env!("CARGO_PKG_VERSION") },
                 "capabilities": { "tools": {} }
             }
         }),

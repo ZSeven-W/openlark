@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.3.0
+
+项目更名为 **OpenLark**，并以 100% 纯 Rust 重写全栈（服务端、客户端、CLI 与 SDK 引擎），移除 Go 与 TypeScript 应用实现。
+
+### 全栈纯 Rust
+- 自研二进制 CRDT（Fugue/RGA 文本、LWW 块树、Peritext 富文本 Marks）与 4 个实时协同 Hub（云文档、电子表格、幻灯片、多维表格）
+- Axum 服务端：SQLite WAL + Blob 存储、企业 IAM、S3 / 集群高可用、后台任务、OCR、AI SSE 流式输出
+- 基于 jian GPU UI 的原生客户端：macOS / Windows / Linux 桌面、iOS / Android / HarmonyOS NEXT、WebAssembly + WebGPU/WebGL2
+
+### 办公套件
+- 云文档、电子表格、多维表格（8 种视图）、幻灯片、画板与脑图的完整界面，账户安全、企业管理后台、问卷、云盘上传与预览，中英文 i18n
+
+### OpenPencil 设计稿
+- `.op` 引擎：自动布局、无障碍 Lint、SVG 渲染，导出 HTML+Tailwind / React / CSS 变量 / ArkTS
+- 云文档内嵌设计块与 OpenPencil Studio 双向同步，内置 AI Harness，服务端设计稿 API 与 MCP 工具
+
+### 知识库与 AI
+- Noema 长期记忆：Cortex、Hippocampus 审核队列、PageIndex 目录、BM25 + PageIndex + 图谱 RRF 召回
+- 代码库反向生成 LLM-Wiki 与代码知识图谱（`openlark wiki reverse` / `wiki graph`）
+
+### CLI 与 SDK
+- `openlark` 单二进制 CLI 覆盖全部客户端能力：auth、workspace、drive、wiki、noema、ai、chat、collab、admin，以及 MCP Server
+- 新增 `openlark-wasm` crate；16 个 `@zseven-w/*` TypeScript 包（新增 `openlark-wasm`、`openpencil-sdk`、`wiki-sdk`）由 Rust WASM 驱动
+
+### 其他
+- 新品牌标识、9 种语言 README 与产品截图、许可协议 v1.1、Issue / PR 模板
+- jian 与 noema 改为固定提交的 git 依赖，GitHub 可独立构建
+
 ## 0.2.0
 
 完整飞书协作套件能力、AI 原生工作区、政企安全合规与 13 包零依赖 SDK 体系落地。

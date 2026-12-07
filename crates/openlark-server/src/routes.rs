@@ -619,7 +619,7 @@ async fn healthz() -> Json<Value> {
         "status": "ok",
         "service": "openlark-rust-server",
         "runtime": "axum-0.8",
-        "version": "0.1.0"
+        "version": env!("CARGO_PKG_VERSION")
     }))
 }
 
@@ -646,7 +646,7 @@ async fn metrics_prometheus(State(state): State<AppState>) -> Response {
 async fn openapi_spec() -> Json<Value> {
     Json(json!({
         "openapi": "3.1.0",
-        "info": { "title": "OpenLark Workspace API", "version": "0.1.0" },
+        "info": { "title": "OpenLark Workspace API", "version": env!("CARGO_PKG_VERSION") },
         "paths": {
             "/healthz": { "get": { "summary": "Liveness check" } },
             "/readyz": { "get": { "summary": "Readiness check" } },

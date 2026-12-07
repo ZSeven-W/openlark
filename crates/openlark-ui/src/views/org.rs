@@ -963,7 +963,7 @@ impl AdminConsoleState {
                 "status": "ok",
                 "service": "openlark-server",
                 "mode": "local-preview",
-                "version": "0.1.0"
+                "version": env!("CARGO_PKG_VERSION")
             }),
             "scim-users" => serde_json::json!({
                 "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],

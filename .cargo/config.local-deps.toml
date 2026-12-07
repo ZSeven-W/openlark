@@ -1,5 +1,7 @@
 # Copy to .cargo/config.toml (git-ignored) to build against sibling checkouts
 # of ZSeven-W/jian and ZSeven-W/noema instead of the commits pinned in Cargo.toml.
+# The patch rewrites Cargo.lock to local paths: do not commit Cargo.lock while it
+# is active (restore it with `git checkout Cargo.lock`).
 
 [patch."https://github.com/ZSeven-W/jian"]
 jian-ui = { path = "../jian/crates/jian-ui" }
