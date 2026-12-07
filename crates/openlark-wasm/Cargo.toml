@@ -1,0 +1,18 @@
+[package]
+name = "openlark-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust WebAssembly bindings backing the @zseven-w/* TypeScript SDK suite"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+base64.workspace = true
+openlark-collab.workspace = true
+openlark-core.workspace = true
+openlark-ooxml.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen.workspace = true

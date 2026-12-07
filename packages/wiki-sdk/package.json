@@ -1,0 +1,73 @@
+{
+  "name": "@zseven-w/wiki-sdk",
+  "version": "0.3.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./wiki": "./src/wiki.ts",
+    "./noema": "./src/noema.ts",
+    "./ai-tools": "./src/ai-tools.ts"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./wiki": {
+        "types": "./dist/wiki.d.ts",
+        "import": "./dist/wiki.js"
+      },
+      "./noema": {
+        "types": "./dist/noema.d.ts",
+        "import": "./dist/noema.js"
+      },
+      "./ai-tools": {
+        "types": "./dist/ai-tools.d.ts",
+        "import": "./dist/ai-tools.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "node ../../scripts/clean-sdk-dist.mjs && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@zseven-w/openlark-wasm": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "~5.6.3",
+    "vitest": "^2.1.8"
+  },
+  "homepage": "https://github.com/ZSeven-W/openlark#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ZSeven-W/openlark.git",
+    "directory": "packages/wiki-sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/ZSeven-W/openlark/issues"
+  },
+  "keywords": [
+    "openlark",
+    "llm-wiki",
+    "knowledge-graph",
+    "noema",
+    "memory",
+    "reverse-engineering",
+    "ai-tools"
+  ]
+}

@@ -4,6 +4,7 @@ members = [
     "crates/openlark-collab",
     "crates/openlark-ooxml",
     "crates/openlark-core",
+    "crates/openlark-wasm",
     "crates/openlark-server",
     "crates/openlark-cli",
     "crates/openlark-ui",

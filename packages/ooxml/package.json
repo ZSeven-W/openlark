@@ -1,0 +1,74 @@
+{
+  "name": "@zseven-w/ooxml",
+  "version": "0.3.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./xml": "./src/xml.ts",
+    "./zip": "./src/zip.ts",
+    "./rust-wasm": "./src/rust-wasm.ts"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./xml": {
+        "types": "./dist/xml.d.ts",
+        "import": "./dist/xml.js"
+      },
+      "./zip": {
+        "types": "./dist/zip.d.ts",
+        "import": "./dist/zip.js"
+      },
+      "./rust-wasm": {
+        "types": "./dist/rust-wasm.d.ts",
+        "import": "./dist/rust-wasm.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "node ../../scripts/clean-sdk-dist.mjs && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "~5.6.3",
+    "vitest": "^2.1.8"
+  },
+  "homepage": "https://github.com/ZSeven-W/openlark#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ZSeven-W/openlark.git",
+    "directory": "packages/ooxml"
+  },
+  "bugs": {
+    "url": "https://github.com/ZSeven-W/openlark/issues"
+  },
+  "keywords": [
+    "jiange",
+    "ooxml",
+    "zip",
+    "deflate",
+    "xml",
+    "xlsx",
+    "docx",
+    "pptx"
+  ],
+  "dependencies": {
+    "@zseven-w/openlark-wasm": "workspace:*"
+  }
+}

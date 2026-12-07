@@ -1,0 +1,70 @@
+{
+  "name": "@zseven-w/openpencil-sdk",
+  "version": "0.3.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./openpencil": "./src/openpencil.ts",
+    "./ai-tools": "./src/ai-tools.ts"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./openpencil": {
+        "types": "./dist/openpencil.d.ts",
+        "import": "./dist/openpencil.js"
+      },
+      "./ai-tools": {
+        "types": "./dist/ai-tools.d.ts",
+        "import": "./dist/ai-tools.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "node ../../scripts/clean-sdk-dist.mjs && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@zseven-w/openlark-wasm": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "~5.6.3",
+    "vitest": "^2.1.8"
+  },
+  "homepage": "https://github.com/ZSeven-W/openlark#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ZSeven-W/openlark.git",
+    "directory": "packages/openpencil-sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/ZSeven-W/openlark/issues"
+  },
+  "keywords": [
+    "openlark",
+    "openpencil",
+    "design-to-code",
+    "tailwind",
+    "react",
+    "arkts",
+    "svg",
+    "wcag",
+    "ai-tools"
+  ]
+}

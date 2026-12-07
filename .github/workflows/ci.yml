@@ -55,29 +55,80 @@ jobs:
             echo "::error::sibling jian-*/noema-core references remain after strip" && exit 1
           fi
 
-      - name: Test headless crates (collab, ooxml, server, cli)
-        run: cargo test -p openlark-collab -p openlark-ooxml -p openlark-server -p openlark-cli
+      - name: Test headless crates (collab, ooxml, wasm, server, cli)
+        run: cargo test -p openlark-collab -p openlark-ooxml -p openlark-wasm -p openlark-server -p openlark-cli
 
       - name: Test openlark-core (standalone and native-http)
         run: |
           cargo test -p openlark-core
           cargo test -p openlark-core --features native-http
 
-      - name: Check wasm32-unknown-unknown compatibility (headless core)
+      - name: Check wasm32-unknown-unknown compatibility (headless core + openlark-wasm)
         run: >-
           cargo check --target wasm32-unknown-unknown
-          -p openlark-collab -p openlark-ooxml
+          -p openlark-collab -p openlark-ooxml -p openlark-wasm
           -p openlark-core --features openlark-core/wasm-http
 
       - name: Clippy (-D warnings)
         run: >-
           cargo clippy
           -p openlark-collab -p openlark-ooxml -p openlark-core
-          -p openlark-server -p openlark-cli
+          -p openlark-wasm -p openlark-server -p openlark-cli
           --all-targets -- -D warnings
 
       - name: Run CLI benchmark SLAs
         run: cargo run -p openlark-cli -- bench
+
+  ts-sdks:
+    name: TypeScript SDKs (Rust WASM + 16 @zseven-w/* packages)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out openlark
+        uses: actions/checkout@v4
+        with:
+          path: openlark
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "openlark -> target"
+          key: rust-wasm-sdk
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: openlark/pnpm-lock.yaml
+
+      - name: Strip UI crates and sibling dependencies
+        run: |
+          sed -i '/"crates\/openlark-ui"/d; /"crates\/openlark-desktop"/d; /"crates\/openlark-hosts"/d; /^jian-/d; /^openlark-ui =/d; /^noema-core =/d' Cargo.toml
+          sed -i 's/^jian = .*/jian = []/; s/^noema = .*/noema = []/; /^jian-/d; /^noema-core =/d' crates/openlark-core/Cargo.toml
+          sed -i 's/^noema = .*/noema = []/' crates/openlark-server/Cargo.toml
+
+      - name: Install matching wasm-bindgen-cli
+        run: |
+          VER=$(python3 -c 'import re; t=open("Cargo.lock").read(); m=re.search(r"name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"", t); print(m.group(1))')
+          cargo install wasm-bindgen-cli --version "$VER" --locked
+
+      - name: Build Rust WASM SDK & install workspace deps
+        run: |
+          pnpm run build:wasm
+          CI=true pnpm install --frozen-lockfile
+
+      - name: Build, Typecheck, Test & Verify Packed Tarballs (all 16 packages)
+        run: |
+          pnpm -r build
+          pnpm -r typecheck
+          pnpm -r test
+          pnpm run test:sdk:pack
 
   ui-and-hosts:
     name: UI, Hosts & Full WASM (when upstream jian matches)

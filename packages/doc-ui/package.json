@@ -1,0 +1,77 @@
+{
+  "name": "@zseven-w/doc-ui",
+  "version": "0.3.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./doc-view": "./src/doc-view.ts",
+    "./react": "./src/react.ts"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./doc-view": {
+        "types": "./dist/doc-view.d.ts",
+        "import": "./dist/doc-view.js"
+      },
+      "./react": {
+        "types": "./dist/react.d.ts",
+        "import": "./dist/react.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "node ../../scripts/clean-sdk-dist.mjs && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@zseven-w/doc-sdk": "workspace:*",
+    "@zseven-w/render-gpu": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "typescript": "~5.6.3",
+    "vitest": "^2.1.8"
+  },
+  "homepage": "https://github.com/ZSeven-W/openlark#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ZSeven-W/openlark.git",
+    "directory": "packages/doc-ui"
+  },
+  "bugs": {
+    "url": "https://github.com/ZSeven-W/openlark/issues"
+  },
+  "keywords": [
+    "jiange",
+    "document",
+    "editor",
+    "ui",
+    "virtual-list",
+    "react",
+    "web-components"
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "name": "@zseven-w/render-gpu",
+  "version": "0.3.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./fenwick": "./src/fenwick.ts",
+    "./virtual-pool": "./src/virtual-pool.ts",
+    "./spatial-index": "./src/spatial-index.ts",
+    "./instance-buffer": "./src/instance-buffer.ts",
+    "./glyph-atlas": "./src/glyph-atlas.ts",
+    "./shaders": "./src/shaders.ts",
+    "./gpu-surface": "./src/gpu-surface.ts"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./fenwick": {
+        "types": "./dist/fenwick.d.ts",
+        "import": "./dist/fenwick.js"
+      },
+      "./virtual-pool": {
+        "types": "./dist/virtual-pool.d.ts",
+        "import": "./dist/virtual-pool.js"
+      },
+      "./spatial-index": {
+        "types": "./dist/spatial-index.d.ts",
+        "import": "./dist/spatial-index.js"
+      },
+      "./instance-buffer": {
+        "types": "./dist/instance-buffer.d.ts",
+        "import": "./dist/instance-buffer.js"
+      },
+      "./glyph-atlas": {
+        "types": "./dist/glyph-atlas.d.ts",
+        "import": "./dist/glyph-atlas.js"
+      },
+      "./shaders": {
+        "types": "./dist/shaders.d.ts",
+        "import": "./dist/shaders.js"
+      },
+      "./gpu-surface": {
+        "types": "./dist/gpu-surface.d.ts",
+        "import": "./dist/gpu-surface.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "node ../../scripts/clean-sdk-dist.mjs && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "~5.6.3",
+    "vitest": "^2.1.8"
+  },
+  "homepage": "https://github.com/ZSeven-W/openlark#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ZSeven-W/openlark.git",
+    "directory": "packages/render-gpu"
+  },
+  "bugs": {
+    "url": "https://github.com/ZSeven-W/openlark/issues"
+  },
+  "keywords": [
+    "jiange",
+    "webgpu",
+    "webgl2",
+    "sdf",
+    "virtual-list",
+    "fenwick-tree",
+    "glyph-atlas",
+    "gpu"
+  ]
+}

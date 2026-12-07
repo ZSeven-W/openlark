@@ -1,0 +1,110 @@
+name: Release TypeScript SDKs
+
+on:
+  push:
+    tags:
+      - "sdk-v*"
+  workflow_dispatch:
+    inputs:
+      publish_npm:
+        description: "Publish all 16 @zseven-w/* packages to npmjs.com (requires NPM_TOKEN secret)"
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-sdk-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  build-ts-sdks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-wasm-release
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Strip UI crates and sibling dependencies for standalone WASM build
+        run: |
+          sed -i '/"crates\/openlark-ui"/d; /"crates\/openlark-desktop"/d; /"crates\/openlark-hosts"/d; /^jian-/d; /^openlark-ui =/d; /^noema-core =/d' Cargo.toml
+          sed -i 's/^jian = .*/jian = []/; s/^noema = .*/noema = []/; /^jian-/d; /^noema-core =/d' crates/openlark-core/Cargo.toml
+          sed -i 's/^noema = .*/noema = []/' crates/openlark-server/Cargo.toml
+
+      - name: Install matching wasm-bindgen-cli & build openlark-wasm
+        run: |
+          VER=$(python3 -c 'import re; t=open("Cargo.lock").read(); m=re.search(r"name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"", t); print(m.group(1))')
+          cargo install wasm-bindgen-cli --version "$VER" --locked
+          pnpm run build:wasm
+
+      - run: CI=true pnpm install --frozen-lockfile
+      - run: pnpm -r build
+      - run: pnpm -r typecheck
+      - run: pnpm -r test
+      - run: pnpm run test:sdk:pack
+
+      - name: Pack all 16 SDK tarballs (L0 -> L1 -> L2)
+        run: |
+          mkdir -p "$PWD/release-tarballs"
+          for pkg in openlark-wasm ooxml collab render-gpu sheet-sdk doc-sdk slides-sdk whiteboard-sdk base-sdk openpencil-sdk wiki-sdk sheet-ui doc-ui slides-ui whiteboard-ui base-ui; do
+            pnpm --filter "@zseven-w/${pkg}" pack --pack-destination "$PWD/release-tarballs"
+          done
+          ls -lh "$PWD/release-tarballs"
+
+      - name: Publish npm packages (when NPM_TOKEN secret is configured)
+        if: startsWith(github.ref, 'refs/tags/sdk-v') || (github.event_name == 'workflow_dispatch' && inputs.publish_npm != false)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          echo "### TypeScript SDK Release Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Package | Version | npm Status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+
+          PKGS=(openlark-wasm ooxml collab render-gpu sheet-sdk doc-sdk slides-sdk whiteboard-sdk base-sdk openpencil-sdk wiki-sdk sheet-ui doc-ui slides-ui whiteboard-ui base-ui)
+
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::notice::NPM_TOKEN secret is not configured; skipped npmjs.com publish. All 16 tarballs are packed and uploaded to Artifacts."
+            for pkg in "${PKGS[@]}"; do
+              ver=$(node -p "require('./packages/${pkg}/package.json').version")
+              echo "| \`@zseven-w/${pkg}\` | \`${ver}\` | packed only (set \`NPM_TOKEN\` secret to publish to npmjs) |" >> "$GITHUB_STEP_SUMMARY"
+            done
+            exit 0
+          fi
+
+          for pkg in "${PKGS[@]}"; do
+            ver=$(node -p "require('./packages/${pkg}/package.json').version")
+            if npm view "@zseven-w/${pkg}@${ver}" version >/dev/null 2>&1; then
+              echo "Skipping @zseven-w/${pkg}@${ver} (already published on npmjs)"
+              echo "| \`@zseven-w/${pkg}\` | \`${ver}\` | skipped (already published) |" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Publishing @zseven-w/${pkg}@${ver}..."
+              pnpm --filter "@zseven-w/${pkg}" publish --access public --no-git-checks --provenance
+              echo "| \`@zseven-w/${pkg}\` | \`${ver}\` | published to npmjs.com |" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openlark-ts-sdks
+          path: release-tarballs/*.tgz
+          if-no-files-found: error

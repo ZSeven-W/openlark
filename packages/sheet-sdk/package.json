@@ -1,0 +1,165 @@
+{
+  "name": "@zseven-w/sheet-sdk",
+  "version": "0.3.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./types": "./src/types.ts",
+    "./grid": "./src/grid.ts",
+    "./formula": "./src/formula.ts",
+    "./formula-ast": "./src/formula-ast.ts",
+    "./formula-functions": "./src/formula-functions.ts",
+    "./formula-engine": "./src/formula-engine.ts",
+    "./numfmt": "./src/numfmt.ts",
+    "./csv": "./src/csv.ts",
+    "./tsv": "./src/tsv.ts",
+    "./clipboard": "./src/clipboard.ts",
+    "./rules": "./src/rules.ts",
+    "./analytics": "./src/analytics.ts",
+    "./collab": "./src/collab.ts",
+    "./xlsx": "./src/xlsx.ts",
+    "./xlsxRead": "./src/xlsx-read.ts",
+    "./xlsx-read": "./src/xlsx-read.ts",
+    "./workbook-xlsx": "./src/workbook-xlsx.ts",
+    "./workbook": "./src/workbook.ts",
+    "./ai-tools": "./src/ai-tools.ts",
+    "./worker": "./src/worker.ts",
+    "./rust-wasm": "./src/rust-wasm.ts"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./types": {
+        "types": "./dist/types.d.ts",
+        "import": "./dist/types.js"
+      },
+      "./grid": {
+        "types": "./dist/grid.d.ts",
+        "import": "./dist/grid.js"
+      },
+      "./formula": {
+        "types": "./dist/formula.d.ts",
+        "import": "./dist/formula.js"
+      },
+      "./formula-ast": {
+        "types": "./dist/formula-ast.d.ts",
+        "import": "./dist/formula-ast.js"
+      },
+      "./formula-functions": {
+        "types": "./dist/formula-functions.d.ts",
+        "import": "./dist/formula-functions.js"
+      },
+      "./formula-engine": {
+        "types": "./dist/formula-engine.d.ts",
+        "import": "./dist/formula-engine.js"
+      },
+      "./numfmt": {
+        "types": "./dist/numfmt.d.ts",
+        "import": "./dist/numfmt.js"
+      },
+      "./csv": {
+        "types": "./dist/csv.d.ts",
+        "import": "./dist/csv.js"
+      },
+      "./tsv": {
+        "types": "./dist/tsv.d.ts",
+        "import": "./dist/tsv.js"
+      },
+      "./clipboard": {
+        "types": "./dist/clipboard.d.ts",
+        "import": "./dist/clipboard.js"
+      },
+      "./rules": {
+        "types": "./dist/rules.d.ts",
+        "import": "./dist/rules.js"
+      },
+      "./analytics": {
+        "types": "./dist/analytics.d.ts",
+        "import": "./dist/analytics.js"
+      },
+      "./collab": {
+        "types": "./dist/collab.d.ts",
+        "import": "./dist/collab.js"
+      },
+      "./xlsx": {
+        "types": "./dist/xlsx.d.ts",
+        "import": "./dist/xlsx.js"
+      },
+      "./xlsxRead": {
+        "types": "./dist/xlsx-read.d.ts",
+        "import": "./dist/xlsx-read.js"
+      },
+      "./xlsx-read": {
+        "types": "./dist/xlsx-read.d.ts",
+        "import": "./dist/xlsx-read.js"
+      },
+      "./workbook-xlsx": {
+        "types": "./dist/workbook-xlsx.d.ts",
+        "import": "./dist/workbook-xlsx.js"
+      },
+      "./workbook": {
+        "types": "./dist/workbook.d.ts",
+        "import": "./dist/workbook.js"
+      },
+      "./ai-tools": {
+        "types": "./dist/ai-tools.d.ts",
+        "import": "./dist/ai-tools.js"
+      },
+      "./worker": {
+        "types": "./dist/worker.d.ts",
+        "import": "./dist/worker.js"
+      },
+      "./rust-wasm": {
+        "types": "./dist/rust-wasm.d.ts",
+        "import": "./dist/rust-wasm.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "node ../../scripts/clean-sdk-dist.mjs && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "~5.6.3",
+    "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "@zseven-w/ooxml": "workspace:*",
+    "@zseven-w/openlark-wasm": "workspace:*"
+  },
+  "homepage": "https://github.com/ZSeven-W/openlark#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ZSeven-W/openlark.git",
+    "directory": "packages/sheet-sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/ZSeven-W/openlark/issues"
+  },
+  "keywords": [
+    "jiange",
+    "spreadsheet",
+    "excel",
+    "xlsx",
+    "formula-engine",
+    "csv",
+    "ai-tools",
+    "headless"
+  ]
+}

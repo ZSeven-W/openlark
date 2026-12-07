@@ -10,3 +10,6 @@ target/
 mobile/ios/build/
 mobile/ios/OpenLarkiOS.xcodeproj/
 /data
+node_modules/
+packages/*/dist/
+packages/openlark-wasm/pkg/

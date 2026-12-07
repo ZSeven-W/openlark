@@ -2851,6 +2851,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "openlark-wasm"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "openlark-collab",
+ "openlark-core",
+ "openlark-ooxml",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "orbclient"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
