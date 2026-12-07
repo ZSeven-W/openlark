@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192" role="img" aria-label="Jiange 剑阁协作空间">
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192" role="img" aria-label="OpenLark">
   <defs>
-    <linearGradient id="jiange-blue-192" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="openlark-blue-192" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#3370ff" />
       <stop offset="100%" stop-color="#174ef0" />
     </linearGradient>
@@ -9,7 +9,7 @@
   <g transform="translate(29.35 27.2) scale(2.15)">
     <path
       d="M28 3 H45 C53 3 59 9 59 17 V41 C59 53 52 61 40 61 H19 C8 61 3 55 3 47 V46 C3 43 5 42 8 42 H14 C17 42 19 44 19 46 C19 49 21 50 25 50 V34 H14 V23 H22 C26 23 28 21 28 17 Z M33.7 25 H38.3 Q40 25 40 26.7 V30.3 Q40 32 38.3 32 H33.7 Q32 32 32 30.3 V26.7 Q32 25 33.7 25 Z M44.7 25 H49.3 Q51 25 51 26.7 V30.3 Q51 32 49.3 32 H44.7 Q43 32 43 30.3 V26.7 Q43 25 44.7 25 Z M33.7 36 H38.3 Q40 36 40 37.7 V41.3 Q40 43 38.3 43 H33.7 Q32 43 32 41.3 V37.7 Q32 36 33.7 36 Z M44.7 36 H49.3 Q51 36 51 37.7 V41.3 Q51 43 49.3 43 H44.7 Q43 43 43 41.3 V37.7 Q43 36 44.7 36 Z"
-      fill="url(#jiange-blue-192)"
+      fill="url(#openlark-blue-192)"
       fill-rule="evenodd"
     />
     <path d="M26 4 L10 21 H22 C24.5 21 26 19.5 26 17 Z" fill="#4096ff" />

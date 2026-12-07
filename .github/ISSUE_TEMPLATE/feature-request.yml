@@ -1,0 +1,61 @@
+name: ✨ 功能建议 / Feature request
+description: 提议新功能或改进 / Propose a new feature or an improvement
+title: "[Feature] "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请描述你想解决的问题，而不只是解决方案；这能帮助我们找到最合适的做法。
+        Describe the problem you want solved, not only the solution. It helps us find the best approach.
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 模块 / Module
+      multiple: true
+      options:
+        - 云文档 / Docs
+        - 电子表格 / Sheets
+        - 多维表格 / Base
+        - 幻灯片 / Slides
+        - 画板与脑图 / Whiteboard & MindMap
+        - OpenPencil 设计稿 / OpenPencil designs
+        - 知识库与 Noema / Wiki & Noema
+        - 工作区 AI / Workspace AI
+        - 实时协同 / Real-time collaboration
+        - 服务端 / Server
+        - CLI / MCP
+        - TypeScript SDK (@zseven-w/*)
+        - 其他 / Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题 / Problem
+      description: 你遇到了什么困难？在什么场景下？/ What is hard today, and in what situation?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案 / Proposed solution
+      description: 你希望它如何工作？可附上草图或参考产品。/ How should it work? Sketches or references are welcome.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 其他方案 / Alternatives considered
+      description: 你考虑过的其他做法或现有的变通办法。/ Other approaches or current workarounds.
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: 参与 / Contribution
+      options:
+        - label: 我愿意为此提交 Pull Request / I am willing to open a pull request for this

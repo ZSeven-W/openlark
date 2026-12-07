@@ -421,7 +421,7 @@ fn stroke24(d: &'static str, color: Color, width: f32) -> IconLayer {
     IconLayer::Stroke { d, color, width }
 }
 
-/// OpenLark brand mark (`apps/web/public/brand/openlark-mark.svg`).
+/// OpenLark brand mark (`assets/brand/openlark-mark.svg`).
 pub fn openlark_logo(size: f32) -> SvgIcon {
     SvgIcon::new(
         size,

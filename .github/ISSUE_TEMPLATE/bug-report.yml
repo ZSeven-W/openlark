@@ -1,0 +1,97 @@
+name: 🐛 问题反馈 / Bug report
+description: 报告崩溃、错误行为或界面问题 / Report a crash, wrong behavior or UI problem
+title: "[Bug] "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先搜索[已有 Issue](https://github.com/ZSeven-W/openlark/issues)，避免重复。
+        安全漏洞请不要在这里公开提交，请改用 [私密安全报告](https://github.com/ZSeven-W/openlark/security/advisories/new)。
+
+        Thanks for reporting! Please search [existing issues](https://github.com/ZSeven-W/openlark/issues) first.
+        Do not report security vulnerabilities here; use a [private security advisory](https://github.com/ZSeven-W/openlark/security/advisories/new) instead.
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 模块 / Module
+      multiple: true
+      options:
+        - 云文档 / Docs
+        - 电子表格 / Sheets
+        - 多维表格 / Base
+        - 幻灯片 / Slides
+        - 画板与脑图 / Whiteboard & MindMap
+        - OpenPencil 设计稿 / OpenPencil designs
+        - 知识库与 Noema / Wiki & Noema
+        - 工作区 AI / Workspace AI
+        - 实时协同 / Real-time collaboration
+        - 服务端 / Server
+        - CLI / MCP
+        - TypeScript SDK (@zseven-w/*)
+        - 其他 / Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 平台 / Platform
+      multiple: true
+      options:
+        - macOS
+        - Windows
+        - Linux
+        - iOS
+        - Android
+        - HarmonyOS
+        - Web (WASM)
+        - Docker / 服务端 / Server
+        - Node.js (SDK)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本或提交 / Version or commit
+      description: "`openlark version` 的输出，或 `git rev-parse --short HEAD` / Output of `openlark version`, or the commit hash"
+      placeholder: "0.1.0 / c4d3b26"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 问题描述 / What happened
+      description: 实际发生了什么？期望是什么？/ What did you see, and what did you expect?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      placeholder: |
+        1. 打开 … / Open …
+        2. 点击 … / Click …
+        3. 看到 … / See …
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与截图 / Logs and screenshots
+      description: 报错信息、终端输出或截图。请先删除密钥、令牌等敏感信息。/ Error messages, terminal output or screenshots. Remove keys, tokens and other secrets first.
+      render: shell
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认 / Checklist
+      options:
+        - label: 我已搜索过已有 Issue，没有重复 / I searched existing issues and this is not a duplicate
+          required: true
+        - label: 我已在最新的 main 分支上复现 / I reproduced this on the latest main branch

@@ -2,7 +2,7 @@
 name = "openlark-wasm"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "Pure-Rust WebAssembly bindings backing the @zseven-w/* TypeScript SDK suite"
 
 [lib]

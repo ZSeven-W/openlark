@@ -13,3 +13,5 @@ mobile/ios/OpenLarkiOS.xcodeproj/
 node_modules/
 packages/*/dist/
 packages/openlark-wasm/pkg/
+!docs/screenshots/*.png
+!assets/brand/*.png

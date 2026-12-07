@@ -1,7 +1,5 @@
-# OpenLark (Pure-Rust Office & Collaboration Suite)
-
 <p align="center">
-  <img src="assets/brand/openlark-lockup.svg" width="240" alt="OpenLark" />
+  <img src="assets/brand/openlark-lockup.svg" width="280" alt="OpenLark" />
 </p>
 
 <p align="center">
@@ -17,105 +15,206 @@
 </p>
 
 <p align="center">
-  <strong>100% 纯 Rust 全栈协同办公套件：云文档 + 电子表格 + 多维表格 + 幻灯片 + 画板/脑图 + 知识库</strong><br />
-  <sub>自定义 Fugue/LWW/Peritext 二进制 CRDT · 四通道实时协同 WebSocket Hub · 内嵌 SQLite WAL · WebGPU/wgpu 原生跨端渲染 · 单二进制 CLI 与 MCP Server</sub>
+  <strong>100% 纯 Rust 的 AI 原生协同办公套件</strong><br />
+  云文档 · 电子表格 · 多维表格 · 幻灯片 · 画板/脑图 · OpenPencil 设计稿 · 知识库与 Noema 记忆
+</p>
+
+<p align="center">
+  <a href="https://github.com/ZSeven-W/openlark/actions/workflows/ci.yml"><img src="https://github.com/ZSeven-W/openlark/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/Rust-2021-orange?logo=rust" alt="Rust 2021" />
+  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20HarmonyOS%20%7C%20Web-blue" alt="Platforms" />
+  <a href="https://www.npmjs.com/org/zseven-w"><img src="https://img.shields.io/badge/npm-%40zseven--w-cb3837?logo=npm" alt="npm @zseven-w" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-App%20dual%20%7C%20SDK%20free-green" alt="License" /></a>
 </p>
 
 ---
 
-## 工作空间结构 / Pure-Rust Workspace
+OpenLark 是一套可自托管的开源协同办公套件：自研二进制 CRDT 与四通道实时协同 Hub，内嵌 SQLite WAL 持久化，基于 [jian](https://github.com/ZSeven-W/jian) GPU UI 工具包（`wgpu` / `winit`）在桌面、移动端与 Web 上渲染同一套原生界面；同时提供单二进制 CLI、MCP Server，以及由 Rust WASM 驱动的 16 个 `@zseven-w/*` TypeScript SDK。
 
-```text
-openlark/
-├── Cargo.toml                  # 纯 Rust 8-crate Workspace (100% 无 Go / 无 Node.js / 无 TypeScript)
-├── assets/brand/               # 官方品牌标识与 SVG/PNG 资源
-├── crates/
-│   ├── openlark-collab/          # Fugue 文本 RGA / LWW 块树 / Peritext 富文本 Marks / 二进制 wire 协议 / 协同表格
-│   ├── openlark-ooxml/           # 零外部 C 库 ZIP DEFLATE、XXE 安全 XML、XLSX/DOCX/PPTX/CSV/MD/HTML/XMind/Mermaid 双向转换 & SVG 渲染
-│   ├── openlark-core/            # 增量公式引擎 (160+ 函数/动态数组/LET/LAMBDA)、多维表格引擎 (23 字段/7 视图)、Headless SDK、128 维 RAG、异步 Sync Handle
-│   ├── openlark-server/          # Axum 0.8 后端：SQLite WAL + Blobs、PBKDF2/TOTP MFA/PAT、DLP/审计/Prometheus、4 大实时 WS Hub、MCP
-│   ├── openlark-cli/             # 单二进制 CLI (`sheet`/`doc`/`slides`/`board`/`base`/`remote`/`server`/`backup`/`restore`/`bench`/`mcp`)
-│   ├── openlark-ui/              # 基于 jian (`wgpu`/`winit`) 的多端 GPU UI、块级协同编辑器与多客户端实时同步状态管理
-│   ├── openlark-desktop/         # macOS / Windows / Linux 原生桌面应用（支持内嵌服务端 + SQLite 持久化 + Sync Wake）
-│   └── openlark-hosts/           # iOS / Android / HarmonyOS C-ABI FFI 动态静态库 + WebAssembly (`wasm32-unknown-unknown`) 宿主
-├── mobile/                     # iOS (`OpenLarkiOS` XcodeGen + Swift/Metal)、Android & HarmonyOS 接入工程与 C 头文件
-├── web/                        # WASM + WebGPU/WebGL2 静态页面入口
-├── spec/vectors/               # CRDT 编码/消息/状态/恢复黄金交叉验证向量
-└── deploy/                     # Kubernetes Helm Chart & Kustomize 生产部署清单
-```
+## 产品截图
 
----
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/home.png" alt="主页" /><p align="center"><sub>主页 · 最近访问与快捷入口</sub></p></td>
+    <td width="50%"><img src="docs/screenshots/doc.png" alt="云文档" /><p align="center"><sub>云文档 · 修订建议与内嵌 OpenPencil 设计稿</sub></p></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/sheet.png" alt="电子表格" /><p align="center"><sub>电子表格 · 增量公式引擎</sub></p></td>
+    <td><img src="docs/screenshots/base.png" alt="多维表格" /><p align="center"><sub>多维表格 · 字段、视图与分组</sub></p></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/slides.png" alt="幻灯片" /><p align="center"><sub>幻灯片 · 版式、主题与演讲者模式</sub></p></td>
+    <td><img src="docs/screenshots/whiteboard.png" alt="画板" /><p align="center"><sub>画板与脑图 · 流程图、脑图与小地图</sub></p></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/design.png" alt="OpenPencil Studio" /><p align="center"><sub>OpenPencil Studio · 图层、画布与 AI 设计</sub></p></td>
+    <td><img src="docs/screenshots/wiki.png" alt="知识库" /><p align="center"><sub>知识库 · Noema 长期记忆（Cortex / Hippocampus）</sub></p></td>
+  </tr>
+</table>
 
-## 实时协同协议与端点 / Real-Time Collaboration Hubs
+## 核心能力
 
-- **云文档二进制 CRDT** (`/api/sync?protocol=3&docId=<id>`): 客户端运行 `openlark_collab::Doc` + `SyncClient`，支持离线草稿、fence ACK、`history_epoch` 断层保护、在线 Peer 光标/头像 (`Awareness`)、SQLite OpLog + 快照持久化。
-- **电子表格协同** (`/api/sheets/{id}/ws`): 实时单元格变更广播 (`SheetCellsPatched`) 与协作选区光标 (`SheetCursor`)，结合增量 DAG 公式重算。
-- **幻灯片放映跟随** (`/api/slides/{id}/ws`): 演讲者实时页码控制 (`SlidesPresenter`) 与协作光标 (`SlidesCursor`)。
-- **多维表格协同** (`/api/bases/{id}/sync`): 记录/视图变更实时推送 (`BaseChanged`)。
+| 模块 | 能力 |
+|---|---|
+| **云文档** | Fugue/RGA 文本 + LWW 块树 + Peritext 富文本 Marks 的二进制 CRDT，离线草稿与重连合并，修订建议，评论，版本历史，DOCX / Markdown / HTML 导入导出 |
+| **电子表格** | 增量 DAG 公式引擎（160+ 函数，动态数组、`LET` / `LAMBDA`），协作选区光标，XLSX / CSV / TSV 读写 |
+| **多维表格** | 23 种字段、7 种视图、多级分组、跨表关联与查找，CSV 导入导出 |
+| **幻灯片** | 版式与主题、元素编辑、演讲者实时翻页跟随，PPTX 导入与 SVG 渲染 |
+| **画板与脑图** | 无限画布、流程图与泳道、多布局脑图，Mermaid / XMind / SVG 互转 |
+| **OpenPencil 设计稿** | 文档内嵌 `.op` 设计块与独立 Studio 双向同步；自动布局、无障碍 Lint、导出 HTML+Tailwind / React / CSS 变量 / ArkTS；内置 AI Harness 生成与改稿 |
+| **知识库与 Noema** | Wiki 空间；Noema 长期记忆（Cortex 记忆、Hippocampus 审核队列、PageIndex 目录、BM25 + PageIndex + 图谱三路 RRF 召回）；把代码库反向生成 LLM-Wiki 与代码知识图谱 |
+| **工作区 AI** | 基于文档与 Noema 记忆的 128 维 RAG 问答，SSE 流式输出，兼容 OpenAI / Anthropic 的多提供方路由 |
+| **服务端与安全** | Axum 0.8 + SQLite WAL + Blob 存储，PBKDF2 / TOTP MFA / PAT，DLP、审计日志、Prometheus 指标，SHA-256 校验的备份与恢复 |
+| **多端** | macOS / Windows / Linux 原生桌面；iOS / Android / HarmonyOS（C-ABI FFI）；Web（`wasm32` + WebGPU/WebGL2） |
 
----
+## 快速开始
 
-## 快速开始 / Quick Start
-
-### 1. 运行全量测试与性能基准
-
-```bash
-# 运行全部 8 个 crate 的单元与集成测试（含两视图实时协同 E2E）
-cargo test --workspace
-cargo test -p openlark-core --features native-http
-cargo test -p openlark-ui --features native-http
-
-# 验证 WebAssembly 目标编译
-cargo check -p openlark-collab -p openlark-ooxml -p openlark-core -p openlark-ui -p openlark-hosts --target wasm32-unknown-unknown
-
-# 运行纯 Rust 性能基准套件（10k 公式重算 / 50k XLSX 读写 / 100k Base 查询）
-cargo run -p openlark-cli -- bench
-```
-
-### 2. 启动纯 Rust 协同服务端 & 桌面客户端
+### 1. 桌面客户端
 
 ```bash
-# 启动持久化服务端 (SQLite WAL + Blobs)
-cargo run --release -p openlark-server -- --addr 127.0.0.1:8080 --data-file ./data/openlark.db
-
-# 或启动带内嵌持久化服务端的原生桌面应用
+# 内嵌服务端 + 本地 SQLite 持久化，开箱即用
 cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data
 
-# 或通过第二个桌面窗口连接同一服务端测试多人实时协同
+# 或连接到已有服务端（再开一个窗口即可体验多人实时协同）
 cargo run --release -p openlark-desktop -- --server http://127.0.0.1:8080
 ```
 
-### 3. CLI、备份恢复与 MCP Server
+### 2. 协同服务端
 
 ```bash
-# 本地文件无依赖处理
-cargo run -p openlark-cli -- sheet inspect budget.xlsx --detail full
-cargo run -p openlark-cli -- doc convert spec.md --out spec.docx
-cargo run -p openlark-cli -- slides render deck.pptx --slide 0 --out slide0.svg
+cargo run --release -p openlark-server -- --addr 127.0.0.1:8080 --data-file ./data/openlark.db
 
-# SHA-256 校验全量备份与恢复
-cargo run -p openlark-cli -- backup --data-file ./data/openlark.db --out ./openlark-backup.tar.gz
-cargo run -p openlark-cli -- restore --data-file ./data/restored.db --archive ./openlark-backup.tar.gz
-
-# 启动 AI Agent MCP JSON-RPC 2.0 服务 (stdio 或 HTTP/SSE)
-cargo run -p openlark-cli -- mcp --transport stdio
-cargo run -p openlark-cli -- mcp --transport http --addr 127.0.0.1:8787
-```
-
-### 4. Docker 一键部署
-
-```bash
+# 或使用 Docker（数据持久化在 /data/openlark.db 与 /data/blobs）
 docker compose up -d --build
-# 服务监听 http://localhost:8080 ，数据持久化在 /data/openlark.db 与 /data/blobs
 ```
 
----
+### 3. CLI 与 MCP Server
 
-## iOS / 移动端构建
+`openlark` 单二进制覆盖本地文件处理与远程服务端的全部客户端能力：
+
+```bash
+cargo install --path crates/openlark-cli          # 安装 `openlark` 命令
+
+# 本地文件（无需服务端）
+openlark sheet inspect budget.xlsx --detail full
+openlark doc convert spec.md --out spec.docx
+openlark slides render deck.pptx --slide 0 --out slide0.svg
+openlark design new --template arch --out arch.op
+openlark design lint arch.op
+openlark design code arch.op --target react
+
+# 知识库、Noema 记忆与代码知识图谱
+openlark wiki reverse . --out ./llm-wiki         # 把代码库反向生成 LLM-Wiki + 代码知识图谱
+openlark noema recall "同步协议"                  # BM25 + PageIndex + 图谱 RRF 召回
+
+# 远程服务端（auth / workspace / drive / wiki / chat / collab / admin / ai）
+export OPENLARK_SERVER=http://127.0.0.1:8080
+openlark auth login --email you@example.com --password '…' --save
+openlark drive list
+
+# 备份与恢复
+openlark backup --data-file ./data/openlark.db --out ./openlark-backup.tar.gz
+openlark restore --data-file ./data/restored.db --archive ./openlark-backup.tar.gz
+
+# 供 AI Agent 使用的 MCP JSON-RPC 2.0 服务
+openlark mcp --transport stdio
+openlark mcp --transport http --addr 127.0.0.1:8787
+```
+
+在 Claude Desktop / Cursor 等 MCP 客户端中配置：
+
+```json
+{
+  "mcpServers": {
+    "openlark": { "command": "openlark", "args": ["mcp", "--transport", "stdio"] }
+  }
+}
+```
+
+### 4. TypeScript SDK（`@zseven-w/*`）
+
+所有 SDK 的核心逻辑都由 `crates/openlark-wasm` 编译的 Rust WASM 提供，可运行在 Node.js、浏览器与 Edge 环境：
+
+```bash
+npm install @zseven-w/sheet-sdk @zseven-w/openpencil-sdk
+```
+
+```ts
+import { Workbook } from "@zseven-w/sheet-sdk";
+import { OpenPencilDocument } from "@zseven-w/openpencil-sdk";
+
+const wb = Workbook.fromCsv("Product,Units,Price\nPro,120,49\nTeam,25,299\n", "Q4");
+const xlsx = await wb.toXlsxAsync();
+
+const design = OpenPencilDocument.createStarter("ui-card");
+console.log(design.lint());              // 无障碍与设计规范检查
+const jsx = design.exportCode("react");  // 导出 React JSX
+```
+
+| 分层 | 包 |
+|---|---|
+| 引擎 | `openlark-wasm` · `ooxml` · `collab` |
+| Headless SDK | `doc-sdk` · `sheet-sdk` · `base-sdk` · `slides-sdk` · `whiteboard-sdk` · `openpencil-sdk` · `wiki-sdk` |
+| UI | `render-gpu` · `doc-ui` · `sheet-ui` · `base-ui` · `slides-ui` · `whiteboard-ui` |
+
+## 工作空间结构
+
+```text
+openlark/
+├── crates/
+│   ├── openlark-collab/    # 二进制 CRDT（Fugue / LWW / Peritext）、wire 协议、协同表格
+│   ├── openlark-ooxml/     # 零 C 依赖 ZIP DEFLATE、XXE 安全 XML、XLSX/DOCX/PPTX/CSV/MD/HTML/XMind/Mermaid
+│   ├── openlark-core/      # 公式与多维表格引擎、OpenPencil 引擎、Noema 记忆、LLM-Wiki、RAG、Headless SDK
+│   ├── openlark-wasm/      # wasm-bindgen 绑定，驱动 @zseven-w/* TypeScript SDK
+│   ├── openlark-server/    # Axum 后端：SQLite WAL、认证与安全、4 个实时 WS Hub、MCP
+│   ├── openlark-cli/       # `openlark` 单二进制 CLI 与 MCP Server
+│   ├── openlark-ui/        # 基于 jian 的 GPU UI、块编辑器、OpenPencil Studio、知识库
+│   ├── openlark-desktop/   # macOS / Windows / Linux 桌面应用
+│   └── openlark-hosts/     # iOS / Android / HarmonyOS FFI 与 WebAssembly 宿主
+├── packages/               # 16 个 @zseven-w/* TypeScript SDK（pnpm workspace）
+├── mobile/                 # iOS（XcodeGen + Swift/Metal）、Android、HarmonyOS 工程与 C 头文件
+├── web/                    # WASM + WebGPU/WebGL2 页面入口
+├── spec/                   # 协同协议与 CRDT 黄金向量
+├── deploy/                 # Helm Chart 与 Kustomize 部署清单
+└── assets/brand/           # 品牌标识
+```
+
+## 实时协同端点
+
+| 端点 | 内容 |
+|---|---|
+| `/api/sync?protocol=3&docId=<id>` | 云文档 CRDT：离线草稿、fence ACK、`history_epoch` 断层保护、在线光标（Awareness）、OpLog + 快照持久化 |
+| `/api/sheets/{id}/ws` | 单元格变更广播与协作选区光标 |
+| `/api/slides/{id}/ws` | 演讲者翻页跟随与协作光标 |
+| `/api/bases/{id}/sync` | 多维表格记录与视图变更推送 |
+
+## 开发与测试
+
+```bash
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo check -p openlark-collab -p openlark-ooxml -p openlark-core -p openlark-wasm --target wasm32-unknown-unknown
+cargo run -p openlark-cli -- bench            # 10k 公式重算 / 50k XLSX 读写 / 100k Base 查询
+
+pnpm install && pnpm build:wasm && pnpm -r build && pnpm test   # TypeScript SDK
+```
+
+iOS 模拟器构建：
 
 ```bash
 rustup target add aarch64-apple-ios-sim aarch64-apple-ios
 cargo build --release -p openlark-hosts --target aarch64-apple-ios-sim
 cd mobile/ios && xcodegen generate
-xcodebuild -project OpenLarkiOS.xcodeproj -scheme OpenLarkiOS -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' build
+xcodebuild -project OpenLarkiOS.xcodeproj -scheme OpenLarkiOS -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' build
 ```
+
+## 参与贡献
+
+欢迎提交 Issue 与 Pull Request。提交前请运行 `cargo fmt --all`、`cargo clippy` 与相关测试；提交信息使用 [Conventional Commits](https://www.conventionalcommits.org/)（如 `feat(openlark-ui): ...`）。新增界面文本需同时补齐中英文 i18n。
+
+## 许可协议
+
+本项目采用分组件许可，完整条款见 [LICENSE](LICENSE)：
+
+- **应用部分**（`crates/` 中的服务端、客户端与宿主、`mobile/`、`web/`、`deploy/` 等）：个人与非商业使用免费；商业使用需事先取得商业授权。
+- **SDK 部分**（`packages/*` 与 `crates/openlark-collab`、`openlark-ooxml`、`openlark-wasm`）：个人与商业使用均免费；企业二次开发需在公开位置注明基于 OpenLark SDK。
