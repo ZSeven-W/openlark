@@ -1770,6 +1770,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jian-a11y"
 version = "0.0.1"
+source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
 dependencies = [
  "accesskit",
  "jian-core",
@@ -1780,6 +1781,7 @@ dependencies = [
 [[package]]
 name = "jian-core"
 version = "0.0.1"
+source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1804,6 +1806,7 @@ dependencies = [
 [[package]]
 name = "jian-gpu"
 version = "0.0.1"
+source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
 dependencies = [
  "pollster",
  "raw-window-handle",
@@ -1814,6 +1817,7 @@ dependencies = [
 [[package]]
 name = "jian-kit"
 version = "0.0.1"
+source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
 dependencies = [
  "jian-a11y",
  "jian-core",
@@ -1827,6 +1831,7 @@ dependencies = [
 [[package]]
 name = "jian-ops-schema"
 version = "0.0.1"
+source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
 dependencies = [
  "base64 0.22.1",
  "schemars",
@@ -1838,6 +1843,7 @@ dependencies = [
 [[package]]
 name = "jian-platform"
 version = "0.0.1"
+source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
 dependencies = [
  "jian-a11y",
  "raw-window-handle",
@@ -1849,6 +1855,7 @@ dependencies = [
 [[package]]
 name = "jian-render"
 version = "0.0.1"
+source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -1868,6 +1875,7 @@ dependencies = [
 [[package]]
 name = "jian-text"
 version = "0.0.1"
+source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
 dependencies = [
  "fontique",
  "jian-core",
@@ -1882,6 +1890,7 @@ dependencies = [
 [[package]]
 name = "jian-ui"
 version = "0.0.1"
+source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
 dependencies = [
  "bitflags 2.13.2",
  "jian-a11y",
@@ -1898,6 +1907,7 @@ dependencies = [
 [[package]]
 name = "jian-widgets"
 version = "0.0.1"
+source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
 dependencies = [
  "glam",
  "jian-core",
@@ -2338,6 +2348,7 @@ dependencies = [
 [[package]]
 name = "noema-core"
 version = "0.1.0"
+source = "git+https://github.com/ZSeven-W/noema?rev=3db09452958dedf25aaeed3b445f40ac7054d8be#3db09452958dedf25aaeed3b445f40ac7054d8be"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

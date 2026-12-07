@@ -53,21 +53,24 @@ wasm-bindgen-futures = "0.4"
 web-sys = "0.3"
 js-sys = "0.3"
 
-jian-ui = { path = "../jian/crates/jian-ui" }
-jian-kit = { path = "../jian/crates/jian-kit" }
-jian-platform = { path = "../jian/crates/jian-platform" }
-jian-gpu = { path = "../jian/crates/jian-gpu" }
-jian-render = { path = "../jian/crates/jian-render" }
-jian-widgets = { path = "../jian/crates/jian-widgets" }
-jian-core = { path = "../jian/crates/jian-core" }
-jian-a11y = { path = "../jian/crates/jian-a11y" }
+# UI toolkit and memory engine are pinned to exact commits of the public
+# ZSeven-W repos so GitHub builds need no sibling checkouts. For local work on
+# them, copy .cargo/config.local-deps.toml to .cargo/config.toml.
+jian-ui = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
+jian-kit = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
+jian-platform = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
+jian-gpu = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
+jian-render = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
+jian-widgets = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
+jian-core = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
+jian-a11y = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
 
 openlark-collab = { path = "crates/openlark-collab" }
 openlark-ooxml = { path = "crates/openlark-ooxml" }
 openlark-core = { path = "crates/openlark-core" }
 openlark-server = { path = "crates/openlark-server" }
 openlark-ui = { path = "crates/openlark-ui" }
-noema-core = { path = "../noema/crates/noema-core", default-features = false }
+noema-core = { git = "https://github.com/ZSeven-W/noema", rev = "3db09452958dedf25aaeed3b445f40ac7054d8be", default-features = false }
 
 [profile.dev.package."*"]
 opt-level = 2
