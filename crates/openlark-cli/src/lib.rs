@@ -2,10 +2,13 @@ pub mod bench;
 pub mod cli;
 pub mod design;
 pub mod error;
+pub mod llm_wiki_cmd;
 pub mod local;
 pub mod mcp;
+pub mod noema_cmd;
 pub mod remote;
 pub mod server_cmd;
+pub mod workspace_cmd;
 
 pub const VERSION: &str = "0.2.0";
 
@@ -166,6 +169,15 @@ pub fn execute(cli: Cli) -> CliResult<Option<String>> {
             }
             Ok(Some(pretty))
         }
+        Command::Auth { action } => render_output(workspace_cmd::run_auth(action)?),
+        Command::Workspace { action } => render_output(workspace_cmd::run_workspace(action)?),
+        Command::Drive { action } => render_output(workspace_cmd::run_drive(action)?),
+        Command::Wiki { action } => render_output(workspace_cmd::run_wiki(action)?),
+        Command::Noema { action } => render_output(noema_cmd::run_noema(action)?),
+        Command::Ai { action } => render_output(workspace_cmd::run_ai(action)?),
+        Command::Chat { action } => render_output(workspace_cmd::run_chat(action)?),
+        Command::Collab { action } => render_output(workspace_cmd::run_collab(action)?),
+        Command::Admin { action } => render_output(workspace_cmd::run_admin(action)?),
     }
 }
 

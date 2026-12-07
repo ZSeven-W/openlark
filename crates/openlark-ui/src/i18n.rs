@@ -527,6 +527,9 @@ const CATALOG: &[TranslationEntry] = &[
     TranslationEntry { key: "noema.forget", zh_cn: "遗忘归档", en_us: "Forget" },
     TranslationEntry { key: "noema.recall_run", zh_cn: "执行融合召回", en_us: "Run Recall" },
     TranslationEntry { key: "noema.save_to_memory", zh_cn: "存入 Noema 记忆", en_us: "Save to Noema" },
+    TranslationEntry { key: "wiki.llm_health_label", zh_cn: "LLM-Wiki 知识健康度", en_us: "LLM-Wiki Health" },
+    TranslationEntry { key: "wiki.llm_healthy", zh_cn: "健康 · 0 断链", en_us: "Healthy · 0 broken" },
+    TranslationEntry { key: "wiki.llm_reverse_hint", zh_cn: "CLI 代码倒推：openlark wiki reverse <repo> --push", en_us: "CLI Reverse: openlark wiki reverse <repo> --push" },
 ];
 
 /// Look up a localized UI string by key. Falls back to `key` if unknown.

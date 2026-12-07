@@ -8,6 +8,10 @@ license.workspace = true
 name = "openlark"
 path = "src/main.rs"
 
+[features]
+default = []
+noema = ["openlark-core/noema", "openlark-server/noema"]
+
 [dependencies]
 axum.workspace = true
 clap.workspace = true

@@ -1,6 +1,7 @@
 use jian_kit::prelude::*;
 use jian_ui::prelude::*;
 
+use openlark_core::llm_wiki::LlmWiki;
 use openlark_core::noema::{
     fusion_recall, NoemaMemoryKind, NoemaMemoryRecord, NoemaMemoryStatus, NoemaPageIndex,
     NoemaReviewAction, NoemaScope, NoemaSensitivity, NoemaWritePolicy,
@@ -1551,6 +1552,14 @@ fn render_pageindex_tab(
     entity: Entity<OpenLarkAppView>,
     catalog: &NoemaPageIndex,
 ) -> Div {
+    let locale = view.admin_extras.locale;
+    let mut llm_wiki = LlmWiki::from_workspace_snapshot(
+        &view.snapshot.docs,
+        &view.snapshot.doc_contents,
+        &view.snapshot.noema,
+    );
+    let lint_report = llm_wiki.lint(None, Some(&view.snapshot.noema), "live");
+
     let e_toggle = entity.clone();
     let top_bar = h_flex()
         .w_full()
@@ -1596,28 +1605,91 @@ fn render_pageindex_tab(
             }),
         );
 
+    let health_badge = if lint_report.healthy {
+        tag_pill(
+            t(locale, "wiki.llm_healthy"),
+            theme.status_done_bg,
+            theme.status_done_fg,
+        )
+    } else {
+        tag_pill(
+            &format!("{} issues", lint_report.issues.len()),
+            theme.status_rev_bg,
+            theme.status_rev_fg,
+        )
+    };
+    let llm_health_strip = h_flex()
+        .id("wiki-llm-health-strip")
+        .w_full()
+        .px(12.0)
+        .py(8.0)
+        .gap(8.0)
+        .items_center()
+        .justify_between()
+        .flex_wrap()
+        .rounded(8.0)
+        .bg(theme.surface_subtle)
+        .border_1()
+        .border_color(theme.border_subtle)
+        .child(
+            h_flex()
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(icons::network(14.0, theme.memory_accent))
+                .child(
+                    text(format!(
+                        "{}: {} pages · {} [[links]] · KG {} nodes / {} edges",
+                        t(locale, "wiki.llm_health_label"),
+                        lint_report.total_pages,
+                        lint_report.total_links,
+                        llm_wiki.knowledge_graph.nodes.len(),
+                        llm_wiki.knowledge_graph.edges.len(),
+                    ))
+                    .size(12.0)
+                    .weight(600)
+                    .color(theme.kit.text_primary),
+                )
+                .child(health_badge),
+        )
+        .child(
+            text(t(locale, "wiki.llm_reverse_hint"))
+                .size(11.5)
+                .color(theme.kit.text_muted),
+        );
+
     if view.noema_show_index_md {
-        let md = catalog.to_markdown();
+        let md = format!(
+            "{}\n\n---\n\n{}\n\n---\n\n{}",
+            catalog.to_markdown(),
+            llm_wiki.schema_markdown.trim_end(),
+            llm_wiki.render_log_md().trim_end()
+        );
         let wrap_units = ((profile.viewport_width - if compact { 60.0 } else { 360.0 }) / 7.2)
             .floor()
             .clamp(30.0, 120.0) as usize;
-        return v_flex().w_full().gap(14.0).child(top_bar).child(
-            v_flex()
-                .id("noema-index-md-box")
-                .w_full()
-                .p(16.0)
-                .rounded(10.0)
-                .bg(theme.surface_subtle)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .child(wrapped_text(
-                    &md,
-                    wrap_units,
-                    12.5,
-                    theme.kit.text_primary,
-                    400,
-                )),
-        );
+        return v_flex()
+            .w_full()
+            .gap(14.0)
+            .child(top_bar)
+            .child(llm_health_strip)
+            .child(
+                v_flex()
+                    .id("noema-index-md-box")
+                    .w_full()
+                    .p(16.0)
+                    .rounded(10.0)
+                    .bg(theme.surface_subtle)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .child(wrapped_text(
+                        &md,
+                        wrap_units,
+                        12.5,
+                        theme.kit.text_primary,
+                        400,
+                    )),
+            );
     }
 
     let selected_title = view
@@ -1694,7 +1766,12 @@ fn render_pageindex_tab(
         );
     }
 
-    let mut out = v_flex().w_full().gap(14.0).child(top_bar).child(pages_grid);
+    let mut out = v_flex()
+        .w_full()
+        .gap(14.0)
+        .child(top_bar)
+        .child(llm_health_strip)
+        .child(pages_grid);
     if let Some(sel_page) = selected_title.and_then(|t| catalog.pages.iter().find(|p| p.title == t)) {
         let active_mems = view.snapshot.noema.active_memories();
         let page_mems: Vec<&NoemaMemoryRecord> = sel_page

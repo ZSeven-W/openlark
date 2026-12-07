@@ -4,6 +4,7 @@
 
 pub mod base_engine;
 pub mod formula;
+pub mod llm_wiki;
 pub mod model;
 pub mod noema;
 pub mod openpencil;

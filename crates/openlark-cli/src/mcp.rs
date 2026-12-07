@@ -17,6 +17,8 @@ use serde_json::{json, Value};
 
 use crate::design::{list_design_mcp_tools, try_dispatch_design_mcp_tool};
 use crate::error::CliResult;
+use crate::llm_wiki_cmd::{list_wiki_mcp_tools, try_dispatch_wiki_mcp_tool};
+use crate::noema_cmd::{list_noema_mcp_tools, try_dispatch_noema_mcp_tool};
 use crate::VERSION;
 
 pub const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -79,7 +81,7 @@ struct SessionStore {
     sessions: HashSet<String>,
 }
 
-/// Pure-Rust MCP JSON-RPC 2.0 server serving all 28 OpenLark local office & OpenPencil design tools.
+/// Pure-Rust MCP JSON-RPC 2.0 server serving all 39 OpenLark local office, OpenPencil design, Noema memory, and LLM-Wiki / Knowledge Graph tools.
 #[derive(Debug, Clone)]
 pub struct McpServer {
     version: String,
@@ -109,6 +111,8 @@ impl McpServer {
     pub fn tools(&self) -> Vec<Value> {
         let mut tools = list_local_tools();
         tools.extend(list_design_mcp_tools());
+        tools.extend(list_noema_mcp_tools());
+        tools.extend(list_wiki_mcp_tools());
         tools
     }
 
@@ -154,6 +158,8 @@ impl McpServer {
                     ));
                 }
                 let outcome = try_dispatch_design_mcp_tool(name, &args)
+                    .or_else(|| try_dispatch_noema_mcp_tool(name, &args))
+                    .or_else(|| try_dispatch_wiki_mcp_tool(name, &args))
                     .unwrap_or_else(|| dispatch_tool(name, &args));
                 match outcome {
                     Ok(val) => {
@@ -388,7 +394,7 @@ mod tests {
     #[test]
     fn mcp_handle_request_errors_and_sessions() {
         let srv = McpServer::new("");
-        assert_eq!(srv.tools().len(), 28);
+        assert_eq!(srv.tools().len(), 39);
 
         // Notification returns None
         assert!(srv

@@ -16,7 +16,7 @@ use jian_kit::ThemeMode;
 use jian_ui::{Color, CursorStyle, Entity, Modifiers, MouseButton, Point2D, WgpuWindowHost};
 use openlark_core::model::NavModule;
 use openlark_server::{build_router, AppState};
-use openlark_ui::OpenLarkAppView;
+use openlark_ui::{app_view::WikiTab, OpenLarkAppView};
 
 struct CliArgs {
     server: Option<String>,
@@ -32,6 +32,9 @@ struct CliArgs {
     doc_slash: bool,
     /// Screenshot aid: insert an OpenPencil block (`blank`, `card`, `mobile`, ...) into the doc.
     op_block: Option<String>,
+    wiki_tab: Option<WikiTab>,
+    wiki_space: Option<u64>,
+    doc_id: Option<u64>,
     screenshot: Option<PathBuf>,
 }
 
@@ -49,6 +52,9 @@ fn parse_args() -> CliArgs {
         doc_cover: false,
         doc_slash: false,
         op_block: None,
+        wiki_tab: None,
+        wiki_space: None,
+        doc_id: None,
         screenshot: None,
     };
     let mut args = std::env::args().skip(1);
@@ -74,6 +80,30 @@ fn parse_args() -> CliArgs {
             }
             "--op-block" => {
                 out.op_block = args.next();
+            }
+            "--wiki-tab" => {
+                if let Some(t) = args.next() {
+                    out.wiki_tab = match t.trim().to_ascii_lowercase().as_str() {
+                        "spaces" => Some(WikiTab::Spaces),
+                        "cortex" => Some(WikiTab::Cortex),
+                        "hippocampus" => Some(WikiTab::Hippocampus),
+                        "pageindex" | "page_index" | "page-index" => Some(WikiTab::PageIndex),
+                        "recall" | "audit" | "recall_audit" | "recall-audit" => {
+                            Some(WikiTab::RecallAudit)
+                        }
+                        _ => None,
+                    };
+                }
+            }
+            "--wiki-space" => {
+                if let Some(s) = args.next() {
+                    out.wiki_space = s.parse::<u64>().ok();
+                }
+            }
+            "--doc-id" => {
+                if let Some(s) = args.next() {
+                    out.doc_id = s.parse::<u64>().ok();
+                }
             }
             "--scale" => {
                 if let Some(s) = args.next() {
@@ -196,6 +226,16 @@ fn main() {
         host.update_entity(&view, |v, vcx| {
             v.titlebar_inset = if cli.immersive { 34.0 } else { 0.0 };
             v.switch_module(cli.module);
+            if let Some(did) = cli.doc_id {
+                v.open_doc(did, vcx);
+                v.switch_module(cli.module);
+            }
+            if let Some(tab) = cli.wiki_tab {
+                v.wiki_tab = tab;
+            }
+            if let Some(sid) = cli.wiki_space {
+                v.active_wiki_space_id = Some(sid);
+            }
             v.theme_mode = cli.theme;
             v.share_drawer_open = cli.share_open;
             if cli.doc_cover {
