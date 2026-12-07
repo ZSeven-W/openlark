@@ -148,7 +148,12 @@ fn doc_all_14_rich_blocks_slash_insertion_codecs_and_markdown_roundtrip() {
 
     let snap = cx.render_frame().expect("render doc with all 14 rich blocks");
     assert!(snap.bounds("doc-blocks-stack").is_some());
-    assert!(snap.bounds("doc-extras-bar").is_some());
+    assert!(snap.bounds("doc-extras-bar").is_none());
+    let more = snap.bounds("hdr-more-btn").unwrap();
+    assert!(cx.click(more.origin.x + 10.0, more.origin.y + 10.0));
+    let popup = cx.render_frame().unwrap();
+    assert!(popup.bounds("doc-btn-history").is_some());
+    assert_eq!(snap.bounds("doc-view"), popup.bounds("doc-view"));
 }
 
 #[test]

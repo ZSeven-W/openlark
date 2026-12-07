@@ -7,6 +7,10 @@ use jian_ui::prelude::*;
 
 use openlark_core::formula::recalculate_worksheet;
 use openlark_core::model::*;
+use openlark_core::noema::{
+    self, NoemaMemoryKind, NoemaMemoryPack, NoemaRememberRequest, NoemaReviewAction,
+    NoemaReviewOutcome, NoemaScope, NoemaSensitivity, NoemaSubmitOutcome, NoemaWritePolicy,
+};
 use openlark_core::rag::ask_workspace_local;
 use openlark_core::responsive::{compute_layout_profile, LayoutMode, LayoutProfile};
 use openlark_core::seed::default_snapshot;
@@ -17,6 +21,7 @@ use crate::block_editor::{
 };
 use crate::shell;
 use crate::theme::OpenLarkTheme;
+use crate::views::editor_menu::EditorMenu;
 
 actions!(
     openlark,
@@ -111,6 +116,16 @@ pub enum DriveFilter {
     Sheet,
     Base,
     Starred,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WikiTab {
+    #[default]
+    Spaces,
+    Cortex,
+    Hippocampus,
+    PageIndex,
+    RecallAudit,
 }
 
 #[derive(Debug, Clone)]
@@ -237,6 +252,16 @@ pub struct OpenLarkAppView {
     pub drive_shared_scope: bool,
     pub drive_grid_mode: bool,
     pub active_wiki_space_id: Option<u64>,
+    pub wiki_tab: WikiTab,
+    pub noema_kind_filter: Option<NoemaMemoryKind>,
+    pub noema_new_kind: NoemaMemoryKind,
+    pub noema_new_scope: NoemaScope,
+    pub noema_new_sensitivity: NoemaSensitivity,
+    pub noema_selected_page: Option<String>,
+    pub noema_show_index_md: bool,
+    pub noema_editing_candidate_id: Option<String>,
+    pub noema_last_recall: Option<NoemaMemoryPack>,
+    pub noema_status_banner: Option<(bool, String)>,
 
     pub titlebar_inset: f32,
     pub main_scroll_y: f32,
@@ -257,13 +282,14 @@ pub struct OpenLarkAppView {
     pub search_open: bool,
     pub create_dialog_open: bool,
     pub create_kind: String,
-    pub server_dialog_open: bool,
     pub template_dialog_open: bool,
     pub workspace_ai_open: bool,
     pub account_menu_open: bool,
     pub rename_doc_id: Option<u64>,
     pub wiki_create_open: bool,
     pub doc_comments_open: bool,
+    pub(crate) editor_menu: Option<EditorMenu>,
+    pub(crate) editor_menu_scroll_y: f32,
     pub doc_locked: bool,
     pub doc_mode: DocEditMode,
     pub doc_blocks: Vec<DocBlock>,
@@ -273,6 +299,7 @@ pub struct OpenLarkAppView {
     pub doc_title_caret: usize,
     pub slash_menu_block_id: Option<u64>,
     pub slash_menu_index: usize,
+    pub(crate) slash_menu_scroll_y: Option<f32>,
     pub block_menu_id: Option<u64>,
     pub doc_cover_idx: Option<usize>,
     pub doc_outline_open: bool,
@@ -314,6 +341,10 @@ pub struct OpenLarkAppView {
     pub doc_comment_input: Entity<InputState>,
     pub base_new_title_input: Entity<InputState>,
     pub new_workspace_input: Entity<InputState>,
+    pub noema_memory_input: Entity<InputState>,
+    pub noema_tags_input: Entity<InputState>,
+    pub noema_recall_input: Entity<InputState>,
+    pub noema_edit_input: Entity<InputState>,
     pub doc_editor: Entity<TextAreaState>,
     pub drive_tree: Entity<VirtualTreeState>,
     pub board_canvas: Entity<CanvasSurfaceState>,
@@ -415,6 +446,17 @@ impl OpenLarkAppView {
             app.new_entity(|_| InputState::new("").with_placeholder("输入新需求/任务标题…"));
         let new_workspace_input =
             app.new_entity(|_| InputState::new("").with_placeholder("输入新工作空间名称…"));
+        let noema_memory_input = app.new_entity(|_| {
+            InputState::new("")
+                .with_placeholder("记录一条团队决策、规范约束或架构事实（支持 #标签，自动拦截密钥）…")
+        });
+        let noema_tags_input =
+            app.new_entity(|_| InputState::new("").with_placeholder("标签（逗号分隔，如 CRDT, 同步）"));
+        let noema_recall_input = app.new_entity(|_| {
+            InputState::new("").with_placeholder("输入语义或关键词进行 3 路 RRF 召回测试…")
+        });
+        let noema_edit_input =
+            app.new_entity(|_| InputState::new("").with_placeholder("编辑待审核记忆内容…"));
         let doc_editor =
             app.new_entity(|_| TextAreaState::new(initial_doc_md.clone()).with_wrap_columns(64));
         let drive_tree = app.new_entity(|_| {
@@ -511,6 +553,16 @@ impl OpenLarkAppView {
                 drive_shared_scope: false,
                 drive_grid_mode: false,
                 active_wiki_space_id: first_wiki_id,
+                wiki_tab: WikiTab::Spaces,
+                noema_kind_filter: None,
+                noema_new_kind: NoemaMemoryKind::Decision,
+                noema_new_scope: NoemaScope::Project,
+                noema_new_sensitivity: NoemaSensitivity::Internal,
+                noema_selected_page: None,
+                noema_show_index_md: false,
+                noema_editing_candidate_id: None,
+                noema_last_recall: None,
+                noema_status_banner: None,
                 titlebar_inset: 0.0,
                 main_scroll_y: 0.0,
                 sidebar_scroll_y: 0.0,
@@ -529,13 +581,14 @@ impl OpenLarkAppView {
                 search_open: false,
                 create_dialog_open: false,
                 create_kind: "doc".to_string(),
-                server_dialog_open: false,
                 template_dialog_open: false,
                 workspace_ai_open: false,
                 account_menu_open: false,
                 rename_doc_id: None,
                 wiki_create_open: false,
                 doc_comments_open: false,
+                editor_menu: None,
+                editor_menu_scroll_y: 0.0,
                 doc_locked: false,
                 doc_mode: DocEditMode::Edit,
                 doc_blocks,
@@ -545,6 +598,7 @@ impl OpenLarkAppView {
                 doc_title_caret: initial_title_caret,
                 slash_menu_block_id: None,
                 slash_menu_index: 0,
+                slash_menu_scroll_y: None,
                 block_menu_id: None,
                 doc_cover_idx: None,
                 doc_outline_open: false,
@@ -584,6 +638,10 @@ impl OpenLarkAppView {
                 doc_comment_input,
                 base_new_title_input,
                 new_workspace_input,
+                noema_memory_input,
+                noema_tags_input,
+                noema_recall_input,
+                noema_edit_input,
                 doc_editor,
                 drive_tree,
                 board_canvas,
@@ -725,11 +783,17 @@ impl OpenLarkAppView {
     }
 
     pub fn dismiss_overlays(&mut self) {
+        self.cancel_design_drag();
+        if self.admin_extras.settings.take().is_some() {
+            return;
+        }
+        if self.editor_menu.take().is_some() {
+            return;
+        }
         self.home_new_menu_open = false;
         self.account_menu_open = false;
         self.search_open = false;
         self.create_dialog_open = false;
-        self.server_dialog_open = false;
         self.template_dialog_open = false;
         self.workspace_ai_open = false;
         self.rename_doc_id = None;
@@ -753,6 +817,8 @@ impl OpenLarkAppView {
     }
 
     pub fn switch_module(&mut self, module: NavModule) {
+        self.cancel_design_drag();
+        self.editor_menu = None;
         self.active_module = module;
         self.main_scroll_y = 0.0;
         self.home_new_menu_open = false;
@@ -832,6 +898,12 @@ impl OpenLarkAppView {
     }
 
     pub fn open_doc(&mut self, doc_id: u64, cx: &mut Context<Self>) {
+        self.cancel_design_drag();
+        if self.openpencil.embed_sync_pending {
+            // Don't drop an interrupted design drag when leaving the doc.
+            self.sync_doc_blocks_to_snapshot(cx);
+        }
+        self.editor_menu = None;
         let Some((kind, title)) = self
             .snapshot
             .docs
@@ -1211,6 +1283,9 @@ impl OpenLarkAppView {
 
     pub fn undo_active_module(&mut self, cx: &mut Context<Self>) {
         match self.active_module {
+            NavModule::Design => {
+                self.studio_undo(cx);
+            }
             NavModule::Doc => self.doc_undo(cx),
             NavModule::Sheet => self.sheet_undo(cx),
             NavModule::Base => self.base_undo(),
@@ -1222,6 +1297,9 @@ impl OpenLarkAppView {
 
     pub fn redo_active_module(&mut self, cx: &mut Context<Self>) {
         match self.active_module {
+            NavModule::Design => {
+                self.studio_redo(cx);
+            }
             NavModule::Doc => self.doc_redo(cx),
             NavModule::Sheet => self.sheet_redo(cx),
             NavModule::Base => self.base_redo(),
@@ -1233,6 +1311,7 @@ impl OpenLarkAppView {
 
     pub fn can_undo_active(&self) -> bool {
         match self.active_module {
+            NavModule::Design => !self.openpencil.undo_stack.is_empty(),
             NavModule::Doc => !self.doc_undo_stack.is_empty(),
             NavModule::Sheet => !self.sheet_undo_stack.is_empty(),
             NavModule::Base => !self.base_undo_stack.is_empty(),
@@ -1244,6 +1323,7 @@ impl OpenLarkAppView {
 
     pub fn can_redo_active(&self) -> bool {
         match self.active_module {
+            NavModule::Design => !self.openpencil.redo_stack.is_empty(),
             NavModule::Doc => !self.doc_redo_stack.is_empty(),
             NavModule::Sheet => !self.sheet_redo_stack.is_empty(),
             NavModule::Base => !self.base_redo_stack.is_empty(),
@@ -1271,6 +1351,7 @@ impl OpenLarkAppView {
     }
 
     pub fn sync_doc_blocks_to_snapshot(&mut self, cx: &mut Context<Self>) {
+        self.openpencil.embed_sync_pending = false;
         let md = serialize_blocks_to_markdown(&self.doc_blocks);
         let doc_id = self.active_doc_id;
         self.collab_markdown_shadow = md.clone();
@@ -1337,6 +1418,12 @@ impl OpenLarkAppView {
         win: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.editor_menu.is_some() {
+            if key == "escape" {
+                self.editor_menu = None;
+            }
+            return true;
+        }
         if self.doc_locked {
             return false;
         }
@@ -1475,6 +1562,12 @@ impl OpenLarkAppView {
         mut win: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.editor_menu.is_some() {
+            if key == "escape" {
+                self.editor_menu = None;
+            }
+            return true;
+        }
         if self.doc_locked {
             return false;
         }
@@ -1497,6 +1590,7 @@ impl OpenLarkAppView {
                 .unwrap_or("")
                 .to_string();
             let items = slash_menu_items(&query);
+            self.slash_menu_scroll_y = None;
             match key {
                 "arrowdown" => {
                     if !items.is_empty() {
@@ -1513,7 +1607,7 @@ impl OpenLarkAppView {
                 }
                 "enter" => {
                     if let Some(item) = items.get(self.slash_menu_index).or_else(|| items.first()) {
-                        self.apply_slash_command(block_id, item.kind, win, cx);
+                        self.apply_rich_slash_command(block_id, item.kind, win, cx);
                     } else {
                         self.slash_menu_block_id = None;
                     }
@@ -1524,6 +1618,19 @@ impl OpenLarkAppView {
                     return true;
                 }
                 _ => {}
+            }
+        }
+
+        // The design payload is serialized JSON. Text keystrokes belong in its
+        // inspector, and Enter starts a paragraph below the embedded object.
+        if self.doc_blocks[idx].kind == BlockKind::OpenPencil {
+            match key {
+                "enter" => {
+                    self.insert_block_after(Some(block_id), BlockKind::Paragraph, win, cx);
+                    return true;
+                }
+                "arrowup" | "arrowdown" | "escape" => {}
+                _ => return false,
             }
         }
 
@@ -1592,6 +1699,12 @@ impl OpenLarkAppView {
                     return true;
                 }
                 if idx > 0 {
+                    if self.doc_blocks[idx - 1].kind == BlockKind::OpenPencil
+                        && !self.doc_blocks[idx].text.is_empty()
+                    {
+                        self.focus_block(self.doc_blocks[idx - 1].id, win);
+                        return true;
+                    }
                     self.push_doc_undo();
                     let removed = self.doc_blocks.remove(idx);
                     let prev = &mut self.doc_blocks[idx - 1];
@@ -1702,6 +1815,7 @@ impl OpenLarkAppView {
                 && self.doc_blocks[idx].text.starts_with('/')
             {
                 self.slash_menu_block_id = Some(block_id);
+                self.slash_menu_scroll_y = None;
                 self.slash_menu_index = 0;
             } else if self.slash_menu_block_id == Some(block_id) {
                 self.slash_menu_block_id = None;
@@ -4325,6 +4439,255 @@ impl OpenLarkAppView {
         self.account_menu_open = false;
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_noema_memory(
+        &mut self,
+        text: &str,
+        kind: NoemaMemoryKind,
+        scope: NoemaScope,
+        sensitivity: NoemaSensitivity,
+        tags_raw: &str,
+        source_doc_id: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        let tags: Vec<String> = tags_raw
+            .split([',', '，', ' '])
+            .map(|s| s.trim().trim_start_matches('#').to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let source_doc_title = source_doc_id.and_then(|did| {
+            self.snapshot
+                .docs
+                .iter()
+                .find(|d| d.id == did)
+                .map(|d| d.title.clone())
+        });
+        let req = NoemaRememberRequest {
+            text: text.to_string(),
+            scope,
+            kind,
+            sensitivity,
+            tags,
+            entities: Vec::new(),
+            source_doc_id,
+            source_doc_title,
+            wiki_space_id: self.active_wiki_space_id,
+            confidence: 0.94,
+            importance: 0.78,
+        };
+        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+        if self.server_connected {
+            if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
+                let _ = client.noema_remember(&req);
+            }
+        }
+        let actor = self.snapshot.user.name.clone();
+        let outcome = noema::submit_candidate(&mut self.snapshot.noema, req, &actor, "刚刚");
+        match &outcome {
+            NoemaSubmitOutcome::Queued { .. } => {
+                self.noema_status_banner = Some((
+                    true,
+                    "已提交至 Noema 海马体审核队列（Hippocampus），审核通过后进入持久皮层库。".to_string(),
+                ));
+                self.push_toast("已进入海马体待审核队列", ToastKind::Info, cx);
+            }
+            NoemaSubmitOutcome::AutoAccepted { .. } => {
+                self.noema_status_banner = Some((
+                    true,
+                    "低敏记忆已按当前策略自动入库至 Noema 皮层（Cortex）。".to_string(),
+                ));
+                self.push_toast("已自动写入 Noema 皮层记忆", ToastKind::Success, cx);
+            }
+            NoemaSubmitOutcome::DuplicatePending { .. } => {
+                self.noema_status_banner = Some((
+                    false,
+                    "海马体队列中已存在高度相似的待审核记忆，已自动去重。".to_string(),
+                ));
+                self.push_toast("海马体队列已有相似记忆", ToastKind::Warning, cx);
+            }
+            NoemaSubmitOutcome::RejectedSecret => {
+                self.noema_status_banner = Some((
+                    false,
+                    "安全网关拦截：检测到密钥/凭据特征（Secret Gate），禁止写入记忆库。".to_string(),
+                ));
+                self.push_toast("安全网关拦截了疑似密钥内容", ToastKind::Error, cx);
+            }
+            NoemaSubmitOutcome::PolicyDenied { reason } => {
+                self.noema_status_banner = Some((false, reason.clone()));
+                self.push_toast(reason, ToastKind::Warning, cx);
+            }
+        }
+        if !matches!(outcome, NoemaSubmitOutcome::PolicyDenied { .. }) {
+            let mem_inp = self.noema_memory_input.clone();
+            let tag_inp = self.noema_tags_input.clone();
+            cx.update_entity(&mem_inp, |inp, icx| {
+                inp.set_value("");
+                icx.notify();
+            });
+            cx.update_entity(&tag_inp, |inp, icx| {
+                inp.set_value("");
+                icx.notify();
+            });
+        }
+    }
+
+    pub fn review_noema_candidate(
+        &mut self,
+        candidate_id: &str,
+        action: NoemaReviewAction,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+        if self.server_connected {
+            if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
+                let _ = client.noema_review(candidate_id, &action);
+            }
+        }
+        let actor = self.snapshot.user.name.clone();
+        match noema::review_decide(
+            &mut self.snapshot.noema,
+            candidate_id,
+            action,
+            &actor,
+            "刚刚",
+        ) {
+            Ok(NoemaReviewOutcome::Accepted { memory_id }) => {
+                self.noema_editing_candidate_id = None;
+                self.noema_status_banner = Some((
+                    true,
+                    format!("已通过审核并写入皮层记忆（{memory_id}），冲突旧记忆已自动归档。"),
+                ));
+                self.push_toast("记忆已入库至 Cortex", ToastKind::Success, cx);
+            }
+            Ok(NoemaReviewOutcome::Rejected) => {
+                self.noema_editing_candidate_id = None;
+                self.noema_status_banner =
+                    Some((true, "已拒绝该候选记忆并记录至无载荷审计日志。".to_string()));
+                self.push_toast("已拒绝候选记忆", ToastKind::Info, cx);
+            }
+            Ok(NoemaReviewOutcome::Edited) => {
+                self.noema_editing_candidate_id = None;
+                self.noema_status_banner =
+                    Some((true, "已更新候选记忆内容并重新提取实体索引。".to_string()));
+                self.push_toast("已保存候选记忆修改", ToastKind::Success, cx);
+            }
+            Ok(NoemaReviewOutcome::Merged { target_memory_id }) => {
+                self.noema_editing_candidate_id = None;
+                self.noema_status_banner = Some((
+                    true,
+                    format!("已将候选记忆合并至 {target_memory_id} 并更新关联实体。"),
+                ));
+                self.push_toast("已合并至既有记忆", ToastKind::Success, cx);
+            }
+            Err(err) => {
+                self.noema_status_banner = Some((false, err.clone()));
+                self.push_toast(&err, ToastKind::Error, cx);
+            }
+        }
+    }
+
+    pub fn forget_noema_memory(&mut self, memory_id: &str, hard: bool, cx: &mut Context<Self>) {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+        if self.server_connected {
+            if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
+                let _ = client.noema_forget(memory_id, hard);
+            }
+        }
+        let actor = self.snapshot.user.name.clone();
+        match noema::forget_memory(&mut self.snapshot.noema, memory_id, hard, &actor, "刚刚") {
+            Ok(_) => {
+                self.noema_status_banner = Some((
+                    true,
+                    format!("已将记忆 {memory_id} 移出活跃召回范围（Tombstoned）。"),
+                ));
+                self.push_toast("记忆已遗忘/归档", ToastKind::Info, cx);
+            }
+            Err(err) => {
+                self.noema_status_banner = Some((false, err.clone()));
+                self.push_toast(&err, ToastKind::Error, cx);
+            }
+        }
+    }
+
+    pub fn set_noema_write_policy(&mut self, policy: NoemaWritePolicy, cx: &mut Context<Self>) {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+        if self.server_connected {
+            if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
+                let _ = client.noema_set_policy(policy);
+            }
+        }
+        let actor = self.snapshot.user.name.clone();
+        noema::set_write_policy(&mut self.snapshot.noema, policy, &actor, "刚刚");
+        self.noema_status_banner = Some((
+            true,
+            format!("Noema 写入策略已切换为「{}」。", policy.label_zh()),
+        ));
+        self.push_toast("写入策略已更新", ToastKind::Success, cx);
+    }
+
+    pub fn distill_doc_to_noema(&mut self, doc_id: u64, cx: &mut Context<Self>) {
+        let Some(doc_title) = self
+            .snapshot
+            .docs
+            .iter()
+            .find(|d| d.id == doc_id)
+            .map(|d| d.title.clone())
+        else {
+            return;
+        };
+        let markdown = if self.active_module == NavModule::Doc && self.active_doc_id == doc_id {
+            serialize_blocks_to_markdown(&self.doc_blocks)
+        } else {
+            self.snapshot
+                .doc_contents
+                .iter()
+                .find(|c| c.doc_id == doc_id)
+                .map(|c| c.markdown.clone())
+                .unwrap_or_default()
+        };
+        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
+        if self.server_connected {
+            if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
+                let _ = client.noema_distill_doc(doc_id);
+            }
+        }
+        let actor = self.snapshot.user.name.clone();
+        let outcome = noema::distill_doc_to_candidates(
+            &mut self.snapshot.noema,
+            doc_id,
+            &doc_title,
+            &markdown,
+            self.active_wiki_space_id,
+            &actor,
+            "刚刚",
+        );
+        let msg = format!(
+            "《{}》沉淀完成：{} 条待审核，{} 条自动入库，跳过重复 {} 条。",
+            outcome.doc_title, outcome.queued, outcome.auto_accepted, outcome.duplicates_skipped
+        );
+        self.noema_status_banner = Some((true, msg.clone()));
+        self.push_toast(&msg, ToastKind::Success, cx);
+    }
+
+    pub fn distill_active_doc_to_noema(&mut self, cx: &mut Context<Self>) {
+        let doc_id = self.active_doc_id;
+        self.distill_doc_to_noema(doc_id, cx);
+    }
+
+    pub fn run_noema_recall(&mut self, query: &str, cx: &mut Context<Self>) {
+        let q = query.trim();
+        if q.is_empty() {
+            return;
+        }
+        let recall_inp = self.noema_recall_input.clone();
+        cx.update_entity(&recall_inp, |inp, icx| {
+            inp.set_value(q.to_string());
+            icx.notify();
+        });
+        let pack = noema::fusion_recall(&self.snapshot.noema, q, 1200, 8);
+        self.noema_last_recall = Some(pack);
+    }
+
     pub fn create_from_template(&mut self, name: &str, markdown: &str, cx: &mut Context<Self>) {
         #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
         if self.server_connected {
@@ -4605,7 +4968,7 @@ impl OpenLarkAppView {
                     Ok(remote) => {
                         self.snapshot = remote;
                         self.server_connected = true;
-                        self.server_dialog_open = false;
+                        self.close_connection_settings();
                         self.live_sync_status = "同步中...".to_string();
                         self.load_active_doc_blocks();
                         let md = self.collab_markdown_shadow.clone();
@@ -4639,7 +5002,7 @@ impl OpenLarkAppView {
                 Ok(bridge) => {
                     bridge.request_bootstrap();
                     self.wasm_http = Some(bridge);
-                    self.server_dialog_open = false;
+                    self.close_connection_settings();
                     self.live_sync_status = "连接中...".to_string();
                 }
                 Err(e) => {
@@ -4656,7 +5019,7 @@ impl OpenLarkAppView {
         )))]
         {
             let _ = cx;
-            self.server_dialog_open = false;
+            self.close_connection_settings();
         }
     }
 
@@ -4781,8 +5144,8 @@ impl OpenLarkAppView {
             all(target_arch = "wasm32", feature = "wasm-http")
         ))]
         {
-            let mut processed: u32 = 0;
-            let mut changed = false;
+            let mut processed: u32 = u32::from(self.poll_design_request(cx));
+            let mut changed = processed > 0;
 
             #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
             if let Some(http_events) = self.wasm_http.as_ref().map(|b| b.poll_events()) {
@@ -4794,7 +5157,7 @@ impl OpenLarkAppView {
                             if url == self.server_url.trim_end_matches('/') || self.server_url.trim().is_empty() {
                                 self.snapshot = snapshot;
                                 self.server_connected = true;
-                                self.server_dialog_open = false;
+                                self.close_connection_settings();
                                 self.live_sync_status = "同步中...".to_string();
                                 self.load_active_doc_blocks();
                                 let md = self.collab_markdown_shadow.clone();
@@ -5467,7 +5830,9 @@ impl Render for OpenLarkAppView {
         let e_m7 = entity.clone();
         let e_m8 = entity.clone();
 
-        let root_content = if self.active_module == NavModule::Slides && self.presenter_mode {
+        let root_content = if self.active_module == NavModule::Design {
+            shell::render_studio(self, profile, theme, entity.clone(), window, cx)
+        } else if self.active_module == NavModule::Slides && self.presenter_mode {
             crate::views::slides::render_slides_view(
                 self,
                 profile,
@@ -5613,6 +5978,19 @@ impl Render for OpenLarkAppView {
                 true
             })
             .child(root_content)
+            .when_some(
+                self.design_drag_overlay(window, entity.clone()),
+                |d, overlay| d.child(overlay),
+            )
+            .when_some(self.editor_menu, |d, menu| {
+                d.child(crate::views::editor_menu::render(
+                    self,
+                    menu,
+                    theme,
+                    entity.clone(),
+                    window,
+                ))
+            })
             .child(crate::views::overlays::render_overlays(
                 self,
                 profile,

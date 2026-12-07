@@ -270,6 +270,11 @@ fn openpencil_studio_pro_mode_and_doc_block_live_sync() {
         vcx.notify();
     });
 
+    // Selecting a layer reveals the inspector. A new design starts in canvas view.
+    let canvas_only = cx.render_frame().expect("studio before selection");
+    assert!(canvas_only.bounds("op-studio-right-rail").is_none());
+    let layer = canvas_only.bounds(("op-layer-row", 0usize)).unwrap();
+    assert!(cx.click(layer.origin.x + 68.0, layer.origin.y + 14.0));
     // Verify Pro Mode editor renders directly (no beginner/lobby/mode-switcher) across tabs
     for tab in [
         OpInspectorTab::Design,
@@ -316,6 +321,12 @@ fn headless_wgpu_scene_only_desktop_and_compact_render() {
         .render_scene()
         .expect("desktop doc with OpenPencil block scene_only render");
     assert!(!doc_scene.is_empty());
+    let more = desktop_host
+        .window()
+        .element_bounds(&ElementId::from("hdr-more-btn"))
+        .unwrap();
+    assert!(desktop_host.click(Point2D::new(more.origin.x + 12.0, more.origin.y + 12.0)));
+    desktop_host.render_scene().expect("show document actions");
     assert!(desktop_host
         .window()
         .element_bounds(&ElementId::from("doc-insert-openpencil-btn"))
@@ -327,7 +338,7 @@ fn headless_wgpu_scene_only_desktop_and_compact_render() {
 
     desktop_host.update_entity(&view, |v, vcx| {
         v.switch_module(NavModule::Design);
-        v.openpencil.harness_modal_open = true;
+        v.open_settings(openlark_ui::views::settings::SettingsPage::AiDesign, vcx);
         vcx.notify();
     });
     let (studio_scene, _) = desktop_host
@@ -344,7 +355,7 @@ fn headless_wgpu_scene_only_desktop_and_compact_render() {
         .is_some());
     assert!(desktop_host
         .window()
-        .element_bounds(&ElementId::from("op-builtin-harness-modal"))
+        .element_bounds(&ElementId::from("settings-ai-design"))
         .is_some());
 
     // 2. Compact Mobile / HarmonyOS (390x844): Doc block + Studio with collapsed drawers

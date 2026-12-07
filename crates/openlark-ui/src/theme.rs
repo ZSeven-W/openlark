@@ -7,10 +7,16 @@ pub struct OpenLarkTheme {
     pub kit: Theme,
     pub sidebar_bg: Color,
     pub canvas_bg: Color,
+    pub surface_card: Color,
+    pub surface_subtle: Color,
+    pub border_subtle: Color,
     pub hover_bg: Color,
     pub active_bg: Color,
     pub callout_bg: Color,
     pub callout_border: Color,
+    pub memory_accent: Color,
+    pub memory_soft: Color,
+    pub memory_border: Color,
     pub peer_1: Color,
     pub peer_2: Color,
     pub peer_3: Color,
@@ -38,9 +44,9 @@ impl OpenLarkTheme {
                 kit.accent_hover = Color::rgb_u8(15, 74, 209); // #0F4AD1
                 kit.background = Color::WHITE; // #FFFFFF canvas
                 kit.surface = Color::WHITE;
-                kit.surface_elevated = Color::rgb_u8(245, 246, 247); // #F5F6F7
-                kit.surface_hover = Color::rgb_u8(235, 236, 237); // #EBECED
-                kit.border = Color::rgb_u8(222, 224, 227); // #DEE0E3
+                kit.surface_elevated = Color::rgb_u8(247, 248, 250); // #F7F8FA
+                kit.surface_hover = Color::rgb_u8(236, 238, 242); // #ECEEF2
+                kit.border = Color::rgb_u8(224, 227, 232); // #E0E3E8
                 kit.border_strong = Color::rgb_u8(192, 196, 204);
                 kit.text_primary = Color::rgb_u8(31, 35, 41); // #1F2329
                 kit.text_secondary = Color::rgb_u8(100, 106, 115); // #646A73
@@ -53,12 +59,18 @@ impl OpenLarkTheme {
 
                 Self {
                     kit,
-                    sidebar_bg: Color::rgb_u8(245, 246, 247), // #F5F6F7
+                    sidebar_bg: Color::rgb_u8(247, 248, 250), // #F7F8FA
                     canvas_bg: Color::WHITE,
-                    hover_bg: Color::rgb_u8(235, 236, 237),
-                    active_bg: Color::rgb_u8(225, 234, 255), // #E1EAFF
-                    callout_bg: Color::rgb_u8(238, 244, 255), // #EEF4FF
-                    callout_border: Color::rgb_u8(199, 216, 255), // #C7D8FF
+                    surface_card: Color::WHITE,
+                    surface_subtle: Color::rgb_u8(247, 248, 250), // #F7F8FA
+                    border_subtle: Color::rgb_u8(236, 238, 242), // #ECEEF2
+                    hover_bg: Color::rgb_u8(236, 238, 242),
+                    active_bg: Color::rgb_u8(235, 242, 255), // #EBF2FF
+                    callout_bg: Color::rgb_u8(240, 245, 255), // #F0F5FF
+                    callout_border: Color::rgb_u8(206, 222, 255), // #CEDEFF
+                    memory_accent: Color::rgb_u8(99, 71, 245), // #6347F5
+                    memory_soft: Color::rgb_u8(242, 238, 255), // #F2EEFF
+                    memory_border: Color::rgb_u8(216, 204, 255), // #D8CCFF
                     peer_1,
                     peer_2,
                     peer_3,
@@ -73,29 +85,35 @@ impl OpenLarkTheme {
                 }
             }
             ThemeMode::Dark => {
-                let primary = Color::rgb_u8(51, 112, 255); // #3370FF
+                let primary = Color::rgb_u8(64, 128, 255); // #4080FF
                 kit.accent = primary;
-                kit.accent_hover = Color::rgb_u8(76, 125, 255);
-                kit.background = Color::rgb_u8(20, 22, 25); // #141619
-                kit.surface = Color::rgb_u8(35, 38, 42); // #23262A
-                kit.surface_elevated = Color::rgb_u8(26, 28, 31); // #1A1C1F
-                kit.surface_hover = Color::rgb_u8(42, 46, 49); // #2A2E31
-                kit.border = Color::rgb_u8(60, 64, 67); // #3C4043
-                kit.text_primary = Color::rgb_u8(232, 234, 237); // #E8EAED
-                kit.text_secondary = Color::rgb_u8(168, 173, 179); // #A8ADB3
-                kit.text_muted = Color::rgb_u8(111, 116, 121); // #6F7479
+                kit.accent_hover = Color::rgb_u8(92, 146, 255);
+                kit.background = Color::rgb_u8(19, 21, 25); // #131519
+                kit.surface = Color::rgb_u8(30, 33, 38); // #1E2126
+                kit.surface_elevated = Color::rgb_u8(26, 29, 34); // #1A1D22
+                kit.surface_hover = Color::rgb_u8(42, 46, 53); // #2A2E35
+                kit.border = Color::rgb_u8(54, 58, 66); // #363A42
+                kit.text_primary = Color::rgb_u8(234, 236, 240); // #EAECF0
+                kit.text_secondary = Color::rgb_u8(168, 174, 184); // #A8AEB8
+                kit.text_muted = Color::rgb_u8(112, 118, 128); // #707680
                 kit.radius_sm = 6.0;
                 kit.radius_md = 8.0;
                 kit.radius_lg = 10.0;
 
                 Self {
                     kit,
-                    sidebar_bg: Color::rgb_u8(26, 28, 31),
-                    canvas_bg: Color::rgb_u8(20, 22, 25),
-                    hover_bg: Color::rgb_u8(42, 46, 49),
-                    active_bg: Color::rgb_u8(29, 52, 97), // #1D3461
-                    callout_bg: Color::rgb_u8(29, 43, 71),
+                    sidebar_bg: Color::rgb_u8(23, 25, 29), // #17191D
+                    canvas_bg: Color::rgb_u8(19, 21, 25), // #131519
+                    surface_card: Color::rgb_u8(30, 33, 38), // #1E2126
+                    surface_subtle: Color::rgb_u8(26, 29, 34), // #1A1D22
+                    border_subtle: Color::rgb_u8(42, 45, 51), // #2A2D33
+                    hover_bg: Color::rgb_u8(42, 46, 53),
+                    active_bg: Color::rgb_u8(30, 49, 86), // #1E3156
+                    callout_bg: Color::rgb_u8(27, 41, 69),
                     callout_border: Color::rgb_u8(54, 84, 140),
+                    memory_accent: Color::rgb_u8(154, 130, 255), // #9A82FF
+                    memory_soft: Color::rgb_u8(38, 32, 68), // #262044
+                    memory_border: Color::rgb_u8(67, 55, 120), // #433778
                     peer_1,
                     peer_2,
                     peer_3,
@@ -113,10 +131,16 @@ impl OpenLarkTheme {
                 kit,
                 sidebar_bg: Color::rgb_u8(245, 246, 247),
                 canvas_bg: Color::WHITE,
+                surface_card: Color::WHITE,
+                surface_subtle: Color::rgb_u8(242, 244, 248),
+                border_subtle: Color::rgb_u8(216, 220, 228),
                 hover_bg: Color::rgb_u8(224, 228, 236),
                 active_bg: Color::rgb_u8(212, 226, 255),
                 callout_bg: Color::rgb_u8(232, 240, 255),
                 callout_border: kit.accent,
+                memory_accent: Color::rgb_u8(78, 52, 224),
+                memory_soft: Color::rgb_u8(236, 230, 255),
+                memory_border: Color::rgb_u8(140, 114, 240),
                 peer_1,
                 peer_2,
                 peer_3,
@@ -133,10 +157,16 @@ impl OpenLarkTheme {
                 kit,
                 sidebar_bg: Color::rgb_u8(12, 12, 16),
                 canvas_bg: Color::BLACK,
+                surface_card: Color::rgb_u8(18, 20, 24),
+                surface_subtle: Color::rgb_u8(22, 24, 30),
+                border_subtle: Color::rgb_u8(48, 52, 62),
                 hover_bg: Color::rgb_u8(36, 36, 48),
                 active_bg: Color::rgb_u8(26, 58, 122),
                 callout_bg: Color::rgb_u8(20, 32, 58),
                 callout_border: kit.accent,
+                memory_accent: Color::rgb_u8(178, 158, 255),
+                memory_soft: Color::rgb_u8(32, 24, 62),
+                memory_border: Color::rgb_u8(124, 102, 228),
                 peer_1,
                 peer_2,
                 peer_3,

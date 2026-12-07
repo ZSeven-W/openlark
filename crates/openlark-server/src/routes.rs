@@ -18,6 +18,10 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use openlark_core::formula::recalculate_worksheet;
 use openlark_core::model::*;
+use openlark_core::noema::{
+    self, NoemaPageIndex, NoemaPolicyUpdateRequest, NoemaRecallRequest, NoemaRememberRequest,
+    NoemaReviewAction,
+};
 use openlark_core::rag::ask_workspace_local;
 use openlark_ooxml::{
     blocks_to_html, build_docx, export_mindmap_to_xmind, export_slides_to_pptx,
@@ -306,6 +310,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/ai/tools", get(list_ai_tools))
         .route("/api/ai/tools/{name}", post(call_ai_tool))
         .route("/api/mcp", post(mcp_endpoint))
+        // Noema Memory & Knowledge Base
+        .route("/api/noema/state", get(noema_get_state))
+        .route("/api/noema/remember", post(noema_remember))
+        .route("/api/noema/review/{candidateId}", post(noema_review_decide))
+        .route("/api/noema/recall", post(noema_recall))
+        .route("/api/noema/catalog", get(noema_catalog))
+        .route("/api/noema/distill/{docId}", post(noema_distill_doc))
+        .route("/api/noema/forget/{memoryId}", post(noema_forget_memory))
+        .route("/api/noema/policy", put(noema_set_policy))
         .route("/api/backup/export", post(http_export_backup))
         .route("/api/backup/restore", post(http_restore_backup))
         // Enterprise IAM: OIDC, SAML 2.0, SCIM 2.0, WebAuthn, Directory Sync, SMTP Password Reset
@@ -6580,4 +6593,204 @@ async fn handle_ws_room(state: AppState, room: String, mut socket: WebSocket) {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Noema Memory & Knowledge Base API
+// ---------------------------------------------------------------------------
+
+async fn noema_get_state(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = require_auth(&state, &headers, "GET").await {
+        return r;
+    }
+    let guard = state.inner.read().await;
+    Json(&guard.snapshot.noema).into_response()
+}
+
+async fn noema_remember(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<NoemaRememberRequest>,
+) -> Response {
+    let ctx = match require_auth(&state, &headers, "POST").await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    #[cfg(feature = "noema")]
+    if let Some(bridge) = &state.noema_bridge {
+        let _ = bridge.sync_submit(&req);
+    }
+    let outcome = {
+        let mut guard = state.inner.write().await;
+        noema::submit_candidate(&mut guard.snapshot.noema, req, &ctx.user.name, "刚刚")
+    };
+    state.persist().await;
+    Json(outcome).into_response()
+}
+
+async fn noema_review_decide(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(candidate_id): AxumPath<String>,
+    Json(action): Json<NoemaReviewAction>,
+) -> Response {
+    let ctx = match require_auth(&state, &headers, "POST").await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    #[cfg(feature = "noema")]
+    if let Some(bridge) = &state.noema_bridge {
+        bridge.sync_review(&candidate_id, &action);
+    }
+    let res = {
+        let mut guard = state.inner.write().await;
+        noema::review_decide(
+            &mut guard.snapshot.noema,
+            &candidate_id,
+            action,
+            &ctx.user.name,
+            "刚刚",
+        )
+    };
+    match res {
+        Ok(outcome) => {
+            state.persist().await;
+            Json(outcome).into_response()
+        }
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+async fn noema_recall(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<NoemaRecallRequest>,
+) -> Response {
+    if let Err(r) = require_auth(&state, &headers, "POST").await {
+        return r;
+    }
+    let pack = {
+        let guard = state.inner.read().await;
+        noema::fusion_recall(&guard.snapshot.noema, &req.query, req.budget_tokens, req.limit)
+    };
+    Json(pack).into_response()
+}
+
+async fn noema_catalog(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = require_auth(&state, &headers, "GET").await {
+        return r;
+    }
+    let catalog = {
+        let guard = state.inner.read().await;
+        NoemaPageIndex::build(&guard.snapshot.noema.memories)
+    };
+    Json(catalog).into_response()
+}
+
+async fn noema_distill_doc(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(doc_id): AxumPath<u64>,
+) -> Response {
+    let ctx = match require_auth(&state, &headers, "POST").await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let outcome = {
+        let mut guard = state.inner.write().await;
+        let doc_title = guard
+            .snapshot
+            .docs
+            .iter()
+            .find(|d| d.id == doc_id)
+            .map(|d| d.title.clone());
+        let Some(title) = doc_title else {
+            return (StatusCode::NOT_FOUND, Json(json!({ "error": "doc not found" }))).into_response();
+        };
+        let markdown = guard
+            .snapshot
+            .doc_contents
+            .iter()
+            .find(|c| c.doc_id == doc_id)
+            .map(|c| c.markdown.clone())
+            .unwrap_or_default();
+        let wiki_space_id = guard.snapshot.wiki_spaces.first().map(|s| s.id);
+        noema::distill_doc_to_candidates(
+            &mut guard.snapshot.noema,
+            doc_id,
+            &title,
+            &markdown,
+            wiki_space_id,
+            &ctx.user.name,
+            "刚刚",
+        )
+    };
+    state.persist().await;
+    Json(outcome).into_response()
+}
+
+#[derive(Deserialize)]
+struct ForgetBody {
+    #[serde(default)]
+    hard: bool,
+}
+
+async fn noema_forget_memory(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(memory_id): AxumPath<String>,
+    Json(body): Json<ForgetBody>,
+) -> Response {
+    let ctx = match require_auth(&state, &headers, "POST").await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    #[cfg(feature = "noema")]
+    if let Some(bridge) = &state.noema_bridge {
+        bridge.sync_forget(&memory_id, body.hard);
+    }
+    let res = {
+        let mut guard = state.inner.write().await;
+        noema::forget_memory(
+            &mut guard.snapshot.noema,
+            &memory_id,
+            body.hard,
+            &ctx.user.name,
+            "刚刚",
+        )
+    };
+    match res {
+        Ok(mode) => {
+            state.persist().await;
+            Json(json!({ "memoryId": memory_id, "mode": mode })).into_response()
+        }
+        Err(err) => (StatusCode::NOT_FOUND, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+async fn noema_set_policy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<NoemaPolicyUpdateRequest>,
+) -> Response {
+    let ctx = match require_auth(&state, &headers, "PUT").await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    #[cfg(feature = "noema")]
+    if let Some(bridge) = &state.noema_bridge {
+        bridge.sync_policy(req.write_policy);
+    }
+    let updated = {
+        let mut guard = state.inner.write().await;
+        noema::set_write_policy(
+            &mut guard.snapshot.noema,
+            req.write_policy,
+            &ctx.user.name,
+            "刚刚",
+        );
+        guard.snapshot.noema.clone()
+    };
+    state.persist().await;
+    Json(updated).into_response()
 }

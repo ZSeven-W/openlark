@@ -624,6 +624,11 @@ impl Db {
                     created_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS noema_state (
+                    id INTEGER PRIMARY KEY,
+                    state_json TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS ai_turns (
                     id INTEGER PRIMARY KEY,
                     user_id INTEGER NOT NULL DEFAULT 1,
@@ -1230,6 +1235,14 @@ impl Db {
             .map_err(|e| e.to_string())?;
         }
 
+        let noema_json = serde_json::to_string(&snap.noema).map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO noema_state (id, state_json) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json",
+            params![noema_json],
+        )
+        .map_err(|e| e.to_string())?;
+
         tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -1580,6 +1593,17 @@ impl Db {
             }
         }
 
+        let noema = guard
+            .query_row(
+                "SELECT state_json FROM noema_state WHERE id = 1",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .and_then(|raw| serde_json::from_str::<openlark_core::noema::NoemaMemoryState>(&raw).ok())
+            .unwrap_or(defaults.noema);
+
         Ok(WorkspaceSnapshot {
             user,
             workspaces,
@@ -1597,6 +1621,7 @@ impl Db {
             boards,
             ai_turns,
             attachments,
+            noema,
         })
     }
 

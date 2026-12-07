@@ -6,6 +6,7 @@ use jian_ui::prelude::*;
 use openlark_core::responsive::LayoutProfile;
 
 use crate::app_view::OpenLarkAppView;
+use super::settings::{self, SettingsPage, SettingsState};
 use crate::i18n::{doc_kind_label, t, Locale};
 use crate::icons;
 use crate::text_wrap::{hex_color, wrapped_markdown, wrapped_text};
@@ -442,7 +443,7 @@ impl AccountSecurityState {
 #[derive(Debug, Clone, Default)]
 pub struct AdminAndI18nState {
     pub locale: Locale,
-    pub security_modal_open: bool,
+    pub settings: Option<SettingsState>,
     pub security_tab: AccountSecurityTab,
     pub auth_sub_tab: AuthSubTab,
     pub auth: AccountSecurityState,
@@ -452,7 +453,6 @@ pub struct AdminAndI18nState {
     pub upload_drawer_open: bool,
     pub upload_queue: DriveUploadQueueState,
     pub file_preview: FilePreviewState,
-    pub scroll_security_y: f32,
     pub scroll_upload_y: f32,
 }
 
@@ -464,7 +464,7 @@ impl AdminAndI18nState {
 
     /// Close all modals/drawers managed by `AdminAndI18nState`.
     pub fn dismiss_all(&mut self) {
-        self.security_modal_open = false;
+        self.settings = None;
         self.survey_modal_open = false;
         self.upload_drawer_open = false;
         self.file_preview.open = false;
@@ -842,7 +842,7 @@ pub fn render_overlays(
     profile: LayoutProfile,
     theme: OpenLarkTheme,
     entity: Entity<OpenLarkAppView>,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<OpenLarkAppView>,
 ) -> Div {
     let locale = view.admin_extras.locale;
@@ -1203,118 +1203,6 @@ pub fn render_overlays(
         });
     });
 
-    // 3. Rust Server Connection Dialog
-    let e_srv_dismiss = entity.clone();
-    let e_srv_cancel = entity.clone();
-    let e_srv_connect = entity.clone();
-    let e_srv_enter = entity.clone();
-    let srv_state = view.server_url_input.clone();
-    let srv_state_enter = view.server_url_input.clone();
-
-    let server_dialog = Dialog::new(
-        "server-conn-dialog",
-        view.server_dialog_open,
-        t(locale, "overlay.server_title"),
-    )
-    .size(dialog_w, 250.0)
-    .theme(theme.kit)
-    .body(
-        v_flex()
-            .w_full()
-            .gap(10.0)
-            .child(
-                text("openlark-server URL:")
-                    .size(12.0)
-                    .color(theme.kit.text_secondary),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .on_key_down(move |ev, _, app| {
-                        if ev.keystroke.key == "enter" {
-                            let url = srv_state_enter.read(app).value().to_string();
-                            e_srv_enter.update(app, |this, tcx| {
-                                this.connect_server(&url, tcx);
-                                tcx.notify();
-                            });
-                            true
-                        } else if ev.keystroke.key == "escape" {
-                            e_srv_enter.update(app, |this, tcx| {
-                                this.server_dialog_open = false;
-                                tcx.notify();
-                            });
-                            true
-                        } else {
-                            false
-                        }
-                    })
-                    .child(Input::new("srv-url-input", srv_state.clone()).theme(theme.kit)),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        text(format!(
-                            "{} ({})",
-                            view.snapshot.user.name, view.snapshot.user.email
-                        ))
-                        .size(12.0)
-                        .color(theme.kit.text_muted),
-                    )
-                    .child(
-                        Badge::new(
-                            "srv-status-badge",
-                            if view.server_connected {
-                                t(locale, "common.connected")
-                            } else {
-                                t(locale, "common.local_mode")
-                            },
-                        )
-                        .variant(if view.server_connected {
-                            BadgeVariant::Accent
-                        } else {
-                            BadgeVariant::Default
-                        })
-                        .theme(theme.kit),
-                    ),
-            ),
-    )
-    .footer(
-        h_flex()
-            .gap(8.0)
-            .child(
-                Button::new("srv-cancel", t(locale, "common.close"))
-                    .secondary()
-                    .theme(theme.kit)
-                    .on_click(move |_, app| {
-                        e_srv_cancel.update(app, |this, tcx| {
-                            this.server_dialog_open = false;
-                            tcx.notify();
-                        });
-                    }),
-            )
-            .child(
-                Button::new("srv-connect", t(locale, "overlay.server_connect"))
-                    .primary()
-                    .theme(theme.kit)
-                    .on_click(move |_, app| {
-                        let url = srv_state.read(app).value().to_string();
-                        e_srv_connect.update(app, |this, tcx| {
-                            this.connect_server(&url, tcx);
-                            tcx.notify();
-                        });
-                    }),
-            ),
-    )
-    .on_dismiss(move |_, app| {
-        e_srv_dismiss.update(app, |this, tcx| {
-            this.server_dialog_open = false;
-            tcx.notify();
-        });
-    });
-
     // 4. Template Library Dialog
     let e_tpl_dismiss = entity.clone();
     let e_tpl_close = entity.clone();
@@ -1522,8 +1410,7 @@ pub fn render_overlays(
     // 8. Account & Workspace Switcher Dialog
     let account_dialog = render_account_switcher_dialog(view, dialog_w, locale, theme, entity.clone());
 
-    // 9. Account Login & Security Settings Modal (Auth + MFA/TOTP + PAT + Sessions + Passkeys)
-    let security_modal = render_account_security_modal(view, profile, locale, theme, entity.clone());
+    let preferences = settings::render(view, profile, theme, entity.clone(), window, cx);
 
     // 10. Drive Rich File Preview Modal (Markdown/Text/Code/DOCX/XLSX/PPTX/PDF/Image/Audio/Video)
     let preview_modal = render_rich_file_preview_modal(view, profile, locale, theme, entity.clone());
@@ -1537,13 +1424,12 @@ pub fn render_overlays(
     div()
         .child(search_dialog)
         .child(create_dialog)
-        .child(server_dialog)
         .child(tpl_dialog)
         .child(ws_ai_dialog)
         .child(rename_dialog)
         .child(wiki_dialog)
         .child(account_dialog)
-        .child(security_modal)
+        .child(preferences)
         .child(preview_modal)
         .child(upload_drawer)
         .child(survey_modal)
@@ -1561,7 +1447,7 @@ fn render_account_switcher_dialog(
     let e_ws_create = entity.clone();
     let e_acc_theme = entity.clone();
     let e_acc_srv = entity.clone();
-    let e_acc_sec = entity.clone();
+    let e_acc_settings = entity.clone();
     let ws_inp = view.new_workspace_input.clone();
 
     let mut ws_list = v_flex().w_full().gap(6.0);
@@ -1658,14 +1544,14 @@ fn render_account_switcher_dialog(
                     .gap(8.0)
                     .flex_wrap()
                     .child(
-                        Button::new("acc-security-btn", t(locale, "overlay.open_security"))
+                        Button::new("acc-settings-btn", t(locale, "settings.title"))
                             .primary()
                             .size(ButtonSize::Sm)
                             .theme(theme.kit)
                             .on_click(move |_, app| {
-                                e_acc_sec.update(app, |this, tcx| {
+                                e_acc_settings.update(app, |this, tcx| {
                                     this.account_menu_open = false;
-                                    this.admin_extras.security_modal_open = true;
+                                    this.open_settings(SettingsPage::General, tcx);
                                     tcx.notify();
                                 });
                             }),
@@ -1690,7 +1576,7 @@ fn render_account_switcher_dialog(
                             .on_click(move |_, app| {
                                 e_acc_srv.update(app, |this, tcx| {
                                     this.account_menu_open = false;
-                                    this.server_dialog_open = true;
+                                    this.open_settings(SettingsPage::Connection, tcx);
                                     tcx.notify();
                                 });
                             }),
@@ -1716,21 +1602,14 @@ fn render_account_switcher_dialog(
     })
 }
 
-fn render_account_security_modal(
+pub(super) fn security_content(
     view: &OpenLarkAppView,
-    profile: LayoutProfile,
     locale: Locale,
     theme: OpenLarkTheme,
     entity: Entity<OpenLarkAppView>,
-) -> Dialog {
-    let modal_w = (profile.viewport_width - 32.0).clamp(320.0, 720.0);
-    let modal_h = (profile.viewport_height - 48.0).clamp(380.0, 560.0);
+) -> Div {
     let extras = &view.admin_extras;
     let auth = &extras.auth;
-    let e_dismiss = entity.clone();
-    let e_close = entity.clone();
-    let e_scroll = entity.clone();
-
     let mut tab_bar = h_flex().w_full().gap(6.0).flex_wrap();
     for (ti, tab) in AccountSecurityTab::ALL.iter().copied().enumerate() {
         let active = extras.security_tab == tab;
@@ -1757,7 +1636,7 @@ fn render_account_security_modal(
                 .on_click(move |_, _, app| {
                     e_tab.update(app, |this, tcx| {
                         this.admin_extras.security_tab = tab;
-                        this.admin_extras.scroll_security_y = 0.0;
+                        if let Some(s)=&mut this.admin_extras.settings { s.scroll_y=0.0; }
                         tcx.notify();
                     });
                 })
@@ -1782,51 +1661,9 @@ fn render_account_security_modal(
         AccountSecurityTab::Passkeys => render_passkeys_tab_body(auth, locale, theme, entity.clone()),
     };
 
-    Dialog::new(
-        "account-security-modal",
-        extras.security_modal_open,
-        t(locale, "sec.modal_title"),
-    )
-    .size(modal_w, modal_h)
-    .theme(theme.kit)
-    .body(
-        v_flex()
-            .size_full()
-            .gap(10.0)
-            .child(tab_bar)
-            .child(div().w_full().h(1.0).bg(theme.kit.border))
-            .child(
-                div().w_full().flex_1().min_h(0.0).child(
-                    VScroll::new("sec-modal-scroll", extras.scroll_security_y, tab_body)
-                        .theme(theme.kit)
-                        .on_scroll(move |dy, max_s, _, app| {
-                            e_scroll.update(app, |this, tcx| {
-                                this.admin_extras.scroll_security_y =
-                                    (this.admin_extras.scroll_security_y - dy)
-                                        .clamp(0.0, max_s.max(0.0));
-                                tcx.notify();
-                            });
-                        }),
-                ),
-            ),
-    )
-    .footer(
-        Button::new("sec-modal-close", t(locale, "common.close"))
-            .secondary()
-            .theme(theme.kit)
-            .on_click(move |_, app| {
-                e_close.update(app, |this, tcx| {
-                    this.admin_extras.security_modal_open = false;
-                    tcx.notify();
-                });
-            }),
-    )
-    .on_dismiss(move |_, app| {
-        e_dismiss.update(app, |this, tcx| {
-            this.admin_extras.security_modal_open = false;
-            tcx.notify();
-        });
-    })
+    v_flex().id("account-security-modal").w_full().gap(14.0)
+        .child(tab_bar)
+        .child(tab_body)
 }
 
 fn render_auth_tab_body(
@@ -3581,15 +3418,24 @@ fn render_workspace_ai_dialog(
             continue;
         }
 
+        let e_save_ws = entity.clone();
+        let save_body_ws = turn
+            .content
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(" ");
+
         let mut card = v_flex()
             .id(("ws-ai-turn", idx))
             .w_full()
             .p(14.0)
             .gap(8.0)
             .rounded(12.0)
-            .bg(theme.sidebar_bg)
+            .bg(theme.surface_subtle)
             .border_1()
-            .border_color(theme.kit.border)
+            .border_color(theme.border_subtle)
             .child(
                 h_flex()
                     .w_full()
@@ -3617,9 +3463,52 @@ fn render_workspace_ai_dialog(
                             ),
                     )
                     .child(
-                        text(turn.created_at.clone())
-                            .size(10.5)
-                            .color(theme.kit.text_muted),
+                        h_flex()
+                            .gap(6.0)
+                            .items_center()
+                            .when(idx > 0 && !save_body_ws.trim().is_empty(), |d| {
+                                d.child(
+                                    h_flex()
+                                        .id(("ws-ai-save-noema", idx))
+                                        .h(20.0)
+                                        .px(7.0)
+                                        .gap(4.0)
+                                        .items_center()
+                                        .rounded(999.0)
+                                        .bg(theme.memory_soft)
+                                        .border_1()
+                                        .border_color(theme.memory_border)
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(theme.active_bg))
+                                        .on_click(move |_, _, app| {
+                                            let txt = save_body_ws.clone();
+                                            e_save_ws.update(app, |this, tcx| {
+                                                this.submit_noema_memory(
+                                                    &txt,
+                                                    openlark_core::noema::NoemaMemoryKind::Fact,
+                                                    openlark_core::noema::NoemaScope::Project,
+                                                    openlark_core::noema::NoemaSensitivity::Internal,
+                                                    "AI问答",
+                                                    None,
+                                                    tcx,
+                                                );
+                                                tcx.notify();
+                                            });
+                                        })
+                                        .child(icons::brain(10.5, theme.memory_accent))
+                                        .child(
+                                            text(t(locale, "noema.save_to_memory"))
+                                                .size(10.0)
+                                                .weight(600)
+                                                .color(theme.memory_accent),
+                                        ),
+                                )
+                            })
+                            .child(
+                                text(turn.created_at.clone())
+                                    .size(10.5)
+                                    .color(theme.kit.text_muted),
+                            ),
                     ),
             )
             .child(wrapped_markdown(
@@ -3632,6 +3521,7 @@ fn render_workspace_ai_dialog(
         if !turn.citations.is_empty() {
             let mut cites = h_flex().w_full().gap(6.0).flex_wrap().pt(2.0);
             for (ci, c) in turn.citations.iter().enumerate() {
+                let is_mem = c.source_type == "memory";
                 let e_cite = entity.clone();
                 let sid = c.source_id;
                 let kind = view
@@ -3649,22 +3539,44 @@ fn render_workspace_ai_dialog(
                         .gap(5.0)
                         .items_center()
                         .rounded(6.0)
-                        .bg(theme.canvas_bg)
+                        .bg(if is_mem {
+                            theme.memory_soft
+                        } else {
+                            theme.surface_card
+                        })
                         .border_1()
-                        .border_color(theme.kit.border)
+                        .border_color(if is_mem {
+                            theme.memory_border
+                        } else {
+                            theme.border_subtle
+                        })
                         .hover(|s| s.bg(theme.hover_bg).border_color(theme.kit.accent))
                         .cursor_pointer()
                         .on_click(move |_, _, app| {
                             e_cite.update(app, |this, tcx| {
-                                this.open_doc(sid, tcx);
+                                this.workspace_ai_open = false;
+                                if is_mem {
+                                    this.wiki_tab = crate::app_view::WikiTab::Cortex;
+                                    this.switch_module(openlark_core::model::NavModule::Wiki);
+                                } else {
+                                    this.open_doc(sid, tcx);
+                                }
                                 tcx.notify();
                             });
                         })
-                        .child(icons::file_kind(kind, 12.0))
+                        .child(if is_mem {
+                            icons::brain(12.0, theme.memory_accent)
+                        } else {
+                            icons::file_kind(kind, 12.0)
+                        })
                         .child(
                             text(c.title.clone())
                                 .size(11.5)
-                                .color(theme.kit.text_primary),
+                                .color(if is_mem {
+                                    theme.memory_accent
+                                } else {
+                                    theme.kit.text_primary
+                                }),
                         ),
                 );
             }
@@ -3807,13 +3719,13 @@ fn render_workspace_ai_dialog(
                                         .child(
                                             div()
                                                 .h(18.0)
-                                                .px(7.0)
+                                                .px(8.0)
                                                 .rounded(999.0)
                                                 .bg(theme.active_bg)
                                                 .items_center()
                                                 .justify_center()
                                                 .child(
-                                                    text("Rust RAG")
+                                                    text("Rust RAG + Noema")
                                                         .size(10.5)
                                                         .weight(600)
                                                         .color(theme.kit.accent),
@@ -3821,7 +3733,11 @@ fn render_workspace_ai_dialog(
                                         ),
                                 )
                                 .child(
-                                    text(format!("Indexed {indexed_count} workspace items"))
+                                    text(format!(
+                                        "Indexed {} workspace items · {} Noema memories",
+                                        indexed_count,
+                                        view.snapshot.noema.active_memory_count()
+                                    ))
                                         .size(11.5)
                                         .color(theme.kit.text_muted),
                                 ),

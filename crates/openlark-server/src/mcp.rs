@@ -7,6 +7,10 @@ use openlark_core::openpencil::{
     lint_op_document, render_op_to_svg, DesignAiGenerateRequest, OpCodeTarget, OpDocument,
     OpTemplateKind,
 };
+use openlark_core::noema::{
+    self, NoemaMemoryKind, NoemaPageIndex, NoemaRememberRequest, NoemaReviewAction, NoemaScope,
+    NoemaSensitivity,
+};
 use openlark_core::rag::ask_workspace_local;
 
 use crate::designs;
@@ -218,6 +222,68 @@ pub fn list_tools() -> Vec<Value> {
                     "template": { "type": "string" },
                     "page": { "type": "integer" }
                 },
+                "required": ["docId"]
+            }
+        }),
+        json!({
+            "name": "noema_remember",
+            "description": "Submit a candidate memory into OpenLark Noema Hippocampus/Cortex with secret-gate protection",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["preference", "decision", "constraint", "fact", "reference", "workflow", "warning", "error_fix"] },
+                    "scope": { "type": "string", "enum": ["user", "project", "team", "org"] },
+                    "sensitivity": { "type": "string", "enum": ["public", "internal", "confidential"] },
+                    "tags": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["text"]
+            }
+        }),
+        json!({
+            "name": "noema_recall",
+            "description": "Run 3-source RRF recall (BM25 + PageIndex + Multi-hop Graph) over Noema memories",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "budgetTokens": { "type": "integer" },
+                    "limit": { "type": "integer" }
+                },
+                "required": ["query"]
+            }
+        }),
+        json!({
+            "name": "noema_review_list",
+            "description": "List pending candidates waiting in the Noema Hippocampus review queue",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "noema_review_decide",
+            "description": "Accept, reject, edit, or merge a pending Noema Hippocampus candidate",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "candidateId": { "type": "string" },
+                    "action": { "type": "string", "enum": ["accept", "reject", "edit", "merge"] },
+                    "body": { "type": "string" },
+                    "targetMemoryId": { "type": "string" },
+                    "reason": { "type": "string" }
+                },
+                "required": ["candidateId", "action"]
+            }
+        }),
+        json!({
+            "name": "noema_catalog",
+            "description": "Return the Noema PageIndex LLM-Wiki catalog and index.md representation",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "noema_distill_doc",
+            "description": "Distill a Cloud Doc into structured Noema memory candidates",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "docId": { "type": "integer" } },
                 "required": ["docId"]
             }
         }),
@@ -713,6 +779,167 @@ pub async fn call_tool(state: &AppState, name: &str, args: &Value) -> Result<Val
                 "markdown": updated.markdown,
                 "block": fenced_block,
             }))
+        }
+        "noema_remember" => {
+            let text = args
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or((400, "missing text".into()))?;
+            let kind: NoemaMemoryKind = args
+                .get("kind")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or(NoemaMemoryKind::Fact);
+            let scope: NoemaScope = args
+                .get("scope")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or(NoemaScope::Project);
+            let sensitivity: NoemaSensitivity = args
+                .get("sensitivity")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or(NoemaSensitivity::Internal);
+            let tags: Vec<String> = args
+                .get("tags")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let req = NoemaRememberRequest {
+                text: text.to_string(),
+                scope,
+                kind,
+                sensitivity,
+                tags,
+                entities: Vec::new(),
+                source_doc_id: None,
+                source_doc_title: None,
+                wiki_space_id: None,
+                confidence: 0.92,
+                importance: 0.72,
+            };
+            let outcome = {
+                let mut guard = state.inner.write().await;
+                let actor = guard.snapshot.user.name.clone();
+                noema::submit_candidate(&mut guard.snapshot.noema, req, &actor, "刚刚")
+            };
+            state.persist().await;
+            Ok(json!(outcome))
+        }
+        "noema_recall" => {
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .ok_or((400, "missing query".into()))?;
+            let budget = args
+                .get("budgetTokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(1200) as usize;
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(8) as usize;
+            let pack = {
+                let guard = state.inner.read().await;
+                noema::fusion_recall(&guard.snapshot.noema, query, budget, limit)
+            };
+            Ok(json!(pack))
+        }
+        "noema_review_list" => {
+            let guard = state.inner.read().await;
+            let pending = guard.snapshot.noema.pending_candidates();
+            Ok(json!({ "candidates": pending }))
+        }
+        "noema_review_decide" => {
+            let cid = args
+                .get("candidateId")
+                .and_then(Value::as_str)
+                .ok_or((400, "missing candidateId".into()))?;
+            let action_str = args
+                .get("action")
+                .and_then(Value::as_str)
+                .ok_or((400, "missing action".into()))?;
+            let reason = args
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let action = match action_str {
+                "accept" => NoemaReviewAction::Accept,
+                "reject" => NoemaReviewAction::Reject { reason },
+                "edit" => {
+                    let body = args
+                        .get("body")
+                        .and_then(Value::as_str)
+                        .ok_or((400, "missing body".into()))?
+                        .to_string();
+                    NoemaReviewAction::Edit { body, reason }
+                }
+                "merge" => {
+                    let target_memory_id = args
+                        .get("targetMemoryId")
+                        .and_then(Value::as_str)
+                        .ok_or((400, "missing targetMemoryId".into()))?
+                        .to_string();
+                    NoemaReviewAction::Merge {
+                        target_memory_id,
+                        reason,
+                    }
+                }
+                other => return Err((400, format!("unknown review action: {other}"))),
+            };
+            let res = {
+                let mut guard = state.inner.write().await;
+                let actor = guard.snapshot.user.name.clone();
+                noema::review_decide(&mut guard.snapshot.noema, cid, action, &actor, "刚刚")
+            };
+            match res {
+                Ok(out) => {
+                    state.persist().await;
+                    Ok(json!(out))
+                }
+                Err(e) => Err((400, e)),
+            }
+        }
+        "noema_catalog" => {
+            let guard = state.inner.read().await;
+            let cat = NoemaPageIndex::build(&guard.snapshot.noema.memories);
+            Ok(json!({ "catalog": cat, "indexMarkdown": cat.to_markdown() }))
+        }
+        "noema_distill_doc" => {
+            let doc_id = args
+                .get("docId")
+                .and_then(Value::as_u64)
+                .ok_or((400, "missing docId".into()))?;
+            let outcome = {
+                let mut guard = state.inner.write().await;
+                let title = guard
+                    .snapshot
+                    .docs
+                    .iter()
+                    .find(|d| d.id == doc_id)
+                    .map(|d| d.title.clone())
+                    .ok_or((404, "doc not found".into()))?;
+                let md = guard
+                    .snapshot
+                    .doc_contents
+                    .iter()
+                    .find(|c| c.doc_id == doc_id)
+                    .map(|c| c.markdown.clone())
+                    .unwrap_or_default();
+                let ws_id = guard.snapshot.wiki_spaces.first().map(|s| s.id);
+                let actor = guard.snapshot.user.name.clone();
+                noema::distill_doc_to_candidates(
+                    &mut guard.snapshot.noema,
+                    doc_id,
+                    &title,
+                    &md,
+                    ws_id,
+                    &actor,
+                    "刚刚",
+                )
+            };
+            state.persist().await;
+            Ok(json!(outcome))
         }
         _ => Err((404, format!("unknown tool: {name}"))),
     }

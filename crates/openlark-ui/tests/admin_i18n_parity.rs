@@ -6,6 +6,7 @@ use openlark_ui::views::org::{
     AdminTab, ChannelKind, DirectorySyncProvider, DlpAction, DlpSeverity, OPENAPI_ENDPOINTS,
 };
 use openlark_ui::views::overlays::{AccountSecurityTab, AuthSubTab};
+use openlark_ui::views::settings::SettingsPage;
 use openlark_ui::views::survey::{SkipCondition, SurveyMode, SurveyQuestionType};
 use openlark_ui::OpenLarkAppView;
 
@@ -46,7 +47,7 @@ fn i18n_catalog_completeness_and_live_locale_switching() {
         assert!(!nav_short_label(Locale::EnUs, m).is_empty());
     }
 
-    // Live 1-click language switch in desktop sidebar and editor topbar
+    // Language is available from the desktop sidebar and editor overflow menu.
     let mut cx = TestAppContext::new(1280.0, 800.0);
     let view = OpenLarkAppView::spawn(&mut cx.app, None);
     cx.mount_root_view(&view);
@@ -62,13 +63,17 @@ fn i18n_catalog_completeness_and_live_locale_switching() {
     ));
     assert_eq!(view.read(&cx.app).admin_extras.locale, Locale::EnUs);
 
-    // Switch to Doc editor and toggle back via topbar language switcher
+    // Switch to Doc editor and toggle back from More.
     view.update(&mut cx.app, |v, vcx| {
         v.switch_module(NavModule::Doc);
         vcx.notify();
     });
     let snap_en_doc = cx.render_frame().expect("en-US doc render");
-    let hdr_lang = snap_en_doc
+    let more = snap_en_doc.bounds("hdr-more-btn").expect("editor menu");
+    assert!(cx.click(more.origin.x + 12.0, more.origin.y + 12.0));
+    let hdr_lang = cx
+        .render_frame()
+        .expect("open editor menu")
         .bounds("hdr-lang-btn")
         .expect("topbar language switcher button bounds");
     assert!(cx.click(
@@ -93,7 +98,15 @@ fn account_login_signup_sso_mfa_pat_sessions_passkeys_flows() {
         sec_btn.origin.x + sec_btn.size.x * 0.5,
         sec_btn.origin.y + sec_btn.size.y * 0.5,
     ));
-    assert!(view.read(&cx.app).admin_extras.security_modal_open);
+    assert_eq!(
+        view.read(&cx.app)
+            .admin_extras
+            .settings
+            .as_ref()
+            .unwrap()
+            .page,
+        SettingsPage::Account
+    );
 
     // Auth flows: Login validation, Login success, SignUp, SSO (OIDC/SAML/Passkey), Forgot Password, SignOut
     view.update(&mut cx.app, |v, vcx| {
@@ -642,7 +655,7 @@ fn headless_wgpu_scene_only_rendering_across_admin_survey_drive_and_locales() {
     for sec_tab in AccountSecurityTab::ALL {
         host.update_entity(&view, |v, vcx| {
             v.admin_extras.dismiss_all();
-            v.admin_extras.security_modal_open = true;
+            v.open_settings(SettingsPage::Account, vcx);
             v.admin_extras.security_tab = sec_tab;
             vcx.notify();
         });

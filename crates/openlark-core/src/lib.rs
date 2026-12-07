@@ -5,6 +5,7 @@
 pub mod base_engine;
 pub mod formula;
 pub mod model;
+pub mod noema;
 pub mod openpencil;
 pub mod rag;
 pub mod responsive;

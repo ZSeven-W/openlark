@@ -46,12 +46,13 @@ jobs:
       # Same manifest strip as Dockerfile / release-rust.yml: drop the UI crates
       # and every `jian-*` dependency (keeping `jian = []` in openlark-core so
       # `#[cfg(feature = "jian")]` triggers zero `unexpected_cfgs` warnings).
-      - name: Strip UI crates and jian dependencies
+      - name: Strip UI crates and sibling dependencies
         run: |
-          sed -i '/"crates\/openlark-ui"/d; /"crates\/openlark-desktop"/d; /"crates\/openlark-hosts"/d; /^jian-/d; /^openlark-ui =/d' Cargo.toml
-          sed -i 's/^jian = .*/jian = []/; /^jian-/d' crates/openlark-core/Cargo.toml
-          if grep -nE '^[[:space:]]*jian-|\.\./jian' Cargo.toml crates/openlark-core/Cargo.toml; then
-            echo "::error::jian-* references remain after strip" && exit 1
+          sed -i '/"crates\/openlark-ui"/d; /"crates\/openlark-desktop"/d; /"crates\/openlark-hosts"/d; /^jian-/d; /^openlark-ui =/d; /^noema-core =/d' Cargo.toml
+          sed -i 's/^jian = .*/jian = []/; s/^noema = .*/noema = []/; /^jian-/d; /^noema-core =/d' crates/openlark-core/Cargo.toml
+          sed -i 's/^noema = .*/noema = []/' crates/openlark-server/Cargo.toml
+          if grep -nE '^[[:space:]]*(jian-|noema-core)|\.\./(jian|noema)' Cargo.toml crates/openlark-core/Cargo.toml crates/openlark-server/Cargo.toml; then
+            echo "::error::sibling jian-*/noema-core references remain after strip" && exit 1
           fi
 
       - name: Test headless crates (collab, ooxml, server, cli)

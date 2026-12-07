@@ -86,6 +86,9 @@ pub fn ask_workspace_local(snapshot: &WorkspaceSnapshot, question: &str) -> Work
                     source_id,
                     title,
                     snippet: summarize_snippet(body, &terms),
+                    score: Some(combined),
+                    memory_id: None,
+                    explain: Vec::new(),
                 },
             });
         }
@@ -167,15 +170,55 @@ pub fn ask_workspace_local(snapshot: &WorkspaceSnapshot, question: &str) -> Work
     }
 
     hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-    hits.truncate(5);
+    hits.truncate(4);
 
-    let citations: Vec<AiCitation> = hits.into_iter().map(|h| h.citation).collect();
-    let answer = build_answer(snapshot, q, &citations);
+    let mut citations: Vec<AiCitation> = hits.into_iter().map(|h| h.citation).collect();
+    let noema_pack = crate::noema::fusion_recall(&snapshot.noema, q, 1200, 4);
+    for hit in &noema_pack.hits {
+        let mut explain = hit.sources.clone();
+        explain.extend(hit.explanation.iter().take(2).cloned());
+        citations.push(AiCitation {
+            source_type: "memory".to_string(),
+            source_id: hit.memory.source_doc_id.unwrap_or(0),
+            title: format!(
+                "[Noema · {}] {}",
+                hit.memory.kind.label_zh(),
+                hit.memory
+                    .source_doc_title
+                    .as_deref()
+                    .unwrap_or(hit.memory.entities.first().map(String::as_str).unwrap_or("长期记忆"))
+            ),
+            snippet: hit.memory.body.chars().take(120).collect(),
+            score: Some(hit.score),
+            memory_id: Some(hit.memory.id.clone()),
+            explain,
+        });
+    }
+
+    let mut answer = build_answer(snapshot, q, &citations);
+    if !noema_pack.hits.is_empty() && !answer.contains("Noema 记忆召回") {
+        let mut mem_lines = vec!["\n### Noema 记忆召回".to_string()];
+        for hit in &noema_pack.hits {
+            let src = if hit.sources.is_empty() {
+                "RRF".to_string()
+            } else {
+                hit.sources.join("+")
+            };
+            mem_lines.push(format!(
+                "- **[{} · {}]** {}（`{src}` · {:.3}）",
+                hit.memory.kind.label_zh(),
+                hit.memory.scope.label_zh(),
+                hit.memory.body,
+                hit.score
+            ));
+        }
+        answer.push_str(&mem_lines.join("\n"));
+    }
 
     WorkspaceAskResponse {
         answer,
         citations,
-        engine: "rust-local-rag-v2".to_string(),
+        engine: "rust-local-rag+noema-rrf".to_string(),
     }
 }
 

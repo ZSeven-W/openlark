@@ -953,10 +953,10 @@ pub fn render_drive_view(
     let is_wiki = view.active_module == NavModule::Wiki;
     let locale = view.admin_extras.locale;
     let compact = profile.mode == LayoutMode::Compact;
-    let pad = if compact { 16.0 } else { 28.0 };
+    let pad = if compact { 16.0 } else { 36.0 };
 
     if is_wiki {
-        return render_wiki_view(view, profile, theme, entity, window);
+        return super::wiki::render_wiki_view(view, profile, theme, entity, window);
     }
 
     let (extra_pl, extra_pr) =
@@ -1265,16 +1265,18 @@ pub fn render_drive_view(
         )
         .child(div().w_full().h(1.0).bg(theme.kit.border));
 
-    let mut content = v_flex()
+    let content = v_flex()
         .id("drive-scroll-inner")
         .w_full()
+        .max_w(1180.0)
         .px(pad)
-        .pt(view.titlebar_inset + 4.0)
+        .pt(view.titlebar_inset + 12.0)
         .pb(48.0)
-        .gap(16.0)
+        .gap(18.0)
         .child(header)
         .child(action_cards)
         .child(scope_bar);
+    let mut content = content;
 
     if let Some(fid) = view.active_drive_folder_id {
         let mut chain: Vec<(u64, String)> = Vec::new();
@@ -1466,20 +1468,35 @@ pub fn render_drive_view(
         for (idx, rf) in rich_files.iter().take(10).enumerate() {
             let rf_id = rf.id;
             let e_prev = entity.clone();
+            let (badge_bg, badge_fg) = match rf.format {
+                RichFileFormat::Docx | RichFileFormat::Markdown => {
+                    (theme.active_bg, theme.kit.accent)
+                }
+                RichFileFormat::Xlsx => (theme.status_done_bg, theme.status_done_fg),
+                RichFileFormat::Pptx | RichFileFormat::Pdf => {
+                    (theme.status_rev_bg, theme.status_rev_fg)
+                }
+                RichFileFormat::Code | RichFileFormat::Audio | RichFileFormat::Video => {
+                    (theme.memory_soft, theme.memory_accent)
+                }
+                RichFileFormat::Image | RichFileFormat::Text => {
+                    (theme.surface_subtle, theme.kit.text_secondary)
+                }
+            };
             rich_grid = rich_grid.child(
                 h_flex()
                     .id(("dr-rich-file", idx))
                     .when(compact, |d| d.w_full())
-                    .when(!compact, |d| d.w(232.0))
-                    .h(58.0)
-                    .px(10.0)
+                    .when(!compact, |d| d.w(224.0))
+                    .h(60.0)
+                    .px(12.0)
                     .gap(8.0)
                     .items_center()
                     .justify_between()
-                    .rounded(8.0)
-                    .bg(theme.sidebar_bg)
+                    .rounded(10.0)
+                    .bg(theme.surface_card)
                     .border_1()
-                    .border_color(theme.kit.border)
+                    .border_color(theme.border_subtle)
                     .hover(|s| s.bg(theme.hover_bg).border_color(theme.kit.accent))
                     .cursor_pointer()
                     .on_click(move |_, _, app| {
@@ -1506,9 +1523,18 @@ pub fn render_drive_view(
                             ),
                     )
                     .child(
-                        Badge::new(("dr-rich-fmt", idx), rf.format.badge())
-                            .variant(BadgeVariant::Accent)
-                            .theme(theme.kit),
+                        div()
+                            .px(8.0)
+                            .py(3.0)
+                            .flex_shrink_0()
+                            .rounded(999.0)
+                            .bg(badge_bg)
+                            .child(
+                                text(rf.format.badge())
+                                    .size(10.5)
+                                    .weight(700)
+                                    .color(badge_fg),
+                            ),
                     ),
             );
         }
@@ -1764,49 +1790,63 @@ pub fn render_drive_view(
         }
         content = content.child(grid);
     } else {
-        let mut table = v_flex().id("dr-file-table").w_full();
+        let action_col_w = if compact { 96.0 } else { 184.0 };
+        let mut table = v_flex()
+            .id("dr-file-table")
+            .w_full()
+            .rounded(10.0)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .bg(theme.surface_card)
+            .overflow_hidden();
         table = table
             .child(
                 h_flex()
                     .w_full()
-                    .h(36.0)
-                    .px(8.0)
+                    .h(38.0)
+                    .px(12.0)
                     .gap(10.0)
                     .items_center()
                     .justify_between()
+                    .bg(theme.surface_subtle)
                     .child(
-                        div().flex_1().child(
+                        div().flex_1().min_w(0.0).child(
                             text(t(locale, "drive.col.title"))
                                 .size(12.0)
+                                .weight(500)
                                 .color(theme.kit.text_muted),
                         ),
                     )
                     .when(!compact, |d| {
                         d.child(
-                            div().w(96.0).child(
+                            div().w(84.0).flex_shrink_0().child(
                                 text(t(locale, "drive.col.owner"))
                                     .size(12.0)
+                                    .weight(500)
                                     .color(theme.kit.text_muted),
                             ),
                         )
                         .child(
-                            div().w(96.0).child(
+                            div().w(92.0).flex_shrink_0().child(
                                 text(t(locale, "drive.col.updated"))
                                     .size(12.0)
+                                    .weight(500)
                                     .color(theme.kit.text_muted),
                             ),
                         )
                     })
                     .child(
-                        div().w(if compact { 128.0 } else { 292.0 }).child(
+                        div().w(action_col_w).flex_shrink_0().child(
                             text(t(locale, "drive.col.actions"))
                                 .size(12.0)
+                                .weight(500)
                                 .color(theme.kit.text_muted),
                         ),
                     ),
             )
-            .child(div().w_full().h(1.0).bg(theme.kit.border));
+            .child(div().w_full().h(1.0).bg(theme.border_subtle));
 
+        let last_file = files.len().saturating_sub(1);
         for (idx, doc) in files.iter().enumerate() {
             let did = doc.id;
             let dtitle = doc.title.clone();
@@ -1826,7 +1866,7 @@ pub fn render_drive_view(
                         .id(("dr-file-row", idx))
                         .w_full()
                         .h(52.0)
-                        .px(8.0)
+                        .px(12.0)
                         .gap(10.0)
                         .items_center()
                         .justify_between()
@@ -1835,6 +1875,7 @@ pub fn render_drive_view(
                             h_flex()
                                 .id(("dr-file-open", idx))
                                 .flex_1()
+                                .min_w(0.0)
                                 .gap(10.0)
                                 .items_center()
                                 .cursor_pointer()
@@ -1847,6 +1888,8 @@ pub fn render_drive_view(
                                 .child(icons::file_kind(&doc.kind, 18.0))
                                 .child(
                                     v_flex()
+                                        .flex_1()
+                                        .min_w(0.0)
                                         .gap(1.0)
                                         .child(
                                             text(doc.title.clone())
@@ -1863,14 +1906,14 @@ pub fn render_drive_view(
                         )
                         .when(!compact, |d| {
                             d.child(
-                                div().w(96.0).child(
+                                div().w(84.0).flex_shrink_0().child(
                                     text(doc.creator_name.clone())
                                         .size(12.5)
                                         .color(theme.kit.text_secondary),
                                 ),
                             )
                             .child(
-                                div().w(96.0).child(
+                                div().w(92.0).flex_shrink_0().child(
                                     text(doc.updated_at.clone())
                                         .size(12.5)
                                         .color(theme.kit.text_muted),
@@ -1879,27 +1922,32 @@ pub fn render_drive_view(
                         })
                         .child(
                             h_flex()
-                                .w(if compact { 128.0 } else { 292.0 })
-                                .gap(2.0)
+                                .w(action_col_w)
+                                .flex_shrink_0()
+                                .gap(3.0)
                                 .items_center()
-                                .child(icons::icon_button(
-                                    ("dr-star", idx),
-                                    icons::star(doc.starred, 15.0, theme.kit.text_muted),
-                                    26.0,
-                                    theme.hover_bg,
-                                    move |_, _, app| {
-                                        e_star.update(app, |this, tcx| {
-                                            this.toggle_star(did, tcx);
-                                            tcx.notify();
-                                        });
-                                    },
-                                ))
                                 .child(
-                                    Button::new(("dr-prev", idx), t(locale, "common.preview"))
-                                        .ghost()
-                                        .size(ButtonSize::Sm)
-                                        .theme(theme.kit)
-                                        .on_click(move |_, app| {
+                                    icons::icon_button(
+                                        ("dr-star", idx),
+                                        icons::star(doc.starred, 15.0, theme.kit.text_muted),
+                                        28.0,
+                                        theme.hover_bg,
+                                        move |_, _, app| {
+                                            e_star.update(app, |this, tcx| {
+                                                this.toggle_star(did, tcx);
+                                                tcx.notify();
+                                            });
+                                        },
+                                    )
+                                    .a11y_label("收藏"),
+                                )
+                                .child(
+                                    icons::icon_button(
+                                        ("dr-prev", idx),
+                                        icons::eye(15.0, theme.kit.accent),
+                                        28.0,
+                                        theme.hover_bg,
+                                        move |_, _, app| {
                                             let ttl = dtitle.clone();
                                             let kd = dkind.clone();
                                             e_prev.update(app, |this, tcx| {
@@ -1917,70 +1965,90 @@ pub fn render_drive_view(
                                                 );
                                                 tcx.notify();
                                             });
-                                        }),
+                                        },
+                                    )
+                                    .a11y_label(t(locale, "common.preview")),
                                 )
                                 .when(!compact, |d| {
                                     d.child(
-                                        Button::new(("dr-ren", idx), t(locale, "common.rename"))
-                                            .ghost()
-                                            .size(ButtonSize::Sm)
-                                            .theme(theme.kit)
-                                            .on_click(move |win, app| {
+                                        icons::icon_button(
+                                            ("dr-ren", idx),
+                                            icons::edit(14.5, theme.kit.text_muted),
+                                            28.0,
+                                            theme.hover_bg,
+                                            move |_, win, app| {
                                                 let fh = ren_focus.read(app).focus_handle().clone();
                                                 e_ren.update(app, |this, tcx| {
                                                     this.open_rename_dialog(did, tcx);
                                                     tcx.notify();
                                                 });
                                                 win.focus(&fh);
-                                            }),
+                                            },
+                                        )
+                                        .a11y_label(t(locale, "common.rename")),
                                     )
                                     .child(
-                                        Button::new(("dr-dup", idx), t(locale, "common.duplicate"))
-                                            .ghost()
-                                            .size(ButtonSize::Sm)
-                                            .theme(theme.kit)
-                                            .on_click(move |_, app| {
+                                        icons::icon_button(
+                                            ("dr-dup", idx),
+                                            icons::copy(14.5, theme.kit.text_muted),
+                                            28.0,
+                                            theme.hover_bg,
+                                            move |_, _, app| {
                                                 e_dup.update(app, |this, tcx| {
                                                     this.duplicate_doc(did, tcx);
                                                     tcx.notify();
                                                 });
-                                            }),
+                                            },
+                                        )
+                                        .a11y_label(t(locale, "common.duplicate")),
                                     )
                                     .child(
-                                        Button::new(("dr-share", idx), t(locale, "common.share"))
-                                            .ghost()
-                                            .size(ButtonSize::Sm)
-                                            .theme(theme.kit)
-                                            .on_click(move |_, app| {
+                                        icons::icon_button(
+                                            ("dr-share", idx),
+                                            icons::share(14.5, theme.kit.text_muted),
+                                            28.0,
+                                            theme.hover_bg,
+                                            move |_, _, app| {
                                                 e_share.update(app, |this, tcx| {
                                                     this.open_doc(did, tcx);
                                                     this.share_drawer_open = true;
                                                     tcx.notify();
                                                 });
-                                            }),
+                                            },
+                                        )
+                                        .a11y_label(t(locale, "common.share")),
                                     )
                                 })
                                 .child(
-                                    Button::new(("dr-del", idx), t(locale, "common.delete"))
-                                        .ghost()
-                                        .size(ButtonSize::Sm)
-                                        .theme(theme.kit)
-                                        .on_click(move |_, app| {
+                                    icons::icon_button(
+                                        ("dr-del", idx),
+                                        icons::trash(14.5, theme.kit.text_muted),
+                                        28.0,
+                                        theme.hover_bg,
+                                        move |_, _, app| {
                                             e_trash.update(app, |this, tcx| {
                                                 this.trash_doc(did, tcx);
                                                 tcx.notify();
                                             });
-                                        }),
+                                        },
+                                    )
+                                    .a11y_label(t(locale, "common.delete")),
                                 ),
                         ),
                 )
-                .child(div().w_full().h(1.0).bg(theme.kit.border));
+                .when(idx < last_file, |d| {
+                    d.child(div().w_full().h(1.0).bg(theme.border_subtle))
+                });
         }
         content = content.child(table);
     }
 
     div().size_full().child(
-        VScroll::new("drive-view", view.main_scroll_y, content)
+        VScroll::new(
+            "drive-view",
+            view.main_scroll_y,
+            h_flex().w_full().justify_center().child(content),
+        )
             .bg(theme.canvas_bg)
             .theme(theme.kit)
             .on_scroll(move |dy, max_s, _, app| {
@@ -1990,363 +2058,6 @@ pub fn render_drive_view(
                 });
             }),
     )
-}
-
-fn render_wiki_view(
-    view: &OpenLarkAppView,
-    profile: LayoutProfile,
-    theme: OpenLarkTheme,
-    entity: Entity<OpenLarkAppView>,
-    window: &Window,
-) -> Div {
-    let locale = view.admin_extras.locale;
-    let compact = profile.mode == LayoutMode::Compact;
-    let pad = if compact { 16.0 } else { 28.0 };
-    let (extra_pl, extra_pr) =
-        super::top_band_extra_insets(window, profile.mode != LayoutMode::Expanded, 110.0);
-    let e_new_wiki = entity.clone();
-    let e_new_page = entity.clone();
-    let e_scroll = entity.clone();
-    let wiki_name_focus = view.wiki_name_input.clone();
-
-    let active_space = view
-        .active_wiki_space_id
-        .and_then(|sid| view.snapshot.wiki_spaces.iter().find(|s| s.id == sid))
-        .or_else(|| view.snapshot.wiki_spaces.first());
-    let active_space_id = active_space.map(|s| s.id);
-    let active_space_name = active_space
-        .map(|s| s.name.clone())
-        .unwrap_or_else(|| t(locale, "wiki.title").to_string());
-    let active_space_desc = active_space
-        .map(|s| s.description.clone())
-        .unwrap_or_default();
-
-    let header = v_flex()
-        .w_full()
-        .child(
-            h_flex()
-                .w_full()
-                .pl(pad + extra_pl)
-                .pr(pad + extra_pr)
-                .pt(view.titlebar_inset + 14.0)
-                .pb(14.0)
-                .justify_between()
-                .items_center()
-                .gap(10.0)
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w(0.0)
-                        .gap(10.0)
-                        .items_center()
-                        .when_some(
-                            super::collapsed_sidebar_button(view, profile, theme, entity.clone()),
-                            |d, btn| d.child(btn),
-                        )
-                        .child(
-                            h_flex()
-                                .w(36.0)
-                                .h(36.0)
-                                .flex_shrink_0()
-                                .rounded(8.0)
-                                .bg(theme.callout_bg)
-                                .items_center()
-                                .justify_center()
-                                .child(icons::wiki(18.0, theme.kit.accent)),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w(0.0)
-                                .overflow_hidden()
-                                .gap(2.0)
-                                .child(
-                                    text(t(locale, "wiki.title"))
-                                        .size(18.0)
-                                        .weight(600)
-                                        .color(theme.kit.text_primary),
-                                )
-                                .child(
-                                    text(match locale {
-                                        Locale::ZhCn => format!(
-                                            "独立知识空间与结构化目录树 · 共 {} 个知识库",
-                                            view.snapshot.wiki_spaces.len()
-                                        ),
-                                        Locale::EnUs => format!(
-                                            "Structured knowledge spaces · {} spaces",
-                                            view.snapshot.wiki_spaces.len()
-                                        ),
-                                    })
-                                    .size(12.0)
-                                    .color(theme.kit.text_muted),
-                                ),
-                        ),
-                )
-                .child(
-                    Button::new("wiki-new-btn", t(locale, "wiki.new_space"))
-                        .primary()
-                        .size(ButtonSize::Sm)
-                        .theme(theme.kit)
-                        .on_click(move |win, app| {
-                            let fh = wiki_name_focus.read(app).focus_handle().clone();
-                            e_new_wiki.update(app, |this, tcx| {
-                                this.wiki_create_open = true;
-                                tcx.notify();
-                            });
-                            win.focus(&fh);
-                        }),
-                ),
-        )
-        .child(div().w_full().h(1.0).bg(theme.kit.border));
-
-    let mut spaces_grid = h_flex().w_full().gap(12.0).flex_wrap();
-    for (idx, sp) in view.snapshot.wiki_spaces.iter().enumerate() {
-        let active = active_space_id == Some(sp.id);
-        let sid = sp.id;
-        let e_sel = entity.clone();
-        spaces_grid = spaces_grid.child(
-            v_flex()
-                .id(("wiki-space-card", idx))
-                .when(compact, |d| d.w_full())
-                .when(!compact, |d| d.flex_1().min_w(240.0))
-                .p(16.0)
-                .gap(8.0)
-                .overflow_hidden()
-                .bg(if active {
-                    theme.callout_bg
-                } else {
-                    theme.canvas_bg
-                })
-                .border_1()
-                .border_color(if active {
-                    theme.kit.accent
-                } else {
-                    theme.kit.border
-                })
-                .rounded(10.0)
-                .when(!active, |d| {
-                    d.hover(|s| s.bg(theme.hover_bg).border_color(theme.kit.accent))
-                })
-                .cursor_pointer()
-                .on_click(move |_, _, app| {
-                    e_sel.update(app, |this, tcx| {
-                        this.active_wiki_space_id = Some(sid);
-                        tcx.notify();
-                    });
-                })
-                .child(
-                    h_flex()
-                        .w_full()
-                        .justify_between()
-                        .items_center()
-                        .gap(8.0)
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w(0.0)
-                                .overflow_hidden()
-                                .gap(8.0)
-                                .items_center()
-                                .child(icons::wiki(16.0, theme.kit.accent))
-                                .child(
-                                    text(sp.name.clone())
-                                        .size(15.0)
-                                        .weight(700)
-                                        .color(theme.kit.text_primary),
-                                ),
-                        )
-                        .when(active, |d| {
-                            d.child(
-                                Badge::new(("wiki-sp-active", idx), t(locale, "common.current"))
-                                    .variant(BadgeVariant::Accent)
-                                    .theme(theme.kit),
-                            )
-                        }),
-                )
-                .child(
-                    text(sp.description.clone())
-                        .size(12.5)
-                        .color(theme.kit.text_secondary),
-                )
-                .child(
-                    text(format!(
-                        "{} docs · {} members · {}",
-                        sp.doc_count, sp.member_count, sp.updated_at
-                    ))
-                    .size(11.5)
-                    .color(theme.kit.text_muted),
-                ),
-        );
-    }
-
-    let wiki_docs: Vec<_> = view
-        .snapshot
-        .docs
-        .iter()
-        .filter(|d| !d.trashed && d.kind != "folder")
-        .collect();
-
-    let space_section_hdr = h_flex()
-        .w_full()
-        .justify_between()
-        .items_center()
-        .flex_wrap()
-        .gap(8.0)
-        .child(
-            v_flex()
-                .gap(2.0)
-                .child(
-                    text(format!("{} ({})", active_space_name, wiki_docs.len()))
-                        .size(14.5)
-                        .weight(600)
-                        .color(theme.kit.text_primary),
-                )
-                .when(!active_space_desc.is_empty(), |d| {
-                    d.child(
-                        text(active_space_desc)
-                            .size(12.0)
-                            .color(theme.kit.text_muted),
-                    )
-                }),
-        )
-        .child(
-            Button::new("wiki-new-page-btn", t(locale, "wiki.new_page"))
-                .secondary()
-                .size(ButtonSize::Sm)
-                .theme(theme.kit)
-                .on_click(move |_, app| {
-                    e_new_page.update(app, |this, tcx| {
-                        this.create_new_item("未命名知识库页面", "doc", tcx);
-                        if let Some(sid) = this.active_wiki_space_id {
-                            if let Some(sp) = this
-                                .snapshot
-                                .wiki_spaces
-                                .iter_mut()
-                                .find(|s| s.id == sid)
-                            {
-                                sp.doc_count += 1;
-                                sp.updated_at = "刚刚".to_string();
-                            }
-                        }
-                        tcx.notify();
-                    });
-                }),
-        );
-
-    let mut docs_list = v_flex().w_full();
-    docs_list = docs_list.child(div().w_full().h(1.0).bg(theme.kit.border));
-    for (idx, doc) in wiki_docs.into_iter().enumerate() {
-        let did = doc.id;
-        let e_open = entity.clone();
-        let e_star = entity.clone();
-        let e_ren = entity.clone();
-        let ren_focus = view.rename_input.clone();
-        docs_list = docs_list
-            .child(
-                h_flex()
-                    .id(("wiki-doc-row", idx))
-                    .w_full()
-                    .h(48.0)
-                    .px(10.0)
-                    .gap(10.0)
-                    .justify_between()
-                    .items_center()
-                    .hover(|s| s.bg(theme.hover_bg))
-                    .child(
-                        h_flex()
-                            .id(("wiki-doc-open", idx))
-                            .flex_1()
-                            .gap(10.0)
-                            .items_center()
-                            .cursor_pointer()
-                            .on_click(move |_, _, app| {
-                                e_open.update(app, |this, tcx| {
-                                    this.open_doc(did, tcx);
-                                    tcx.notify();
-                                });
-                            })
-                            .child(icons::file_kind(&doc.kind, 18.0))
-                            .child(
-                                text(doc.title.clone())
-                                    .size(13.5)
-                                    .weight(500)
-                                    .color(theme.kit.text_primary),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(6.0)
-                            .items_center()
-                            .when(!compact, |d| {
-                                d.child(
-                                    text(format!("{} · {}", doc.location, doc.updated_at))
-                                        .size(12.0)
-                                        .color(theme.kit.text_muted),
-                                )
-                            })
-                            .child(icons::icon_button(
-                                ("wiki-doc-star", idx),
-                                icons::star(doc.starred, 14.0, theme.kit.text_muted),
-                                24.0,
-                                theme.hover_bg,
-                                move |_, _, app| {
-                                    e_star.update(app, |this, tcx| {
-                                        this.toggle_star(did, tcx);
-                                        tcx.notify();
-                                    });
-                                },
-                            ))
-                            .when(!compact, |d| {
-                                d.child(icons::icon_button(
-                                    ("wiki-doc-ren", idx),
-                                    icons::edit(13.0, theme.kit.text_muted),
-                                    24.0,
-                                    theme.hover_bg,
-                                    move |_, win, app| {
-                                        let fh = ren_focus.read(app).focus_handle().clone();
-                                        e_ren.update(app, |this, tcx| {
-                                            this.open_rename_dialog(did, tcx);
-                                            tcx.notify();
-                                        });
-                                        win.focus(&fh);
-                                    },
-                                ))
-                            }),
-                    ),
-            )
-            .child(div().w_full().h(1.0).bg(theme.kit.border));
-    }
-
-    v_flex()
-        .id("wiki-view")
-        .size_full()
-        .bg(theme.canvas_bg)
-        .overflow_hidden()
-        .child(header)
-        .child(
-            div().w_full().flex_1().min_h(0.0).child(
-                VScroll::new(
-                    "wiki-scroll-viewport",
-                    view.main_scroll_y,
-                    v_flex()
-                        .w_full()
-                        .px(pad)
-                        .py(20.0)
-                        .gap(18.0)
-                        .child(spaces_grid)
-                        .child(space_section_hdr)
-                        .child(docs_list),
-                )
-                .bg(theme.canvas_bg)
-                .theme(theme.kit)
-                .on_scroll(move |dy, max_s, _, app| {
-                    e_scroll.update(app, |this, tcx| {
-                        this.scroll_main_clamped(dy, max_s);
-                        tcx.notify();
-                    });
-                }),
-            ),
-        )
 }
 
 fn drive_card(
@@ -2362,25 +2073,25 @@ fn drive_card(
         .id(id)
         .when(compact, |d| d.w_full())
         .when(!compact, |d| d.flex_1().min_w(190.0))
-        .h(64.0)
-        .px(14.0)
-        .gap(10.0)
+        .h(70.0)
+        .px(16.0)
+        .gap(12.0)
         .items_center()
-        .rounded(8.0)
+        .rounded(10.0)
         .overflow_hidden()
-        .bg(theme.canvas_bg)
+        .bg(theme.surface_card)
         .border_1()
-        .border_color(theme.kit.border)
-        .hover(|s| s.bg(theme.hover_bg))
+        .border_color(theme.border_subtle)
+        .hover(|s| s.bg(theme.hover_bg).border_color(theme.kit.accent))
         .cursor_pointer()
         .on_click(move |_, win, app| on_press(win, app))
         .child(
             h_flex()
-                .w(32.0)
-                .h(32.0)
+                .w(36.0)
+                .h(36.0)
                 .flex_shrink_0()
-                .rounded(7.0)
-                .bg(theme.sidebar_bg)
+                .rounded(9.0)
+                .bg(theme.surface_subtle)
                 .items_center()
                 .justify_center()
                 .child(icon),
@@ -2394,7 +2105,7 @@ fn drive_card(
                 .child(
                     text(title)
                         .size(14.0)
-                        .weight(500)
+                        .weight(600)
                         .color(theme.kit.text_primary),
                 )
                 .child(text(desc).size(11.5).color(theme.kit.text_muted)),

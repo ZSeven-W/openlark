@@ -18,9 +18,10 @@ COPY crates/openlark-core crates/openlark-core
 COPY crates/openlark-server crates/openlark-server
 COPY crates/openlark-cli crates/openlark-cli
 
-RUN sed -i '/"crates\/openlark-ui"/d; /"crates\/openlark-desktop"/d; /"crates\/openlark-hosts"/d; /^jian-/d; /^openlark-ui =/d' Cargo.toml \
- && sed -i 's/^jian = .*/jian = []/; /^jian-/d' crates/openlark-core/Cargo.toml \
- && ! grep -nE '^[[:space:]]*jian-|\.\./jian' Cargo.toml crates/openlark-core/Cargo.toml \
+RUN sed -i '/"crates\/openlark-ui"/d; /"crates\/openlark-desktop"/d; /"crates\/openlark-hosts"/d; /^jian-/d; /^openlark-ui =/d; /^noema-core =/d' Cargo.toml \
+ && sed -i 's/^jian = .*/jian = []/; s/^noema = .*/noema = []/; /^jian-/d; /^noema-core =/d' crates/openlark-core/Cargo.toml \
+ && sed -i 's/^noema = .*/noema = []/' crates/openlark-server/Cargo.toml \
+ && ! grep -nE '^[[:space:]]*(jian-|noema-core)|\.\./(jian|noema)' Cargo.toml crates/openlark-core/Cargo.toml crates/openlark-server/Cargo.toml \
  && cargo build --release -p openlark-server -p openlark-cli
 
 FROM debian:bookworm-slim

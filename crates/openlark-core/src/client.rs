@@ -261,6 +261,61 @@ impl OpenLarkHttpClient {
     }
 
     // -----------------------------------------------------------------------
+    // Noema Memory & Knowledge Hub
+    // -----------------------------------------------------------------------
+
+    pub fn noema_state(&self) -> ClientResult<crate::noema::NoemaMemoryState> {
+        self.get_json("/api/noema/state")
+    }
+
+    pub fn noema_remember(
+        &self,
+        req: &crate::noema::NoemaRememberRequest,
+    ) -> ClientResult<crate::noema::NoemaSubmitOutcome> {
+        self.post_json("/api/noema/remember", req)
+    }
+
+    pub fn noema_review(
+        &self,
+        candidate_id: &str,
+        action: &crate::noema::NoemaReviewAction,
+    ) -> ClientResult<crate::noema::NoemaReviewOutcome> {
+        self.post_json(&format!("/api/noema/review/{candidate_id}"), action)
+    }
+
+    pub fn noema_recall(
+        &self,
+        req: &crate::noema::NoemaRecallRequest,
+    ) -> ClientResult<crate::noema::NoemaMemoryPack> {
+        self.post_json("/api/noema/recall", req)
+    }
+
+    pub fn noema_catalog(&self) -> ClientResult<crate::noema::NoemaPageIndex> {
+        self.get_json("/api/noema/catalog")
+    }
+
+    pub fn noema_distill_doc(&self, doc_id: u64) -> ClientResult<crate::noema::NoemaDistillOutcome> {
+        self.post_json(&format!("/api/noema/distill/{doc_id}"), &json!({}))
+    }
+
+    pub fn noema_forget(&self, memory_id: &str, hard: bool) -> ClientResult<Value> {
+        self.post_json(
+            &format!("/api/noema/forget/{memory_id}"),
+            &json!({ "hard": hard }),
+        )
+    }
+
+    pub fn noema_set_policy(
+        &self,
+        write_policy: crate::noema::NoemaWritePolicy,
+    ) -> ClientResult<crate::noema::NoemaMemoryState> {
+        self.put_json(
+            "/api/noema/policy",
+            &crate::noema::NoemaPolicyUpdateRequest { write_policy },
+        )
+    }
+
+    // -----------------------------------------------------------------------
     // Extended Auth & PAT
     // -----------------------------------------------------------------------
 

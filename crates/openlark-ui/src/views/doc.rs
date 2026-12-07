@@ -43,8 +43,7 @@ const COVER_PRESETS: [CoverPreset; 4] = [
     },
 ];
 
-/// Authentic OpenLark WYSIWYG Block Document Editor matching
-/// `apps/web/src/pages/doc-page.tsx` and `apps/web/src/editor/editor.tsx`.
+/// The page scrolls directly below the shell header. Block controls live in its gutter.
 pub fn render_doc_view(
     view: &OpenLarkAppView,
     profile: LayoutProfile,
@@ -69,37 +68,19 @@ pub fn render_doc_view(
         .unwrap_or_else(|| "未命名文档".to_string());
     let creator = meta.map(|m| m.creator_name.as_str()).unwrap_or("Kay");
     let updated_at = meta.map(|m| m.updated_at.as_str()).unwrap_or("刚刚");
-    let revision = content.map(|c| c.revision).unwrap_or(1);
     let comments = content.map(|c| c.comments.clone()).unwrap_or_default();
     let dark = matches!(
         theme.kit.mode,
         ThemeMode::Dark | ThemeMode::HighContrastDark
     );
 
-    let active_block = view
-        .active_block_id
-        .and_then(|aid| view.doc_blocks.iter().find(|b| b.id == aid));
-    let active_kind = active_block.map(|b| b.kind);
-    let active_callout = active_block
-        .filter(|b| b.kind == BlockKind::Callout)
-        .map(|b| (b.id, b.callout_tone));
-
-    let compact = profile.mode == LayoutMode::Compact;
-    let format_bar = render_format_bar(
-        view,
-        compact,
-        theme,
-        &title,
-        comments.len(),
-        active_kind,
-        active_callout,
-        entity.clone(),
-    );
-
-    let mut workspace_row = h_flex().w_full().flex_1().overflow_hidden();
+    let has_panel =
+        view.doc_comments_open || view.doc_extras.active_panel != doc_extras::DocSidePanel::None;
+    let overlay_panel = use_panel_sheet(view, profile);
+    let mut workspace_row = h_flex().w_full().flex_1().min_h(0.0).overflow_hidden();
 
     // Optional left Document Outline panel
-    if view.doc_outline_open && !compact {
+    if outline_visible(view, profile) {
         workspace_row = workspace_row
             .child(render_outline_panel(view, theme, entity.clone()))
             .child(div().w(1.0).h_full().bg(theme.kit.border));
@@ -115,7 +96,6 @@ pub fn render_doc_view(
         &title,
         creator,
         updated_at,
-        revision,
         window,
         entity.clone(),
     );
@@ -134,35 +114,36 @@ pub fn render_doc_view(
         ),
     );
 
-    // Optional right Comments side pane
-    if view.doc_comments_open {
-        workspace_row = workspace_row
-            .child(div().w(1.0).h_full().bg(theme.kit.border))
-            .child(render_comments_pane(view, theme, &comments, entity.clone()));
-    }
-
-    // Optional right Cloud Docs extras drawer (History/Diff, Track Changes, Backlinks, Offline Drafts)
-    if let Some(extra_pane) = doc_extras::render_doc_extra_side_panel(view, theme, entity.clone()) {
-        workspace_row = workspace_row
-            .child(div().w(1.0).h_full().bg(theme.kit.border))
-            .child(extra_pane);
-    }
-
-    let mut root = v_flex()
-        .id("doc-view")
-        .size_full()
-        .bg(theme.canvas_bg)
-        .child(format_bar)
-        .child(div().w_full().h(1.0).bg(theme.kit.border));
-
-    if !compact {
-        root = root
-            .child(doc_extras::render_doc_extras_toolbar(
-                view,
-                theme,
-                entity.clone(),
-            ))
-            .child(div().w_full().h(1.0).bg(theme.kit.border));
+    let mut root = v_flex().id("doc-view").size_full().bg(theme.canvas_bg);
+    if has_panel {
+        let pane = if view.doc_comments_open {
+            Some(render_comments_pane(view, theme, &comments, entity.clone()))
+        } else {
+            doc_extras::render_doc_extra_side_panel(view, theme, entity.clone())
+        };
+        if let Some(pane) = pane {
+            if overlay_panel {
+                let e = entity.clone();
+                root = root.child(
+                    Sheet::new("doc-panel-sheet", true, "")
+                        .side(SheetSide::Right)
+                        .extent(340.0_f32.min(profile.viewport_width))
+                        .theme(theme.kit)
+                        .content(pane)
+                        .on_dismiss(move |_, app| {
+                            e.update(app, |v, cx| {
+                                v.doc_comments_open = false;
+                                v.doc_extras.active_panel = doc_extras::DocSidePanel::None;
+                                cx.notify();
+                            });
+                        }),
+                );
+            } else {
+                workspace_row = workspace_row
+                    .child(div().w(1.0).h_full().bg(theme.kit.border))
+                    .child(pane);
+            }
+        }
     }
 
     if view.doc_extras.find_bar_open {
@@ -234,6 +215,29 @@ pub fn render_doc_view(
 
     root = root.child(workspace_row);
 
+    if view.slash_menu_block_id.is_some() || view.block_menu_id.is_some() {
+        let e = entity.clone();
+        let (width, height) = window.viewport_size();
+        root = root.child(
+            deferred(
+                div()
+                    .id("doc-menu-dismiss")
+                    .w(width)
+                    .h(height)
+                    .block_mouse()
+                    .on_click(move |_, _, app| {
+                        e.update(app, |v, cx| {
+                            v.slash_menu_block_id = None;
+                            v.block_menu_id = None;
+                            cx.notify();
+                        })
+                    }),
+            )
+            .with_priority(29)
+            .with_bounds(Rect::xywh(0.0, 0.0, width, height)),
+        );
+    }
+
     // Floating `/` Slash Command Menu anchored via deferred Portal (flips above near bottom)
     if let Some(slash_bid) = view.slash_menu_block_id {
         if let Some((block_idx, block)) = view
@@ -277,505 +281,32 @@ pub fn render_doc_view(
     root
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_format_bar(
-    view: &OpenLarkAppView,
-    compact: bool,
-    theme: OpenLarkTheme,
-    title: &str,
-    comment_count: usize,
-    active_kind: Option<BlockKind>,
-    active_callout: Option<(u64, CalloutTone)>,
-    entity: Entity<OpenLarkAppView>,
-) -> Div {
-    let e_outline = entity.clone();
-    let e_undo = entity.clone();
-    let e_redo = entity.clone();
-    let e_cover = entity.clone();
-    let e_cmt = entity.clone();
-    let e_ai = entity.clone();
-    let e_lock = entity.clone();
-    let e_save = entity.clone();
-    let title_for_ai = title.to_string();
-    let can_undo = view.can_undo_active() && !view.doc_locked;
-    let can_redo = view.can_redo_active() && !view.doc_locked;
-    let locked = view.doc_locked;
+fn outline_visible(view: &OpenLarkAppView, profile: LayoutProfile) -> bool {
+    view.doc_outline_open && profile.mode != LayoutMode::Compact
+}
 
-    let kind_pills: [(BlockKind, &str); 4] = [
-        (BlockKind::Paragraph, "正文"),
-        (BlockKind::Heading1, "H1"),
-        (BlockKind::Heading2, "H2"),
-        (BlockKind::Heading3, "H3"),
-    ];
+fn use_panel_sheet(view: &OpenLarkAppView, profile: LayoutProfile) -> bool {
+    let outline = if outline_visible(view, profile) {
+        221.0
+    } else {
+        0.0
+    };
+    crate::shell::workspace_width(view, profile) - outline < 680.0
+}
 
-    let mut left_group = h_flex().gap(4.0).items_center().flex_wrap();
-
-    if !compact {
-        left_group = left_group
-            .child(
-                h_flex()
-                    .id("doc-outline-toggle")
-                    .h(26.0)
-                    .px(7.0)
-                    .gap(5.0)
-                    .items_center()
-                    .rounded(5.0)
-                    .cursor_pointer()
-                    .when(view.doc_outline_open, |d| d.bg(theme.active_bg))
-                    .when(!view.doc_outline_open, |d| d.hover(|s| s.bg(theme.hover_bg)))
-                    .on_click(move |_, _, app| {
-                        e_outline.update(app, |this, tcx| {
-                            this.doc_outline_open = !this.doc_outline_open;
-                            tcx.notify();
-                        });
-                    })
-                    .child(icons::outline(
-                        14.0,
-                        if view.doc_outline_open {
-                            theme.kit.accent
-                        } else {
-                            theme.kit.text_secondary
-                        },
-                    ))
-                    .child(
-                        text("目录")
-                            .size(12.0)
-                            .weight(if view.doc_outline_open { 600 } else { 400 })
-                            .color(if view.doc_outline_open {
-                                theme.kit.accent
-                            } else {
-                                theme.kit.text_secondary
-                            }),
-                    ),
-            )
-            .child(div().w(1.0).h(16.0).mx(3.0).bg(theme.kit.border));
-    }
-
-    left_group = left_group
-        .child(
-            h_flex()
-                .id("doc-undo-btn")
-                .h(26.0)
-                .px(7.0)
-                .items_center()
-                .justify_center()
-                .rounded(5.0)
-                .cursor(if can_undo {
-                    CursorStyle::Pointer
-                } else {
-                    CursorStyle::NotAllowed
-                })
-                .opacity(if can_undo { 1.0 } else { 0.45 })
-                .hover(move |s| {
-                    if can_undo {
-                        s.bg(theme.hover_bg)
-                    } else {
-                        s
-                    }
-                })
-                .on_click(move |_, _, app| {
-                    e_undo.update(app, |this, tcx| {
-                        if !this.doc_locked {
-                            this.undo_active_module(tcx);
-                            tcx.notify();
-                        }
-                    });
-                })
-                .child(
-                    text("撤销")
-                        .size(12.0)
-                        .weight(500)
-                        .color(theme.kit.text_secondary),
-                ),
-        )
-        .child(
-            h_flex()
-                .id("doc-redo-btn")
-                .h(26.0)
-                .px(7.0)
-                .items_center()
-                .justify_center()
-                .rounded(5.0)
-                .cursor(if can_redo {
-                    CursorStyle::Pointer
-                } else {
-                    CursorStyle::NotAllowed
-                })
-                .opacity(if can_redo { 1.0 } else { 0.45 })
-                .hover(move |s| {
-                    if can_redo {
-                        s.bg(theme.hover_bg)
-                    } else {
-                        s
-                    }
-                })
-                .on_click(move |_, _, app| {
-                    e_redo.update(app, |this, tcx| {
-                        if !this.doc_locked {
-                            this.redo_active_module(tcx);
-                            tcx.notify();
-                        }
-                    });
-                })
-                .child(
-                    text("重做")
-                        .size(12.0)
-                        .weight(500)
-                        .color(theme.kit.text_secondary),
-                ),
-        )
-        .child(div().w(1.0).h(16.0).mx(3.0).bg(theme.kit.border));
-
-    for (idx, (kind, label)) in kind_pills.iter().enumerate() {
-        let is_active = active_kind == Some(*kind);
-        let k = *kind;
-        let target_id = view.active_block_id;
-        let e_k = entity.clone();
-        left_group = left_group.child(
-            h_flex()
-                .id(("doc-fmt-text", idx))
-                .h(26.0)
-                .px(7.0)
-                .items_center()
-                .justify_center()
-                .rounded(5.0)
-                .opacity(if locked { 0.45 } else { 1.0 })
-                .cursor(if locked {
-                    CursorStyle::NotAllowed
-                } else {
-                    CursorStyle::Pointer
-                })
-                .when(is_active, |d| d.bg(theme.active_bg))
-                .when(!is_active && !locked, |d| d.hover(|s| s.bg(theme.hover_bg)))
-                .on_click(move |_, win, app| {
-                    e_k.update(app, |this, tcx| {
-                        if this.doc_locked {
-                            return;
-                        }
-                        if let Some(bid) = target_id {
-                            this.convert_block_kind(bid, k, Some(win), tcx);
-                        } else {
-                            let last_id = this.doc_blocks.last().map(|b| b.id);
-                            this.insert_block_after(last_id, k, Some(win), tcx);
-                        }
-                        tcx.notify();
-                    });
-                })
-                .child(
-                    text(*label)
-                        .size(12.0)
-                        .weight(if is_active { 700 } else { 500 })
-                        .color(if is_active {
-                            theme.kit.accent
-                        } else {
-                            theme.kit.text_secondary
-                        }),
-                ),
-        );
-    }
-
-    left_group = left_group.child(div().w(1.0).h(16.0).mx(3.0).bg(theme.kit.border));
-
-    let icon_kinds = [
-        BlockKind::Todo,
-        BlockKind::Bullet,
-        BlockKind::Ordered,
-        BlockKind::Callout,
-        BlockKind::Quote,
-        BlockKind::Code,
-        BlockKind::Divider,
-    ];
-    for (idx, kind) in icon_kinds.iter().enumerate() {
-        let is_active = active_kind == Some(*kind);
-        let k = *kind;
-        let target_id = view.active_block_id;
-        let e_k = entity.clone();
-        let ic_color = if is_active {
-            theme.kit.accent
-        } else {
-            theme.kit.text_secondary
-        };
-        left_group = left_group.child(
-            h_flex()
-                .id(("doc-fmt-ic", idx))
-                .w(26.0)
-                .h(26.0)
-                .items_center()
-                .justify_center()
-                .rounded(5.0)
-                .opacity(if locked { 0.45 } else { 1.0 })
-                .cursor(if locked {
-                    CursorStyle::NotAllowed
-                } else {
-                    CursorStyle::Pointer
-                })
-                .when(is_active, |d| d.bg(theme.active_bg))
-                .when(!is_active && !locked, |d| d.hover(|s| s.bg(theme.hover_bg)))
-                .on_click(move |_, win, app| {
-                    e_k.update(app, |this, tcx| {
-                        if this.doc_locked {
-                            return;
-                        }
-                        if let Some(bid) = target_id {
-                            this.convert_block_kind(bid, k, Some(win), tcx);
-                        } else {
-                            let last_id = this.doc_blocks.last().map(|b| b.id);
-                            this.insert_block_after(last_id, k, Some(win), tcx);
-                        }
-                        tcx.notify();
-                    });
-                })
-                .child(block_kind_icon(k, 14.0, ic_color, theme)),
-        );
-    }
-
-    if let Some((bid, current_tone)) = active_callout {
-        left_group = left_group.child(div().w(1.0).h(16.0).mx(4.0).bg(theme.kit.border));
-        for (ti, tone) in CalloutTone::ALL.iter().enumerate() {
-            let t = *tone;
-            let e_tone = entity.clone();
-            let pal = t.palette(false);
-            let selected = t == current_tone;
-            left_group = left_group.child(
-                h_flex()
-                    .id(("doc-callout-tone", ti))
-                    .w(20.0)
-                    .h(20.0)
-                    .items_center()
-                    .justify_center()
-                    .rounded(999.0)
-                    .opacity(if locked { 0.45 } else { 1.0 })
-                    .cursor(if locked {
-                        CursorStyle::NotAllowed
-                    } else {
-                        CursorStyle::Pointer
-                    })
-                    .when(selected, |d| d.border_1().border_color(pal.accent))
-                    .on_click(move |_, _, app| {
-                        e_tone.update(app, |this, tcx| {
-                            if !this.doc_locked {
-                                this.set_callout_tone(bid, t, tcx);
-                                tcx.notify();
-                            }
-                        });
-                    })
-                    .child(div().w(12.0).h(12.0).rounded(999.0).bg(pal.accent)),
-            );
+fn canvas_width(view: &OpenLarkAppView, profile: LayoutProfile) -> f32 {
+    let mut w = crate::shell::workspace_width(view, profile);
+    if !use_panel_sheet(view, profile) {
+        if view.doc_comments_open {
+            w -= 301.0;
+        } else if view.doc_extras.active_panel != doc_extras::DocSidePanel::None {
+            w -= 321.0;
         }
     }
-
-    let e_insert_op = entity.clone();
-    left_group = left_group
-        .child(div().w(1.0).h(16.0).mx(3.0).bg(theme.kit.border))
-        .child(
-            h_flex()
-                .id("doc-insert-openpencil-btn")
-                .h(26.0)
-                .px(8.0)
-                .gap(5.0)
-                .items_center()
-                .rounded(5.0)
-                .border_1()
-                .border_color(theme.kit.border)
-                .opacity(if locked { 0.45 } else { 1.0 })
-                .cursor(if locked {
-                    CursorStyle::NotAllowed
-                } else {
-                    CursorStyle::Pointer
-                })
-                .when(!locked, |d| d.hover(|s| s.bg(theme.hover_bg)))
-                .on_click(move |_, _, app| {
-                    e_insert_op.update(app, |this, tcx| {
-                        if !this.doc_locked {
-                            this.insert_openpencil_block(
-                                Some(openlark_core::openpencil::OpTemplateKind::UiCard),
-                                true,
-                                tcx,
-                            );
-                            tcx.notify();
-                        }
-                    });
-                })
-                .child(icons::design_color(14.0))
-                .when(!compact, |d| {
-                    d.child(
-                        text("插入设计稿")
-                            .size(12.0)
-                            .weight(500)
-                            .color(theme.kit.text_primary),
-                    )
-                }),
-        );
-
-    let right_group = h_flex()
-        .gap(6.0)
-        .items_center()
-        .when(!compact, |d| {
-            d.child(
-                h_flex()
-                    .id("doc-cover-btn")
-                    .h(26.0)
-                    .px(8.0)
-                    .gap(5.0)
-                    .items_center()
-                    .rounded(5.0)
-                    .opacity(if locked { 0.45 } else { 1.0 })
-                    .cursor(if locked {
-                        CursorStyle::NotAllowed
-                    } else {
-                        CursorStyle::Pointer
-                    })
-                    .when(!locked, |d| d.hover(|s| s.bg(theme.hover_bg)))
-                    .on_click(move |_, _, app| {
-                        e_cover.update(app, |this, tcx| {
-                            if !this.doc_locked {
-                                this.cycle_doc_cover();
-                                tcx.notify();
-                            }
-                        });
-                    })
-                    .child(icons::image_cover(14.0, theme.kit.text_secondary))
-                    .child(
-                        text(if view.doc_cover_idx.is_some() {
-                            "更换封面"
-                        } else {
-                            "添加封面"
-                        })
-                        .size(12.0)
-                        .color(theme.kit.text_secondary),
-                    ),
-            )
-        })
-        .child(
-            h_flex()
-                .id("doc-cmt-toggle")
-                .h(26.0)
-                .px(8.0)
-                .gap(5.0)
-                .items_center()
-                .rounded(5.0)
-                .cursor_pointer()
-                .when(view.doc_comments_open, |d| d.bg(theme.active_bg))
-                .when(!view.doc_comments_open, |d| d.hover(|s| s.bg(theme.hover_bg)))
-                .on_click(move |_, _, app| {
-                    e_cmt.update(app, |this, tcx| {
-                        this.doc_comments_open = !this.doc_comments_open;
-                        tcx.notify();
-                    });
-                })
-                .child(icons::comment(
-                    13.5,
-                    if view.doc_comments_open {
-                        theme.kit.accent
-                    } else {
-                        theme.kit.text_secondary
-                    },
-                ))
-                .child(
-                    text(if comment_count > 0 {
-                        format!("评论 {comment_count}")
-                    } else {
-                        "评论".to_string()
-                    })
-                    .size(12.0)
-                    .color(if view.doc_comments_open {
-                        theme.kit.accent
-                    } else {
-                        theme.kit.text_secondary
-                    }),
-                ),
-        )
-        .child(
-            h_flex()
-                .id("doc-ai-ask")
-                .h(26.0)
-                .px(8.0)
-                .gap(5.0)
-                .items_center()
-                .rounded(5.0)
-                .border_1()
-                .border_color(theme.kit.border)
-                .cursor_pointer()
-                .hover(|s| s.bg(theme.hover_bg))
-                .on_click(move |_, _, app| {
-                    e_ai.update(app, |this, tcx| {
-                        this.ai_drawer_open = true;
-                        this.share_drawer_open = false;
-                        this.ask_ai(&format!("总结文档《{title_for_ai}》"), tcx);
-                        tcx.notify();
-                    });
-                })
-                .child(icons::sparkles(13.0, theme.kit.accent))
-                .child(
-                    text("AI 写作")
-                        .size(12.0)
-                        .color(theme.kit.text_primary),
-                ),
-        )
-        .child(
-            h_flex()
-                .id("doc-lock-btn")
-                .h(26.0)
-                .px(8.0)
-                .gap(4.0)
-                .items_center()
-                .rounded(5.0)
-                .cursor_pointer()
-                .when(view.doc_locked, |d| d.bg(theme.active_bg))
-                .when(!view.doc_locked, |d| d.hover(|s| s.bg(theme.hover_bg)))
-                .on_click(move |_, _, app| {
-                    e_lock.update(app, |this, tcx| {
-                        this.doc_locked = !this.doc_locked;
-                        tcx.notify();
-                    });
-                })
-                .child(icons::lock(
-                    view.doc_locked,
-                    13.0,
-                    if view.doc_locked {
-                        theme.kit.accent
-                    } else {
-                        theme.kit.text_secondary
-                    },
-                ))
-                .when(!compact, |d| {
-                    d.child(
-                        text(if view.doc_locked { "已锁定" } else { "锁定" })
-                            .size(12.0)
-                            .color(if view.doc_locked {
-                                theme.kit.accent
-                            } else {
-                                theme.kit.text_secondary
-                            }),
-                    )
-                }),
-        )
-        .child(
-            Button::new("doc-save-btn", "保存")
-                .primary()
-                .size(ButtonSize::Sm)
-                .theme(theme.kit)
-                .on_click(move |_, app| {
-                    e_save.update(app, |this, tcx| {
-                        this.save_active_doc(tcx);
-                        tcx.notify();
-                    });
-                }),
-        );
-
-    h_flex()
-        .id("doc-toolbar")
-        .w_full()
-        .min_h(38.0)
-        .px(14.0)
-        .py(5.0)
-        .gap(8.0)
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .bg(theme.canvas_bg)
-        .child(left_group)
-        .child(right_group)
+    if outline_visible(view, profile) {
+        w -= 221.0;
+    }
+    w.max(0.0)
 }
 
 fn render_outline_panel(
@@ -790,7 +321,7 @@ fn render_outline_panel(
         .h_full()
         .p(12.0)
         .gap(4.0)
-        .bg(theme.canvas_bg)
+        .bg(theme.surface_subtle)
         .child(
             h_flex()
                 .w_full()
@@ -899,34 +430,23 @@ fn render_document_canvas(
     title: &str,
     creator: &str,
     updated_at: &str,
-    revision: u64,
     window: &Window,
     entity: Entity<OpenLarkAppView>,
 ) -> Div {
+    let canvas_w = canvas_width(view, profile);
     let compact = profile.mode == LayoutMode::Compact;
-    let pad_x = if compact { 14.0 } else { 40.0 };
-    let sidebar_w = if profile.mode == LayoutMode::Expanded && !view.sidebar_collapsed {
-        269.0
+    let pad_x = if compact {
+        16.0
+    } else if canvas_w < 700.0 {
+        12.0
     } else {
-        0.0
+        28.0
     };
-    let outline_w = if !compact && view.doc_outline_open {
-        221.0
-    } else {
-        0.0
-    };
-    let comments_w = if view.doc_comments_open { 301.0 } else { 0.0 };
-    let canvas_w = (profile.viewport_width - sidebar_w - outline_w - comments_w).max(260.0);
-    let page_max_w = 764.0_f32;
-    let page_w = (canvas_w - pad_x * 2.0).clamp(240.0, page_max_w);
     let gutter_w = if compact { 0.0 } else { 44.0 };
-    let content_w = (page_w - gutter_w).max(200.0);
-    let dynamic_units = ((content_w - 20.0) / 8.0).floor().max(22.0) as usize;
-    let wrap_units = if compact {
-        dynamic_units.min(36)
-    } else {
-        dynamic_units.min(82)
-    };
+    // Matching outer gutters keep the text itself centered in the remaining workspace.
+    let page_max_w = 800.0 + gutter_w;
+    let page_w = (canvas_w - pad_x * 2.0 - gutter_w).min(page_max_w);
+    let content_w = (page_w - gutter_w).max(120.0);
 
     let mut page = v_flex()
         .id("doc-page-column")
@@ -1000,22 +520,32 @@ fn render_document_canvas(
         );
     }
 
-    // Quick page actions strip above title (aligned to left text column after 44px gutter)
+    // Reserve the cover affordance so hovering never shifts the title.
     let e_add_cover = entity.clone();
     let e_title_click = entity.clone();
     let e_title_key = entity.clone();
     let title_focused = window.is_focused(&view.doc_title_focus);
 
     let page_meta_controls = h_flex()
+        .id("doc-cover-actions")
         .w_full()
-        .pl(if compact { 0.0 } else { 44.0 })
-        .pb(4.0)
-        .gap(8.0)
+        .pl(gutter_w)
+        .h(24.0)
         .items_center()
-        .when(view.doc_cover_idx.is_none() && !view.doc_locked, |d| {
+        .when(!view.doc_locked, |d| {
             d.child(
                 h_flex()
                     .id("doc-inline-add-cover")
+                    .opacity(
+                        if compact
+                            || window.is_element_hovered(&"doc-cover-actions".into())
+                            || window.is_element_hovered(&"doc-title-editable".into())
+                        {
+                            1.0
+                        } else {
+                            0.0
+                        },
+                    )
                     .h(24.0)
                     .px(7.0)
                     .gap(4.0)
@@ -1031,26 +561,20 @@ fn render_document_canvas(
                             }
                         });
                     })
-                    .child(icons::image_cover(13.0, theme.kit.text_muted))
+                    .child(icons::image_cover(14.0, theme.kit.text_secondary))
                     .child(
-                        text("添加封面")
-                            .size(11.5)
-                            .color(theme.kit.text_muted),
+                        text(crate::i18n::t(view.admin_extras.locale, "doc.cover"))
+                            .size(12.0)
+                            .color(theme.kit.text_secondary),
                     ),
             )
-        })
-        .child(
-            text(format!("v{revision}"))
-                .size(11.5)
-                .color(theme.kit.text_muted),
-        );
+        });
 
-    // Seamless borderless editable document title (30px bold)
-    let title_size = if compact { 24.0 } else { 30.0 };
+    let title_size = if compact { 25.0 } else { 32.0 };
     let title_box = div()
         .id("doc-title-editable")
         .w_full()
-        .pl(if compact { 0.0 } else { 44.0 })
+        .pl(gutter_w)
         .py(4.0)
         .cursor(if view.doc_locked {
             CursorStyle::Default
@@ -1093,50 +617,71 @@ fn render_document_canvas(
             theme.kit.text_primary,
             theme.kit.text_muted,
             theme.kit.accent,
-            if compact { 18 } else { 32 },
             content_w,
         ));
 
-    // Author & edit timestamp line matching `apps/web/src/pages/doc-page.tsx`
+    let updated = match updated_at {
+        "刚刚" => crate::i18n::t(view.admin_extras.locale, "doc.just_updated").to_string(),
+        _ => format!(
+            "{} {updated_at}",
+            crate::i18n::t(view.admin_extras.locale, "doc.updated")
+        ),
+    };
+    let e_distill = entity.clone();
     let author_line = h_flex()
+        .id("doc-author-line")
         .w_full()
-        .pl(if compact { 0.0 } else { 44.0 })
+        .pl(gutter_w)
         .pt(2.0)
-        .pb(14.0)
-        .gap(8.0)
+        .pb(if compact { 12.0 } else { 20.0 })
+        .gap(7.0)
         .items_center()
+        .flex_wrap()
+        .child(super::editor_header::avatar(
+            "doc-author-av",
+            creator,
+            creator,
+            theme.kit.accent,
+            21.0,
+            theme,
+        ))
+        .child(text(creator).size(13.0).color(theme.kit.text_secondary))
+        .child(div().w(1.0).h(12.0).mx(3.0).bg(theme.border_subtle))
+        .child(text(updated).size(13.0).color(theme.kit.text_muted))
         .child(
-            Avatar::new(
-                "doc-author-av",
-                creator.chars().take(1).collect::<String>(),
-                creator,
-            )
-            .size(20.0)
-            .background(theme.kit.accent)
-            .theme(theme.kit),
-        )
-        .child(
-            text(format!(
-                "{creator} · 最近修改于 {updated_at} · {} 个块",
-                view.doc_blocks.len()
-            ))
-            .size(12.0)
-            .color(theme.kit.text_muted),
+            h_flex()
+                .id("doc-distill-memory-btn")
+                .h(22.0)
+                .px(8.0)
+                .gap(4.0)
+                .items_center()
+                .rounded(999.0)
+                .bg(theme.memory_soft)
+                .border_1()
+                .border_color(theme.memory_border)
+                .hover(|s| s.bg(theme.active_bg))
+                .cursor_pointer()
+                .on_click(move |_, _, app| {
+                    e_distill.update(app, |this, tcx| {
+                        this.distill_active_doc_to_noema(tcx);
+                        tcx.notify();
+                    });
+                })
+                .child(icons::brain(12.0, theme.memory_accent))
+                .child(
+                    text(crate::i18n::t(view.admin_extras.locale, "doc.distill_memory"))
+                        .size(11.0)
+                        .weight(600)
+                        .color(theme.memory_accent),
+                ),
         );
 
     page = page
-        .child(page_meta_controls)
+        .when(view.doc_cover_idx.is_none(), |d| {
+            d.child(page_meta_controls)
+        })
         .child(title_box)
         .child(author_line);
-    if !compact {
-        page = page.child(doc_extras::render_doc_reactions_bar(
-            view,
-            compact,
-            theme,
-            entity.clone(),
-        ));
-    }
-
     if view.doc_extras.watermark_enabled {
         page = page.child(doc_extras::render_doc_watermark_overlay(view, dark));
     }
@@ -1165,8 +710,14 @@ fn render_document_canvas(
         }
         let is_focused = window.is_focused(&block.focus_handle);
         let is_active = is_focused || view.active_block_id == Some(block.id);
-        let is_sole_empty =
-            view.doc_blocks.len() == 1 && block.kind == BlockKind::Paragraph && block.text.is_empty();
+        let show_handles = !view.doc_locked
+            && (window.is_element_hovered(&("doc-blk-row", idx).into())
+                || view.slash_menu_block_id == Some(block.id)
+                || view.block_menu_id == Some(block.id)
+                || (is_focused && block.text.is_empty()));
+        let is_sole_empty = view.doc_blocks.len() == 1
+            && block.kind == BlockKind::Paragraph
+            && block.text.is_empty();
         let is_find_hit = find_match_blocks.contains(&block.id);
 
         blocks_col = blocks_col.child(render_block_row(
@@ -1176,11 +727,11 @@ fn render_document_canvas(
             ordered_counter,
             is_focused,
             is_active,
+            show_handles,
             is_sole_empty,
             is_find_hit,
             &remote_cursors,
             compact,
-            wrap_units,
             content_w,
             dark,
             theme,
@@ -1208,21 +759,26 @@ fn render_document_canvas(
             });
         });
 
-    page = page.child(blocks_col);
-    if compact {
-        page = page.child(doc_extras::render_doc_reactions_bar(
-            view,
-            compact,
-            theme,
-            entity.clone(),
-        ));
-    }
-    page = page.child(end_spacer);
+    page = page
+        .child(blocks_col)
+        .child(
+            div()
+                .w_full()
+                .pt(24.0)
+                .child(doc_extras::render_doc_reactions_bar(
+                    view,
+                    compact,
+                    theme,
+                    entity.clone(),
+                )),
+        )
+        .child(end_spacer);
 
     h_flex()
         .w_full()
-        .px(pad_x)
-        .pt(24.0)
+        .pl(pad_x)
+        .pr(pad_x + gutter_w)
+        .pt(if compact { 12.0 } else { 28.0 })
         .pb(64.0)
         .justify_center()
         .child(page)
@@ -1236,11 +792,11 @@ fn render_block_row(
     ordered_num: usize,
     is_focused: bool,
     is_active: bool,
+    show_handles: bool,
     is_sole_empty: bool,
     is_find_hit: bool,
     remote_cursors: &[RemoteDocCursor],
     compact: bool,
-    wrap_units: usize,
     content_w: f32,
     dark: bool,
     theme: OpenLarkTheme,
@@ -1278,8 +834,7 @@ fn render_block_row(
                 })
                 .gap(2.0)
                 .items_center()
-                .opacity(if is_active { 1.0 } else { 0.35 })
-                .hover(|s| s.opacity(1.0))
+                .opacity(if show_handles { 1.0 } else { 0.0 })
                 .child(icons::icon_button(
                     ("blk-plus", idx),
                     icons::add(13.0, handle_color),
@@ -1297,6 +852,7 @@ fn render_block_row(
                                         Some(bid)
                                     };
                                 this.slash_menu_index = 0;
+                                this.slash_menu_scroll_y = None;
                                 if let Some(b) = this.doc_blocks.iter().find(|b| b.id == bid) {
                                     win.focus(&b.focus_handle);
                                 }
@@ -1340,7 +896,6 @@ fn render_block_row(
             theme.kit.text_primary,
             theme.kit.text_muted,
             theme.kit.accent,
-            wrap_units.saturating_sub(14).max(18),
             content_w,
         )),
         BlockKind::Heading2 => div().w_full().pt(11.0).pb(3.0).child(render_editable_text(
@@ -1353,7 +908,6 @@ fn render_block_row(
             theme.kit.text_primary,
             theme.kit.text_muted,
             theme.kit.accent,
-            wrap_units.saturating_sub(8).max(20),
             content_w,
         )),
         BlockKind::Heading3 => div().w_full().pt(7.0).pb(2.0).child(render_editable_text(
@@ -1366,7 +920,6 @@ fn render_block_row(
             theme.kit.text_primary,
             theme.kit.text_muted,
             theme.kit.accent,
-            wrap_units.saturating_sub(4).max(22),
             content_w,
         )),
         BlockKind::Paragraph => div().w_full().py(3.0).child(render_editable_text(
@@ -1383,7 +936,6 @@ fn render_block_row(
             theme.kit.text_primary,
             theme.kit.text_muted,
             theme.kit.accent,
-            wrap_units,
             content_w,
         )),
         BlockKind::Todo => h_flex()
@@ -1429,7 +981,6 @@ fn render_block_row(
                 },
                 theme.kit.text_muted,
                 theme.kit.accent,
-                wrap_units.saturating_sub(4).max(20),
                 (content_w - 26.0).max(160.0),
             ))),
         BlockKind::Bullet => h_flex()
@@ -1456,7 +1007,6 @@ fn render_block_row(
                 theme.kit.text_primary,
                 theme.kit.text_muted,
                 theme.kit.accent,
-                wrap_units.saturating_sub(4).max(20),
                 (content_w - 22.0).max(160.0),
             ))),
         BlockKind::Ordered => h_flex()
@@ -1482,7 +1032,6 @@ fn render_block_row(
                 theme.kit.text_primary,
                 theme.kit.text_muted,
                 theme.kit.accent,
-                wrap_units.saturating_sub(4).max(20),
                 (content_w - 28.0).max(160.0),
             ))),
         BlockKind::Callout => {
@@ -1509,7 +1058,6 @@ fn render_block_row(
                     theme.kit.text_primary,
                     theme.kit.text_muted,
                     pal.accent,
-                    wrap_units.saturating_sub(6).max(20),
                     (content_w - 56.0).max(160.0),
                 )))
         }
@@ -1530,7 +1078,6 @@ fn render_block_row(
                 theme.kit.text_secondary,
                 theme.kit.text_muted,
                 theme.kit.accent,
-                wrap_units.saturating_sub(4).max(20),
                 (content_w - 18.0).max(160.0),
             ))),
         BlockKind::Code => {
@@ -1569,7 +1116,6 @@ fn render_block_row(
                     theme.kit.text_primary,
                     theme.kit.text_muted,
                     theme.kit.accent,
-                    wrap_units.saturating_sub(4).max(20),
                     (content_w - 30.0).max(160.0),
                     false,
                 ))
@@ -1592,6 +1138,7 @@ fn render_block_row(
             view,
             block,
             idx,
+            content_w,
             is_active,
             dark,
             theme,
@@ -1689,7 +1236,7 @@ fn compute_popover_bounds(
         .element_bounds(&ElementId::from(("doc-blk-row", block_idx)))
         .unwrap_or_else(|| {
             let sidebar_w = if profile.mode == LayoutMode::Expanded && !view.sidebar_collapsed {
-                240.0
+                crate::shell::SIDEBAR_WIDTH + 1.0
             } else {
                 0.0
             };
@@ -1698,13 +1245,11 @@ fn compute_popover_bounds(
             } else {
                 0.0
             };
-            let comments_w = if view.doc_comments_open { 301.0 } else { 0.0 };
-            let pad_x = if compact { 14.0 } else { 40.0 };
-            let canvas_w = (viewport_w - sidebar_w - outline_w - comments_w).max(260.0);
-            let page_w = (canvas_w - pad_x * 2.0).clamp(240.0, 764.0);
-            let page_left = sidebar_w + outline_w + ((canvas_w - page_w) * 0.5).max(pad_x);
-
-            let top_chrome = if compact { 96.0 } else { 90.0 };
+            let canvas_w = canvas_width(view, profile);
+            let gutter = if compact { 0.0 } else { 44.0 };
+            let page_left = sidebar_w + outline_w + ((canvas_w - 800.0) * 0.5 - gutter).max(12.0);
+            let page_w = canvas_w.min(800.0 + gutter);
+            let top_chrome = 53.0 + view.titlebar_inset + profile.safe_area.top;
             let cover_h = if view.doc_cover_idx.is_some() {
                 144.0
             } else {
@@ -1752,7 +1297,8 @@ fn compute_popover_bounds(
         below_y
     };
 
-    let min_y = 104.0_f32.min((viewport_h - menu_h - 12.0).max(12.0));
+    let min_y = (61.0 + view.titlebar_inset + profile.safe_area.top)
+        .min((viewport_h - menu_h - 12.0).max(12.0));
     let max_y = (viewport_h - menu_h - 12.0).max(min_y);
     let clamped_y = desired_y.clamp(min_y, max_y);
 
@@ -1772,36 +1318,31 @@ fn render_slash_menu_portal(
     let query = block.slash_query().unwrap_or("");
     let items = all_slash_menu_items(query);
     let bid = block.id;
-    let menu_w = 256.0_f32;
-
-    let mut group_count = 0usize;
+    let menu_w = 256.0_f32.min(profile.viewport_width - 24.0);
+    let mut group_count = 0;
     let mut prev_group = "";
-    for item in &items {
+    let mut active_bottom = 0.0;
+    for (idx, item) in items.iter().enumerate() {
         if item.group != prev_group {
             prev_group = item.group;
             group_count += 1;
         }
+        if view.slash_menu_index == idx {
+            active_bottom = group_count as f32 * 22.0 + (idx + 1) as f32 * 30.0;
+        }
     }
-
-    let menu_h = if items.is_empty() {
-        48.0
-    } else {
-        // py(5)*2 + border(2) + groups*18 + items*28 + small cushion, capped for viewport
-        (12.0 + (group_count as f32) * 18.0 + (items.len() as f32) * 28.0 + 4.0).min(460.0)
-    };
-
-    let mut menu = v_flex()
-        .id("doc-slash-menu")
-        .w(menu_w)
-        .py(5.0)
-        .px(6.0)
-        .rounded(8.0)
-        .bg(theme.canvas_bg)
-        .border_1()
-        .border_color(theme.kit.border)
-        .shadow_md()
-        .block_mouse();
-
+    let content_h = (group_count as f32 * 22.0 + items.len() as f32 * 30.0).max(36.0);
+    let available = profile.viewport_height
+        - profile.safe_area.top
+        - profile.safe_area.bottom
+        - view.titlebar_inset
+        - 80.0;
+    let menu_h = (content_h + 12.0).min(available.clamp(60.0, 408.0));
+    let scroll = view
+        .slash_menu_scroll_y
+        .unwrap_or_else(|| (active_bottom - menu_h + 12.0).max(0.0))
+        .min((content_h - menu_h + 12.0).max(0.0));
+    let mut menu = v_flex().w_full();
     if items.is_empty() {
         menu = menu.child(
             div()
@@ -1816,7 +1357,7 @@ fn render_slash_menu_portal(
             if item.group != last_group {
                 last_group = item.group;
                 menu = menu.child(
-                    h_flex().w_full().h(18.0).px(8.0).items_center().child(
+                    h_flex().w_full().h(22.0).px(8.0).items_center().child(
                         text(item.group)
                             .size(11.0)
                             .weight(500)
@@ -1831,7 +1372,7 @@ fn render_slash_menu_portal(
                 h_flex()
                     .id(("slash-item", idx))
                     .w_full()
-                    .h(28.0)
+                    .h(30.0)
                     .px(8.0)
                     .justify_between()
                     .items_center()
@@ -1882,7 +1423,28 @@ fn render_slash_menu_portal(
     }
 
     let bounds = compute_popover_bounds(window, view, profile, block_idx, menu_w, menu_h, 44.0);
-    deferred(menu).with_priority(30).with_bounds(bounds)
+    let popup = v_flex()
+        .id("doc-slash-menu")
+        .w(menu_w)
+        .h(menu_h)
+        .p(5.0)
+        .rounded(8.0)
+        .bg(theme.canvas_bg)
+        .border_1()
+        .border_color(theme.kit.border)
+        .shadow_md()
+        .block_mouse()
+        .child(
+            VScroll::new("doc-slash-scroll", scroll, menu)
+                .theme(theme.kit)
+                .on_scroll(move |dy, max, _, app| {
+                    entity.update(app, |v, cx| {
+                        v.slash_menu_scroll_y = Some((scroll - dy).clamp(0.0, max));
+                        cx.notify();
+                    })
+                }),
+        );
+    deferred(popup).with_priority(30).with_bounds(bounds)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1940,17 +1502,7 @@ fn render_block_action_menu_portal(
                     .items_center()
                     .justify_center()
                     .rounded(5.0)
-                    .bg(if is_cur {
-                        theme.active_bg
-                    } else {
-                        theme.sidebar_bg
-                    })
-                    .border_1()
-                    .border_color(if is_cur {
-                        theme.kit.accent
-                    } else {
-                        theme.kit.border
-                    })
+                    .when(is_cur, |d| d.bg(theme.active_bg))
                     .cursor_pointer()
                     .when(!is_cur, |d| d.hover(|s| s.bg(theme.hover_bg)))
                     .on_click(move |_, win, app| {
@@ -1974,8 +1526,54 @@ fn render_block_action_menu_portal(
         conv_col = conv_col.child(r);
     }
 
+    let callout = view
+        .doc_blocks
+        .get(block_idx)
+        .filter(|b| b.kind == BlockKind::Callout);
+    if let Some(block) = callout {
+        let mut colors = h_flex()
+            .w_full()
+            .h(26.0)
+            .gap(8.0)
+            .items_center()
+            .justify_center();
+        for (i, tone) in CalloutTone::ALL.into_iter().enumerate() {
+            let e = entity.clone();
+            let accent = tone
+                .palette(matches!(
+                    theme.kit.mode,
+                    ThemeMode::Dark | ThemeMode::HighContrastDark
+                ))
+                .accent;
+            colors = colors.child(
+                h_flex()
+                    .id(("doc-callout-tone", i))
+                    .w(23.0)
+                    .h(23.0)
+                    .items_center()
+                    .justify_center()
+                    .rounded(12.0)
+                    .cursor_pointer()
+                    .when(tone == block.callout_tone, |d| {
+                        d.border_1().border_color(accent)
+                    })
+                    .hover(|s| s.bg(theme.hover_bg))
+                    .on_click(move |_, _, app| {
+                        e.update(app, |v, cx| {
+                            if !v.doc_locked {
+                                v.set_callout_tone(block_id, tone, cx);
+                                v.block_menu_id = None;
+                                cx.notify();
+                            }
+                        })
+                    })
+                    .child(div().w(15.0).h(15.0).rounded(8.0).bg(accent)),
+            );
+        }
+        conv_col = conv_col.child(colors);
+    }
     let menu_w = 236.0_f32;
-    let menu_h = 252.0_f32;
+    let menu_h = if callout.is_some() { 282.0 } else { 252.0 };
 
     let card = v_flex()
         .id("doc-block-menu")
@@ -2262,57 +1860,35 @@ fn block_kind_icon(
 
 /// Split `raw` into byte ranges `(start, end)` per visual wrapped line while preserving
 /// exact UTF-8 byte offsets and preferring ASCII word boundaries.
-fn wrap_byte_ranges(raw: &str, max_units: usize) -> Vec<(usize, usize)> {
-    let limit = max_units.max(8);
+fn wrap_byte_ranges(raw: &str, max_px: f32, font_size: f32, bold: bool) -> Vec<(usize, usize)> {
+    let limit = (max_px - 6.0).max(font_size);
     let mut ranges = Vec::new();
-    let mut line_start = 0usize;
-
-    for raw_line in raw.split('\n') {
-        let abs_line_end = line_start + raw_line.len();
-        if raw_line.is_empty() {
-            ranges.push((line_start, line_start));
-        } else {
-            let mut seg_start = line_start;
-            let mut width = 0usize;
-            let mut last_space_after: Option<(usize, usize)> = None;
-            let chars: Vec<(usize, char)> = raw_line.char_indices().collect();
-            let mut ci = 0usize;
-            while ci < chars.len() {
-                let (rel_idx, ch) = chars[ci];
-                let abs_idx = line_start + rel_idx;
-                let w = if ch.is_ascii() { 1 } else { 2 };
-                if width + w > limit && abs_idx > seg_start {
-                    if let Some((break_pos, _)) = last_space_after {
-                        if break_pos > seg_start {
-                            ranges.push((seg_start, break_pos));
-                            seg_start = break_pos;
-                            width = raw[seg_start..abs_idx]
-                                .chars()
-                                .map(|c| if c.is_ascii() { 1 } else { 2 })
-                                .sum();
-                            last_space_after = None;
-                            continue;
-                        }
-                    }
-                    ranges.push((seg_start, abs_idx));
-                    seg_start = abs_idx;
-                    width = 0;
-                    last_space_after = None;
-                }
-                width += w;
-                if ch == ' ' || !ch.is_ascii() {
-                    let after = abs_idx + ch.len_utf8();
-                    last_space_after = Some((after, width));
-                }
-                ci += 1;
+    let mut offset = 0;
+    for line in raw.split('\n') {
+        let mut start = 0;
+        let mut last_break = 0;
+        let mut width = 0.0;
+        for (pos, ch) in line.char_indices() {
+            let advance = measure_char_px(ch, font_size, bold);
+            if pos > start && width + advance > limit {
+                let end = if last_break > start { last_break } else { pos };
+                ranges.push((offset + start, offset + end));
+                start = end;
+                width = measure_text_px(&line[start..pos], font_size, bold);
             }
-            ranges.push((seg_start, abs_line_end));
+            width += advance;
+            let after = pos + ch.len_utf8();
+            // Keep opening and closing punctuation with the surrounding CJK text.
+            if (ch.is_whitespace() || !ch.is_ascii())
+                && !"（《「『【〈“‘".contains(ch)
+                && !line[after..]
+                    .starts_with(|next: char| "，。！？、：；）》」』】〉”’".contains(next))
+            {
+                last_break = after;
+            }
         }
-        line_start = abs_line_end + 1; // skip '\n'
-    }
-
-    if ranges.is_empty() {
-        ranges.push((0, 0));
+        ranges.push((offset + start, offset + line.len()));
+        offset += line.len() + 1;
     }
     ranges
 }
@@ -2531,12 +2107,13 @@ fn render_rich_unfocused_lines(
                         if !s.is_empty() {
                             let w = measure_text_px(&s, font_size, weight >= 600).ceil();
                             row = row.child(
-                                div()
-                                    .w(w)
-                                    .min_w(0.0)
-                                    .max_w(w)
-                                    .flex_shrink_0()
-                                    .child(text(s).size(font_size).weight(weight).color(color)),
+                                div().w(w).min_w(0.0).max_w(w).flex_shrink_0().child(
+                                    text(s)
+                                        .no_truncate()
+                                        .size(font_size)
+                                        .weight(weight)
+                                        .color(color),
+                                ),
                             );
                         }
                     }
@@ -2544,17 +2121,18 @@ fn render_rich_unfocused_lines(
                         if !s.is_empty() {
                             let w = measure_text_px(&s, font_size, true).ceil();
                             row = row.child(
-                                div()
-                                    .w(w)
-                                    .min_w(0.0)
-                                    .max_w(w)
-                                    .flex_shrink_0()
-                                    .child(text(s).size(font_size).weight(700).color(color)),
+                                div().w(w).min_w(0.0).max_w(w).flex_shrink_0().child(
+                                    text(s)
+                                        .no_truncate()
+                                        .size(font_size)
+                                        .weight(700)
+                                        .color(color),
+                                ),
                             );
                         }
                     }
                     RichSpan::Code { text: s, bold } => {
-                        let inner_w = measure_text_px(&s, code_size, bold).ceil();
+                        let inner_w = measure_text_px(&s, code_size, bold).ceil() + 5.0;
                         row = row.child(
                             div()
                                 .mx(2.0)
@@ -2571,6 +2149,7 @@ fn render_rich_unfocused_lines(
                                         .flex_shrink_0()
                                         .child(
                                             text(s)
+                                                .no_truncate()
                                                 .size(code_size)
                                                 .weight(if bold { 600 } else { 500 })
                                                 .color(accent_color),
@@ -2597,7 +2176,6 @@ fn render_editable_text(
     color: Color,
     muted_color: Color,
     caret_color: Color,
-    wrap_units: usize,
     max_line_px: f32,
 ) -> Div {
     render_editable_text_inner(
@@ -2610,7 +2188,6 @@ fn render_editable_text(
         color,
         muted_color,
         caret_color,
-        wrap_units,
         max_line_px,
         true,
     )
@@ -2627,7 +2204,6 @@ fn render_editable_text_inner(
     color: Color,
     muted_color: Color,
     caret_color: Color,
-    wrap_units: usize,
     max_line_px: f32,
     allow_rich_markdown: bool,
 ) -> Div {
@@ -2663,7 +2239,7 @@ fn render_editable_text_inner(
         safe_caret -= 1;
     }
 
-    let ranges = wrap_byte_ranges(raw, wrap_units);
+    let ranges = wrap_byte_ranges(raw, max_line_px, font_size, weight >= 600);
     let mut caret_drawn = false;
 
     for &(start, end) in ranges.iter() {
@@ -2687,4 +2263,19 @@ fn render_editable_text_inner(
     }
 
     col
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap_byte_ranges;
+
+    #[test]
+    fn narrow_titles_preserve_utf8_offsets_and_punctuation() {
+        let text = "文档的效果。\n《标题》";
+        let lines: Vec<_> = wrap_byte_ranges(text, 106.0, 20.0, true)
+            .into_iter()
+            .map(|(start, end)| &text[start..end])
+            .collect();
+        assert_eq!(lines, ["文档的效", "果。", "《标题》"]);
+    }
 }

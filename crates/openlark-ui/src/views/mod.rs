@@ -4,12 +4,17 @@ pub mod base_views;
 pub mod doc;
 pub mod doc_extras;
 pub mod drive;
+pub(crate) mod editor_header;
+pub(crate) mod editor_menu;
 pub mod home;
 pub mod op_canvas;
+mod op_drag;
+pub mod op_harness;
 pub mod openpencil_embed;
 pub mod openpencil_studio;
 pub mod org;
 pub mod overlays;
+pub mod settings;
 pub mod sheet;
 pub mod sheet_extras;
 pub mod slides;
@@ -18,6 +23,7 @@ pub mod survey;
 pub mod trash;
 pub mod wb_extras;
 pub mod whiteboard;
+pub mod wiki;
 
 use jian_ui::prelude::*;
 
@@ -79,9 +85,8 @@ pub fn render_active_module(
         NavModule::Home | NavModule::Recent | NavModule::Favorites => {
             home::render_home_view(view, profile, theme, entity, window, cx)
         }
-        NavModule::Drive | NavModule::Wiki => {
-            drive::render_drive_view(view, profile, theme, entity, window, cx)
-        }
+        NavModule::Drive => drive::render_drive_view(view, profile, theme, entity, window, cx),
+        NavModule::Wiki => wiki::render_wiki_view(view, profile, theme, entity, window),
         NavModule::Org => org::render_org_view(view, profile, theme, entity, window, cx),
         NavModule::Trash => trash::render_trash_view(view, profile, theme, entity, window, cx),
         NavModule::Doc => doc::render_doc_view(view, profile, theme, entity, window, cx),

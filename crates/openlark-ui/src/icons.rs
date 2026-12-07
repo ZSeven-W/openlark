@@ -3,6 +3,7 @@
 
 use jian_ui::prelude::*;
 use jian_ui::{ClickEvent, LayoutId, Length, Painter, Style};
+use jian_widgets::{TextBaselineRequest, TextLayout};
 
 use openlark_core::model::NavModule;
 
@@ -199,6 +200,203 @@ pub fn icon_button(
         .hover(move |s| s.bg(hover_bg))
         .on_click(on_click)
         .child(icon)
+}
+
+/// Text element painted via real measured glyph width & baseline so badges and pills sit
+/// optically centered regardless of `TextElement` heuristic widths.
+pub struct CenteredTextElement {
+    id: Option<ElementId>,
+    label: String,
+    font_size: f32,
+    font_weight: u16,
+    color: Color,
+    prefix: Option<(String, f32, u16, Color, f32)>,
+}
+
+impl CenteredTextElement {
+    pub fn new(label: impl Into<String>, font_size: f32, font_weight: u16, color: Color) -> Self {
+        Self {
+            id: None,
+            label: label.into(),
+            font_size,
+            font_weight,
+            color,
+            prefix: None,
+        }
+    }
+
+    pub fn with_prefix(
+        mut self,
+        text: impl Into<String>,
+        font_size: f32,
+        font_weight: u16,
+        color: Color,
+        gap: f32,
+    ) -> Self {
+        self.prefix = Some((text.into(), font_size, font_weight, color, gap));
+        self
+    }
+
+    fn draw_centered_run(
+        painter: &mut dyn Painter,
+        text: &str,
+        font_size: f32,
+        font_weight: u16,
+        color: Color,
+        x: f32,
+        bounds: Rect,
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        let baseline = painter.text_first_baseline(&TextBaselineRequest {
+            text,
+            font_family: "sans-serif",
+            font_size,
+            font_weight,
+            italic: false,
+            line_height: 0.0,
+        });
+        let target_baseline_y = bounds.origin.y + bounds.size.y * 0.5 + font_size * 0.35;
+        let y = if painter.text_origin_is_baseline() {
+            target_baseline_y
+        } else {
+            target_baseline_y - baseline
+        };
+        let layout = TextLayout::single_run(
+            text,
+            "sans-serif",
+            font_size,
+            color.to_jian(),
+            Point2D::ZERO,
+        )
+        .with_font_weight(font_weight);
+        painter.draw_text(&layout, Point2D::new(x, y));
+    }
+}
+
+impl Element for CenteredTextElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        self.id.clone()
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&ElementId>,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = Style {
+            width: Length::Percent(1.0),
+            height: Length::Percent(1.0),
+            ..Default::default()
+        };
+        (window.request_layout(style.to_taffy_style(), &[]), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&ElementId>,
+        _bounds: Rect,
+        _request_layout: &mut (),
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&ElementId>,
+        bounds: Rect,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        _window: &mut Window,
+        _cx: &mut App,
+        painter: &mut dyn Painter,
+    ) {
+        if bounds.size.x <= 0.0 || bounds.size.y <= 0.0 {
+            return;
+        }
+        let main_w = if self.label.is_empty() {
+            0.0
+        } else {
+            painter.measure_text_family_styled(
+                &self.label,
+                self.font_size,
+                "sans-serif",
+                self.font_weight,
+                false,
+            )
+        };
+        if let Some((ref p_txt, p_fs, p_fw, p_col, gap)) = self.prefix {
+            let p_w = painter.measure_text_family_styled(p_txt, p_fs, "sans-serif", p_fw, false);
+            let total_w = p_w + if main_w > 0.0 { gap + main_w } else { 0.0 };
+            let start_x = bounds.origin.x + ((bounds.size.x - total_w) * 0.5).max(0.0);
+            Self::draw_centered_run(painter, p_txt, p_fs, p_fw, p_col, start_x, bounds);
+            if main_w > 0.0 {
+                Self::draw_centered_run(
+                    painter,
+                    &self.label,
+                    self.font_size,
+                    self.font_weight,
+                    self.color,
+                    start_x + p_w + gap,
+                    bounds,
+                );
+            }
+        } else if !self.label.is_empty() {
+            let x = bounds.origin.x + ((bounds.size.x - main_w) * 0.5).max(0.0);
+            Self::draw_centered_run(
+                painter,
+                &self.label,
+                self.font_size,
+                self.font_weight,
+                self.color,
+                x,
+                bounds,
+            );
+        }
+    }
+}
+
+impl IntoElement for CenteredTextElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+/// Optically centered circular/pill count badge (`20px` circle for single digits).
+pub fn count_badge(
+    id: impl Into<ElementId>,
+    label: impl Into<String>,
+    bg: Color,
+    fg: Color,
+    border: Option<Color>,
+) -> Div {
+    let text_str = label.into();
+    let chars = text_str.chars().count();
+    let h = 20.0;
+    let w = if chars <= 1 {
+        20.0
+    } else {
+        (chars as f32 * 7.5 + 12.0).max(20.0)
+    };
+    let mut pill = h_flex()
+        .id(id)
+        .w(w)
+        .h(h)
+        .flex_shrink_0()
+        .rounded(999.0)
+        .bg(bg);
+    if let Some(bc) = border {
+        pill = pill.border_1().border_color(bc);
+    }
+    pill.child(CenteredTextElement::new(text_str, 11.0, 600, fg))
 }
 
 fn fill24(d: &'static str, color: Color) -> IconLayer {
@@ -549,6 +747,37 @@ pub fn add(size: f32, color: Color) -> SvgIcon {
     )
 }
 
+pub fn share(size: f32, color: Color) -> SvgIcon {
+    SvgIcon::new(
+        size,
+        vec![stroke24(
+            "M13 4L21 11L13 18V14C8 14 5 16 3 20C3 12 6 8 13 8Z",
+            color,
+            1.8,
+        )],
+    )
+}
+
+pub fn cloud_check(size: f32, color: Color) -> SvgIcon {
+    SvgIcon::new(
+        size,
+        vec![stroke24(
+            "M7 19H6A5 5 0 0 1 5 9A7 7 0 0 1 18.5 9A5 5 0 0 1 18 19H17M8 14L11 17L16 12",
+            color,
+            1.7,
+        )],
+    )
+}
+
+pub fn undo(redo: bool, size: f32, color: Color) -> SvgIcon {
+    let path = if redo {
+        "M15 4L21 10L15 16M21 10H10C6 10 3 13 3 17V20"
+    } else {
+        "M9 4L3 10L9 16M3 10H14C18 10 21 13 21 17V20"
+    };
+    SvgIcon::new(size, vec![stroke24(path, color, 1.8)])
+}
+
 pub fn more(size: f32, color: Color) -> SvgIcon {
     SvgIcon::new(
         size,
@@ -867,6 +1096,17 @@ pub fn arrow_down(size: f32, color: Color) -> SvgIcon {
     SvgIcon::new(size, vec![stroke24("M6 9l6 6 6-6", color, 1.9)])
 }
 
+pub fn upload_tray(size: f32, color: Color) -> SvgIcon {
+    SvgIcon::new(
+        size,
+        vec![
+            stroke24("M12 15V4", color, 1.8),
+            stroke24("M7.5 8.5L12 4l4.5 4.5", color, 1.8),
+            stroke24("M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3", color, 1.8),
+        ],
+    )
+}
+
 pub fn design(size: f32, color: Color) -> SvgIcon {
     SvgIcon::new(
         size,
@@ -917,6 +1157,133 @@ pub fn design_color(size: f32) -> SvgIcon {
 }
 
 /// Vector sidebar/navigation icon matching `NavModule`.
+pub fn brain(size: f32, color: Color) -> SvgIcon {
+    SvgIcon::new(
+        size,
+        vec![
+            stroke24(
+                "M9.5 4.5a3 3 0 0 0-3 3v.5a2.5 2.5 0 0 0-2 2.45c0 1.02.61 1.9 1.5 2.28V15a3.5 3.5 0 0 0 3.5 3.5h1V4.5h-1Z",
+                color,
+                1.7,
+            ),
+            stroke24(
+                "M14.5 4.5a3 3 0 0 1 3 3v.5a2.5 2.5 0 0 1 2 2.45c0 1.02-.61 1.9-1.5 2.28V15a3.5 3.5 0 0 1-3.5 3.5h-1V4.5h1Z",
+                color,
+                1.7,
+            ),
+            stroke24("M9 9.5h2M13 9.5h2M9 13.5h2M13 13.5h2", color, 1.5),
+        ],
+    )
+}
+
+pub fn pin(pinned: bool, size: f32, color: Color) -> SvgIcon {
+    if pinned {
+        SvgIcon::new(
+            size,
+            vec![
+                fill24(
+                    "M15 4.5l4.5 4.5-2.1 2.1-1.1-.6-3.1 3.1.8 2.8-1.4 1.4-3.3-3.3-3.9 3.9-.7-.7 3.9-3.9-3.3-3.3 1.4-1.4 2.8.8 3.1-3.1-.6-1.1L15 4.5Z",
+                    color,
+                ),
+            ],
+        )
+    } else {
+        SvgIcon::new(
+            size,
+            vec![
+                stroke24(
+                    "M15 4.5l4.5 4.5-2 2-1.2-.5-3.1 3.1.8 2.8-1.4 1.4-6.4-6.4 1.4-1.4 2.8.8 3.1-3.1-.5-1.2 2-2Z",
+                    color,
+                    1.7,
+                ),
+                stroke24("M9.5 14.5L5 19", color, 1.8),
+            ],
+        )
+    }
+}
+
+pub fn eye(size: f32, color: Color) -> SvgIcon {
+    SvgIcon::new(
+        size,
+        vec![
+            stroke24(
+                "M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z",
+                color,
+                1.8,
+            ),
+            IconLayer::StrokeOval {
+                cx: 12.0,
+                cy: 12.0,
+                r: 2.5,
+                viewbox: 24.0,
+                color,
+                width: 1.8,
+            },
+        ],
+    )
+}
+
+pub fn shield(size: f32, color: Color) -> SvgIcon {
+    SvgIcon::new(
+        size,
+        vec![
+            stroke24(
+                "M12 3l7 3v5.5c0 4.6-3 8.1-7 9.5-4-1.4-7-4.9-7-9.5V6l7-3Z",
+                color,
+                1.8,
+            ),
+            stroke24("M9.5 12l1.8 1.8 3.5-3.6", color, 1.8),
+        ],
+    )
+}
+
+pub fn network(size: f32, color: Color) -> SvgIcon {
+    SvgIcon::new(
+        size,
+        vec![
+            IconLayer::StrokeOval {
+                cx: 12.0,
+                cy: 5.5,
+                r: 2.2,
+                viewbox: 24.0,
+                color,
+                width: 1.7,
+            },
+            IconLayer::StrokeOval {
+                cx: 6.0,
+                cy: 17.5,
+                r: 2.2,
+                viewbox: 24.0,
+                color,
+                width: 1.7,
+            },
+            IconLayer::StrokeOval {
+                cx: 18.0,
+                cy: 17.5,
+                r: 2.2,
+                viewbox: 24.0,
+                color,
+                width: 1.7,
+            },
+            stroke24("M10.8 7.5L7.1 15.4M13.2 7.5l3.7 7.9M8.3 17.5h7.4", color, 1.7),
+        ],
+    )
+}
+
+pub fn inbox(size: f32, color: Color) -> SvgIcon {
+    SvgIcon::new(
+        size,
+        vec![
+            stroke24(
+                "M4 13V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7l-2 6a2 2 0 0 1-1.9 1H7.9A2 2 0 0 1 6 19l-2-6Z",
+                color,
+                1.8,
+            ),
+            stroke24("M4 13h4.5l1.5 2.5h4L15.5 13H20", color, 1.8),
+        ],
+    )
+}
+
 pub fn nav_icon(module: NavModule, size: f32, color: Color) -> SvgIcon {
     match module {
         NavModule::Home => home(size, color),

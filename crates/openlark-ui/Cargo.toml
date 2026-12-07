@@ -6,8 +6,8 @@ license.workspace = true
 
 [features]
 default = []
-native-http = ["openlark-core/native-http"]
-wasm-http = ["openlark-core/wasm-http"]
+native-http = ["openlark-core/native-http", "dep:reqwest", "dep:tokio"]
+wasm-http = ["openlark-core/wasm-http", "dep:reqwest", "dep:wasm-bindgen-futures"]
 
 [dependencies]
 jian-a11y.workspace = true
@@ -19,6 +19,14 @@ openlark-collab.workspace = true
 openlark-ooxml.workspace = true
 openlark-core = { workspace = true, features = ["jian"] }
 serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json"], optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 axum.workspace = true

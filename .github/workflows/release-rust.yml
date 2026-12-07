@@ -24,14 +24,15 @@ jobs:
       # UI crates from the workspace and every `jian*` line (workspace deps in the
       # root manifest, optional `jian` feature + deps in openlark-core).
       # `sed -i.bak` works with both GNU (Linux) and BSD (macOS) sed.
-      - name: Strip UI crates and jian dependencies
+      - name: Strip UI crates and sibling dependencies
         shell: bash
         run: |
-          sed -i.bak '/"crates\/openlark-ui"/d; /"crates\/openlark-desktop"/d; /"crates\/openlark-hosts"/d; /^jian-/d; /^openlark-ui =/d' Cargo.toml
-          sed -i.bak 's/^jian = .*/jian = []/; /^jian-/d' crates/openlark-core/Cargo.toml
-          rm -f Cargo.toml.bak crates/openlark-core/Cargo.toml.bak
-          if grep -nE '^[[:space:]]*jian-|\.\./jian' Cargo.toml crates/openlark-core/Cargo.toml; then
-            echo "::error::jian-* references remain after strip" && exit 1
+          sed -i.bak '/"crates\/openlark-ui"/d; /"crates\/openlark-desktop"/d; /"crates\/openlark-hosts"/d; /^jian-/d; /^openlark-ui =/d; /^noema-core =/d' Cargo.toml
+          sed -i.bak 's/^jian = .*/jian = []/; s/^noema = .*/noema = []/; /^jian-/d; /^noema-core =/d' crates/openlark-core/Cargo.toml
+          sed -i.bak 's/^noema = .*/noema = []/' crates/openlark-server/Cargo.toml
+          rm -f Cargo.toml.bak crates/openlark-core/Cargo.toml.bak crates/openlark-server/Cargo.toml.bak
+          if grep -nE '^[[:space:]]*(jian-|noema-core)|\.\./(jian|noema)' Cargo.toml crates/openlark-core/Cargo.toml crates/openlark-server/Cargo.toml; then
+            echo "::error::sibling jian-*/noema-core references remain after strip" && exit 1
           fi
       - name: Build pure-Rust server & CLI
         run: cargo build --release -p openlark-server -p openlark-cli

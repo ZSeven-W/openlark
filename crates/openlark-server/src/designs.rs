@@ -1101,6 +1101,9 @@ pub fn augment_rag_with_designs(
             source_id: summary.id,
             title: summary.title.clone(),
             snippet: snippet.clone(),
+            score: None,
+            memory_id: None,
+            explain: Vec::new(),
         });
         if !answer.contains(&summary.title) {
             if !answer.is_empty() && !answer.ends_with('\n') {

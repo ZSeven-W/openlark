@@ -4,11 +4,12 @@ use jian_ui::prelude::*;
 use openlark_core::model::{DocMeta, NavModule};
 use openlark_core::responsive::{LayoutMode, LayoutProfile};
 
-use crate::app_view::{HomeTab, HomeViewKind, OpenLarkAppView};
+use crate::app_view::{HomeTab, HomeViewKind, OpenLarkAppView, WikiTab};
+use crate::i18n::{doc_kind_label, t};
 use crate::icons;
 use crate::theme::OpenLarkTheme;
 
-/// Home / Recent / Favorites page matching `apps/web/src/pages/home.tsx`.
+/// Home / Recent / Favorites page with refined card hierarchy, Noema memory bridge, and decluttered table.
 pub fn render_home_view(
     view: &OpenLarkAppView,
     profile: LayoutProfile,
@@ -17,6 +18,7 @@ pub fn render_home_view(
     window: &Window,
     _cx: &mut Context<OpenLarkAppView>,
 ) -> Div {
+    let locale = view.admin_extras.locale;
     let page_title = match view.active_module {
         NavModule::Recent => "最近访问",
         NavModule::Favorites => "收藏",
@@ -24,75 +26,146 @@ pub fn render_home_view(
     };
     let is_subpage = matches!(view.active_module, NavModule::Recent | NavModule::Favorites);
     let compact = profile.mode == LayoutMode::Compact;
-    let pad = if compact { 16.0 } else { 28.0 };
+    let pad = if compact { 16.0 } else { 36.0 };
     let (extra_pl, extra_pr) =
         super::top_band_extra_insets(window, profile.mode != LayoutMode::Expanded, 120.0);
 
     let e_new_top = entity.clone();
+    let e_ask_ai = entity.clone();
     let e_scroll = entity.clone();
+
+    let total_docs = view
+        .snapshot
+        .docs
+        .iter()
+        .filter(|d| !d.trashed && d.kind != "folder")
+        .count();
+    let cortex_count = view.snapshot.noema.active_memory_count();
+    let pending_count = view.snapshot.noema.pending_candidate_count();
 
     let header = h_flex()
         .w_full()
-        .h(64.0)
+        .min_h(56.0)
         .pl(extra_pl)
         .pr(extra_pr)
         .items_center()
         .justify_between()
+        .gap(12.0)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    h_flex()
+                        .gap(10.0)
+                        .items_center()
+                        .when_some(
+                            super::collapsed_sidebar_button(view, profile, theme, entity.clone()),
+                            |d, btn| d.child(btn),
+                        )
+                        .child(
+                            div().id("home-page-title").child(
+                                text(page_title)
+                                    .size(if compact { 20.0 } else { 22.0 })
+                                    .weight(700)
+                                    .color(theme.kit.text_primary),
+                            ),
+                        ),
+                )
+                .when(!compact && !is_subpage, |d| {
+                    d.child(
+                        text(format!(
+                            "{} · {} 篇文档 · {} 条 Noema 皮层记忆",
+                            view.active_workspace_name(),
+                            total_docs,
+                            cortex_count
+                        ))
+                        .size(12.0)
+                        .color(theme.kit.text_muted),
+                    )
+                }),
+        )
         .child(
             h_flex()
+                .flex_shrink_0()
                 .gap(8.0)
                 .items_center()
-                .when_some(
-                    super::collapsed_sidebar_button(view, profile, theme, entity.clone()),
-                    |d, btn| d.child(btn),
-                )
-                .child(
-                    div().id("home-page-title").child(
-                        text(page_title)
-                            .size(20.0)
-                            .weight(600)
-                            .color(theme.kit.text_primary),
-                    ),
-                ),
-        )
-        .when(is_subpage, |d| {
-            d.child(
-                h_flex()
-                    .id("home-new-doc-btn")
-                    .h(30.0)
-                    .px(12.0)
-                    .gap(6.0)
-                    .items_center()
-                    .rounded(6.0)
-                    .bg(theme.kit.accent)
-                    .hover(|s| s.bg(theme.kit.accent_hover))
-                    .cursor_pointer()
-                    .on_click(move |_, _, app| {
-                        e_new_top.update(app, |this, tcx| {
-                            this.home_new_menu_open = !this.home_new_menu_open;
-                            tcx.notify();
-                        });
-                    })
-                    .child(icons::add(13.0, Color::WHITE))
-                    .child(text("新建").size(13.0).weight(500).color(Color::WHITE))
-                    .child(icons::chevron_down(12.0, Color::WHITE)),
-            )
-        });
+                .when(!is_subpage, |d| {
+                    d.child(
+                        h_flex()
+                            .id("home-ask-ai-pill")
+                            .h(32.0)
+                            .px(12.0)
+                            .gap(6.0)
+                            .items_center()
+                            .rounded(8.0)
+                            .bg(theme.memory_soft)
+                            .border_1()
+                            .border_color(theme.memory_border)
+                            .hover(|s| s.bg(theme.active_bg).border_color(theme.kit.accent))
+                            .cursor_pointer()
+                            .on_click(move |_, _, app| {
+                                e_ask_ai.update(app, |this, tcx| {
+                                    this.workspace_ai_open = true;
+                                    tcx.notify();
+                                });
+                            })
+                            .child(icons::sparkles(14.0, theme.memory_accent))
+                            .child(
+                                text(t(locale, "home.ask_ai"))
+                                    .size(12.5)
+                                    .weight(600)
+                                    .color(theme.memory_accent),
+                            ),
+                    )
+                })
+                .when(is_subpage, |d| {
+                    d.child(
+                        h_flex()
+                            .id("home-new-doc-btn")
+                            .h(32.0)
+                            .px(12.0)
+                            .gap(6.0)
+                            .items_center()
+                            .rounded(8.0)
+                            .bg(theme.kit.accent)
+                            .hover(|s| s.bg(theme.kit.accent_hover))
+                            .cursor_pointer()
+                            .on_click(move |_, _, app| {
+                                e_new_top.update(app, |this, tcx| {
+                                    this.home_new_menu_open = !this.home_new_menu_open;
+                                    tcx.notify();
+                                });
+                            })
+                            .child(icons::add(13.0, Color::WHITE))
+                            .child(text("新建").size(13.0).weight(500).color(Color::WHITE))
+                            .child(icons::chevron_down(12.0, Color::WHITE)),
+                    )
+                }),
+        );
 
     let mut content = v_flex()
         .id("home-scroll-inner")
         .w_full()
+        .max_w(1180.0)
         .px(pad)
-        .pt(view.titlebar_inset + 4.0)
+        .pt(view.titlebar_inset + 12.0)
         .pb(48.0)
-        .gap(16.0)
+        .gap(20.0)
         .child(header);
 
-    // 3 white bordered action cards matching `apps/web/src/pages/home.tsx` lines 333-342
+    // 4 balanced quick-action cards
     if !is_subpage {
         let e_act_new = entity.clone();
         let e_act_sync = entity.clone();
         let e_act_tpl = entity.clone();
+        let e_act_noema = entity.clone();
+        let noema_desc = if pending_count > 0 {
+            format!("{cortex_count} 条皮层 · {pending_count} 条待审核")
+        } else {
+            format!("{cortex_count} 条皮层记忆 · PageIndex")
+        };
 
         let cards_row = h_flex()
             .w_full()
@@ -102,9 +175,10 @@ pub fn render_home_view(
             .flex_wrap()
             .child(action_card(
                 "qa-create",
-                icons::new_doc_glyph(26.0),
+                icons::new_doc_glyph(22.0),
+                theme.active_bg,
                 "新建",
-                "新建文档开始协作",
+                "新建文档、表格或画板",
                 true,
                 view.home_new_menu_open,
                 compact,
@@ -118,7 +192,8 @@ pub fn render_home_view(
             ))
             .child(action_card(
                 "qa-sync",
-                icons::upload_glyph(26.0),
+                icons::upload_glyph(22.0),
+                theme.status_rev_bg,
                 "上传与导入",
                 "同步 Rust 后端或导入文档",
                 false,
@@ -128,16 +203,17 @@ pub fn render_home_view(
                 move |app| {
                     e_act_sync.update(app, |this, tcx| {
                         this.home_new_menu_open = false;
-                        this.server_dialog_open = true;
+                        this.open_settings(crate::views::settings::SettingsPage::Connection, tcx);
                         tcx.notify();
                     });
                 },
             ))
             .child(action_card(
                 "qa-tpl",
-                icons::template_glyph(26.0),
+                icons::template_glyph(22.0),
+                theme.status_done_bg,
                 "模板库",
-                "选择模板快速新建",
+                "选择结构化模板快速开始",
                 false,
                 false,
                 compact,
@@ -149,72 +225,35 @@ pub fn render_home_view(
                         tcx.notify();
                     });
                 },
+            ))
+            .child(action_card_owned(
+                "qa-noema",
+                icons::brain(20.0, theme.memory_accent),
+                theme.memory_soft,
+                t(locale, "home.noema_card"),
+                noema_desc,
+                false,
+                false,
+                compact,
+                theme,
+                move |app| {
+                    e_act_noema.update(app, |this, tcx| {
+                        this.home_new_menu_open = false;
+                        this.wiki_tab = if this.snapshot.noema.pending_candidate_count() > 0 {
+                            WikiTab::Hippocampus
+                        } else {
+                            WikiTab::Cortex
+                        };
+                        this.switch_module(NavModule::Wiki);
+                        tcx.notify();
+                    });
+                },
             ));
 
         content = content.child(cards_row);
     }
 
-    // Inline "新建" dropdown menu matching `apps/web/src/pages/home.tsx` lines 310-321
-    if view.home_new_menu_open {
-        let items = [
-            ("文档", "doc", "未命名文档", false),
-            ("表格", "sheet", "未命名表格", false),
-            ("多维表格", "base", "未命名多维表格", false),
-            ("幻灯片", "slides", "未命名幻灯片", false),
-            ("画板", "board", "未命名画板", false),
-            ("思维导图", "board", "未命名思维导图", true),
-            ("文件夹", "folder", "未命名文件夹", false),
-        ];
-        let mut menu_box = v_flex()
-            .id("home-new-dropdown")
-            .w(240.0)
-            .py(4.0)
-            .bg(theme.canvas_bg)
-            .border_1()
-            .border_color(theme.kit.border)
-            .rounded(8.0)
-            .shadow_md();
-
-        for (i, (label, kind, default_title, is_mindmap)) in items.iter().enumerate() {
-            if *kind == "folder" {
-                menu_box = menu_box.child(div().w_full().h(1.0).my(3.0).bg(theme.kit.border));
-            }
-            let e_item = entity.clone();
-            let k = (*kind).to_string();
-            let t = (*default_title).to_string();
-            let mindmap = *is_mindmap;
-            menu_box = menu_box.child(
-                h_flex()
-                    .id(("home-new-opt", i))
-                    .w_full()
-                    .h(36.0)
-                    .px(14.0)
-                    .gap(10.0)
-                    .items_center()
-                    .hover(|s| s.bg(theme.hover_bg))
-                    .cursor_pointer()
-                    .on_click(move |_, _, app| {
-                        e_item.update(app, |this, tcx| {
-                            this.create_new_item(&t, &k, tcx);
-                            if k == "board" {
-                                this.board_mode_mindmap = mindmap;
-                            }
-                            tcx.notify();
-                        });
-                    })
-                    .child(icons::file_kind(kind, 18.0))
-                    .child(text(*label).size(13.5).color(theme.kit.text_primary)),
-            );
-        }
-        content = content.child(
-            h_flex()
-                .w_full()
-                .when(is_subpage, |d| d.justify_end())
-                .child(menu_box),
-        );
-    }
-
-    // Pinned docs collapsible strip matching `apps/web/src/pages/home.tsx` lines 350-371
+    // Pinned docs collapsible strip
     let pinned_docs: Vec<&DocMeta> = view
         .snapshot
         .docs
@@ -248,12 +287,16 @@ pub fn render_home_view(
                 .child(
                     text("置顶文档")
                         .size(13.0)
-                        .weight(500)
+                        .weight(600)
                         .color(theme.kit.text_secondary),
                 )
-                .child(
-                    Badge::new("home-pin-cnt", format!("{}", pinned_docs.len())).theme(theme.kit),
-                ),
+                .child(icons::count_badge(
+                    "home-pin-cnt",
+                    format!("{}", pinned_docs.len()),
+                    theme.surface_subtle,
+                    theme.kit.text_primary,
+                    Some(theme.border_subtle),
+                )),
         );
 
         if !view.home_pins_collapsed {
@@ -266,21 +309,22 @@ pub fn render_home_view(
                     h_flex()
                         .id(("home-pin-card", idx))
                         .when(compact, |d| d.w_full())
-                        .when(!compact, |d| d.w(240.0))
+                        .when(!compact, |d| d.flex_1().min_w(220.0).max_w(360.0))
                         .px(14.0)
-                        .py(10.0)
+                        .py(11.0)
                         .gap(10.0)
                         .items_center()
                         .justify_between()
-                        .bg(theme.canvas_bg)
+                        .bg(theme.surface_card)
                         .border_1()
-                        .border_color(theme.kit.border)
-                        .rounded(8.0)
+                        .border_color(theme.border_subtle)
+                        .rounded(10.0)
                         .hover(|s| s.bg(theme.hover_bg).border_color(theme.kit.accent))
                         .child(
                             h_flex()
                                 .id(("home-pin-open", idx))
                                 .flex_1()
+                                .min_w(0.0)
                                 .gap(10.0)
                                 .items_center()
                                 .cursor_pointer()
@@ -290,15 +334,26 @@ pub fn render_home_view(
                                         tcx.notify();
                                     });
                                 })
-                                .child(icons::file_kind(&doc.kind, 18.0))
+                                .child(
+                                    h_flex()
+                                        .w(32.0)
+                                        .h(32.0)
+                                        .flex_shrink_0()
+                                        .rounded(8.0)
+                                        .bg(theme.surface_subtle)
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icons::file_kind(&doc.kind, 18.0)),
+                                )
                                 .child(
                                     v_flex()
                                         .flex_1()
+                                        .min_w(0.0)
                                         .gap(2.0)
                                         .child(
                                             text(doc.title.clone())
                                                 .size(13.0)
-                                                .weight(500)
+                                                .weight(600)
                                                 .color(theme.kit.text_primary),
                                         )
                                         .child(
@@ -327,7 +382,7 @@ pub fn render_home_view(
         content = content.child(pin_section);
     }
 
-    // Filter tabs + Type filter + List/Grid toggle matching `apps/web/src/pages/home.tsx` lines 372-377
+    // Filter tabs + Type filter + List/Grid toggle
     let active_tab = match view.active_module {
         NavModule::Favorites => HomeTab::Favorites,
         _ => view.home_tab,
@@ -344,16 +399,16 @@ pub fn render_home_view(
         (HomeTab::Favorites, "收藏"),
     ];
 
-    let mut tabs_row = h_flex().gap(22.0).items_center().flex_wrap();
+    let mut tabs_row = h_flex().gap(20.0).items_center().flex_wrap();
     if is_subpage {
         tabs_row = tabs_row.child(
-            div().pb(10.0).child(
+            div().pb(8.0).child(
                 text(if view.active_module == NavModule::Favorites {
                     "收藏的文档"
                 } else {
                     "最近访问"
                 })
-                .size(14.0)
+                .size(14.5)
                 .weight(600)
                 .color(theme.kit.text_primary),
             ),
@@ -393,6 +448,7 @@ pub fn render_home_view(
                         div()
                             .w_full()
                             .h(2.0)
+                            .rounded(999.0)
                             .bg(if is_active {
                                 theme.kit.accent
                             } else {
@@ -411,13 +467,23 @@ pub fn render_home_view(
         .child(
             h_flex()
                 .id("home-type-filter")
-                .h(28.0)
-                .px(8.0)
+                .h(30.0)
+                .px(10.0)
                 .gap(4.0)
                 .items_center()
-                .rounded(6.0)
+                .rounded(7.0)
+                .border_1()
+                .border_color(if filter_active {
+                    theme.kit.accent
+                } else {
+                    theme.border_subtle
+                })
+                .bg(if filter_active {
+                    theme.active_bg
+                } else {
+                    theme.surface_card
+                })
                 .cursor_pointer()
-                .when(filter_active, |d| d.bg(theme.active_bg))
                 .when(!filter_active, |d| d.hover(|s| s.bg(theme.hover_bg)))
                 .on_click(move |_, _, app| {
                     e_type_filter.update(app, |this, tcx| {
@@ -448,8 +514,10 @@ pub fn render_home_view(
             h_flex()
                 .p(2.0)
                 .gap(2.0)
-                .rounded(6.0)
-                .bg(theme.sidebar_bg)
+                .rounded(7.0)
+                .bg(theme.surface_subtle)
+                .border_1()
+                .border_color(theme.border_subtle)
                 .child(
                     h_flex()
                         .id("home-view-list")
@@ -460,7 +528,7 @@ pub fn render_home_view(
                         .rounded(5.0)
                         .cursor_pointer()
                         .when(view.home_view_kind == HomeViewKind::List, |d| {
-                            d.bg(theme.canvas_bg)
+                            d.bg(theme.surface_card)
                         })
                         .when(view.home_view_kind != HomeViewKind::List, |d| {
                             d.hover(|s| s.bg(theme.hover_bg))
@@ -490,7 +558,7 @@ pub fn render_home_view(
                         .rounded(5.0)
                         .cursor_pointer()
                         .when(view.home_view_kind == HomeViewKind::Grid, |d| {
-                            d.bg(theme.canvas_bg)
+                            d.bg(theme.surface_card)
                         })
                         .when(view.home_view_kind != HomeViewKind::Grid, |d| {
                             d.hover(|s| s.bg(theme.hover_bg))
@@ -524,7 +592,7 @@ pub fn render_home_view(
                 .child(tabs_row)
                 .child(controls_right),
         )
-        .child(div().w_full().h(1.0).bg(theme.kit.border));
+        .child(div().w_full().h(1.0).bg(theme.border_subtle));
 
     content = content.child(bar_row);
 
@@ -533,9 +601,7 @@ pub fn render_home_view(
         .docs
         .iter()
         .filter(|d| !d.trashed && d.kind != "folder")
-        .filter(|d| {
-            view.home_kind_filter == "all" || d.kind == view.home_kind_filter
-        })
+        .filter(|d| view.home_kind_filter == "all" || d.kind == view.home_kind_filter)
         .filter(|d| match active_tab {
             HomeTab::Recent | HomeTab::Updated => true,
             HomeTab::Mine => d.creator_name == view.snapshot.user.name,
@@ -569,7 +635,7 @@ pub fn render_home_view(
                 .bg(theme.callout_bg)
                 .border_1()
                 .border_color(theme.callout_border)
-                .rounded(6.0)
+                .rounded(8.0)
                 .child(
                     Button::new("batch-all", if all_selected { "取消全选" } else { "全选" })
                         .ghost()
@@ -665,12 +731,16 @@ pub fn render_home_view(
                 .gap(12.0)
                 .items_center()
                 .justify_center()
+                .rounded(10.0)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .bg(theme.surface_subtle)
                 .child(
                     h_flex()
                         .w(48.0)
                         .h(48.0)
                         .rounded(24.0)
-                        .bg(theme.sidebar_bg)
+                        .bg(theme.surface_card)
                         .items_center()
                         .justify_center()
                         .child(if active_tab == HomeTab::Favorites {
@@ -683,7 +753,11 @@ pub fn render_home_view(
                 .child(
                     Button::new(
                         "home-empty-action",
-                        if has_filter { "查看所有类型" } else { "+ 新建文档" },
+                        if has_filter {
+                            "查看所有类型"
+                        } else {
+                            "+ 新建文档"
+                        },
                     )
                     .secondary()
                     .size(ButtonSize::Sm)
@@ -720,25 +794,25 @@ pub fn render_home_view(
                     .id(("home-grid-card", idx))
                     .when(compact, |d| d.w_full())
                     .when(!compact, |d| d.w(268.0))
-                    .bg(theme.canvas_bg)
+                    .bg(theme.surface_card)
                     .border_1()
                     .border_color(if is_sel {
                         theme.kit.accent
                     } else {
-                        theme.kit.border
+                        theme.border_subtle
                     })
-                    .rounded(8.0)
+                    .rounded(10.0)
                     .hover(|s| s.border_color(theme.kit.accent))
                     .overflow_hidden()
                     .child(
                         div()
                             .relative()
                             .w_full()
-                            .h(96.0)
+                            .h(92.0)
                             .bg(if is_sel {
                                 theme.callout_bg
                             } else {
-                                theme.sidebar_bg
+                                theme.surface_subtle
                             })
                             .child(
                                 h_flex()
@@ -753,7 +827,25 @@ pub fn render_home_view(
                                             tcx.notify();
                                         });
                                     })
-                                    .child(icons::file_kind(&doc.kind, 34.0)),
+                                    .child(icons::file_kind(&doc.kind, 32.0)),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .right(8.0)
+                                    .top(8.0)
+                                    .px(7.0)
+                                    .py(2.0)
+                                    .rounded(999.0)
+                                    .bg(theme.surface_card)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .child(
+                                        text(doc_kind_label(locale, &doc.kind))
+                                            .size(10.0)
+                                            .weight(600)
+                                            .color(theme.kit.text_secondary),
+                                    ),
                             )
                             .child(
                                 h_flex()
@@ -776,13 +868,13 @@ pub fn render_home_view(
                                         h_flex()
                                             .w(16.0)
                                             .h(16.0)
-                                            .rounded(3.0)
+                                            .rounded(4.0)
                                             .items_center()
                                             .justify_center()
                                             .bg(if is_sel {
                                                 theme.kit.accent
                                             } else {
-                                                theme.canvas_bg
+                                                theme.surface_card
                                             })
                                             .border_1()
                                             .border_color(if is_sel {
@@ -796,16 +888,17 @@ pub fn render_home_view(
                                     ),
                             ),
                     )
-                    .child(div().w_full().h(1.0).bg(theme.kit.border))
+                    .child(div().w_full().h(1.0).bg(theme.border_subtle))
                     .child(
                         v_flex()
                             .w_full()
                             .p(12.0)
-                            .gap(6.0)
+                            .gap(8.0)
                             .child(
                                 v_flex()
                                     .id(("home-g-title", idx))
                                     .w_full()
+                                    .min_w(0.0)
                                     .gap(2.0)
                                     .cursor_pointer()
                                     .on_click(move |_, _, app| {
@@ -830,11 +923,11 @@ pub fn render_home_view(
                                 h_flex()
                                     .w_full()
                                     .gap(2.0)
-                                    .flex_wrap()
+                                    .justify_between()
                                     .items_center()
                                     .child(icons::icon_button(
                                         ("home-g-star", idx),
-                                        icons::star(doc.starred, 15.0, theme.kit.text_muted),
+                                        icons::star(doc.starred, 14.0, theme.kit.text_muted),
                                         26.0,
                                         theme.hover_bg,
                                         move |_, _, app| {
@@ -844,81 +937,95 @@ pub fn render_home_view(
                                             });
                                         },
                                     ))
-                                    .child(
-                                        Button::new(
-                                            ("home-g-pin", idx),
-                                            if doc.pinned { "已置顶" } else { "置顶" },
-                                        )
-                                        .ghost()
-                                        .size(ButtonSize::Sm)
-                                        .theme(theme.kit)
-                                        .on_click(move |_, app| {
+                                    .child(icons::icon_button(
+                                        ("home-g-pin", idx),
+                                        icons::pin(
+                                            doc.pinned,
+                                            14.0,
+                                            if doc.pinned {
+                                                theme.kit.accent
+                                            } else {
+                                                theme.kit.text_muted
+                                            },
+                                        ),
+                                        26.0,
+                                        theme.hover_bg,
+                                        move |_, _, app| {
                                             e_pin.update(app, |this, tcx| {
                                                 this.toggle_pin(did, tcx);
                                                 tcx.notify();
                                             });
-                                        }),
-                                    )
-                                    .child(
-                                        Button::new(("home-g-ren", idx), "重命名")
-                                            .ghost()
-                                            .size(ButtonSize::Sm)
-                                            .theme(theme.kit)
-                                            .on_click(move |win, app| {
-                                                let fh = ren_focus.read(app).focus_handle().clone();
-                                                e_ren.update(app, |this, tcx| {
-                                                    this.open_rename_dialog(did, tcx);
-                                                    tcx.notify();
-                                                });
-                                                win.focus(&fh);
-                                            }),
-                                    )
-                                    .child(
-                                        Button::new(("home-g-dup", idx), "副本")
-                                            .ghost()
-                                            .size(ButtonSize::Sm)
-                                            .theme(theme.kit)
-                                            .on_click(move |_, app| {
-                                                e_dup.update(app, |this, tcx| {
-                                                    this.duplicate_doc(did, tcx);
-                                                    tcx.notify();
-                                                });
-                                            }),
-                                    )
-                                    .child(
-                                        Button::new(("home-g-share", idx), "分享")
-                                            .ghost()
-                                            .size(ButtonSize::Sm)
-                                            .theme(theme.kit)
-                                            .on_click(move |_, app| {
-                                                e_share.update(app, |this, tcx| {
-                                                    this.open_doc(did, tcx);
-                                                    this.share_drawer_open = true;
-                                                    tcx.notify();
-                                                });
-                                            }),
-                                    )
-                                    .child(
-                                        Button::new(("home-g-del", idx), "删除")
-                                            .ghost()
-                                            .size(ButtonSize::Sm)
-                                            .theme(theme.kit)
-                                            .on_click(move |_, app| {
-                                                e_trash.update(app, |this, tcx| {
-                                                    this.trash_doc(did, tcx);
-                                                    tcx.notify();
-                                                });
-                                            }),
-                                    ),
+                                        },
+                                    ))
+                                    .child(icons::icon_button(
+                                        ("home-g-ren", idx),
+                                        icons::edit(14.0, theme.kit.text_muted),
+                                        26.0,
+                                        theme.hover_bg,
+                                        move |_, win, app| {
+                                            let fh = ren_focus.read(app).focus_handle().clone();
+                                            e_ren.update(app, |this, tcx| {
+                                                this.open_rename_dialog(did, tcx);
+                                                tcx.notify();
+                                            });
+                                            win.focus(&fh);
+                                        },
+                                    ))
+                                    .child(icons::icon_button(
+                                        ("home-g-dup", idx),
+                                        icons::copy(14.0, theme.kit.text_muted),
+                                        26.0,
+                                        theme.hover_bg,
+                                        move |_, _, app| {
+                                            e_dup.update(app, |this, tcx| {
+                                                this.duplicate_doc(did, tcx);
+                                                tcx.notify();
+                                            });
+                                        },
+                                    ))
+                                    .child(icons::icon_button(
+                                        ("home-g-share", idx),
+                                        icons::share(14.0, theme.kit.text_muted),
+                                        26.0,
+                                        theme.hover_bg,
+                                        move |_, _, app| {
+                                            e_share.update(app, |this, tcx| {
+                                                this.open_doc(did, tcx);
+                                                this.share_drawer_open = true;
+                                                tcx.notify();
+                                            });
+                                        },
+                                    ))
+                                    .child(icons::icon_button(
+                                        ("home-g-del", idx),
+                                        icons::trash(14.0, theme.kit.text_muted),
+                                        26.0,
+                                        theme.hover_bg,
+                                        move |_, _, app| {
+                                            e_trash.update(app, |this, tcx| {
+                                                this.trash_doc(did, tcx);
+                                                tcx.notify();
+                                            });
+                                        },
+                                    )),
                             ),
                     ),
             );
         }
         content = content.child(grid);
     } else {
-        // Hairline 5-column table matching `apps/web/src/pages/home.tsx` lines 386-465
+        // Framed, spacious table with compact icon action buttons (zero right-edge clipping)
         let show_full_cols = profile.mode == LayoutMode::Expanded;
-        let mut table = v_flex().id("home-doc-table").w_full();
+        let action_col_w = if compact { 96.0 } else { 184.0 };
+        let mut table = v_flex()
+            .id("home-doc-table")
+            .w_full()
+            .rounded(10.0)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .bg(theme.surface_card)
+            .overflow_hidden();
+
         let time_col_label = if active_tab == HomeTab::Recent {
             "最近访问"
         } else {
@@ -933,14 +1040,16 @@ pub fn render_home_view(
                     h_flex()
                         .w_full()
                         .h(38.0)
-                        .px(8.0)
+                        .px(12.0)
                         .gap(10.0)
                         .items_center()
+                        .bg(theme.surface_subtle)
                         .child(
                             h_flex()
                                 .id("home-select-all-chk")
                                 .w(24.0)
                                 .h(24.0)
+                                .flex_shrink_0()
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
@@ -953,64 +1062,71 @@ pub fn render_home_view(
                                 })
                                 .child(
                                     div()
-                                        .w(16.0)
-                                        .h(16.0)
-                                        .rounded(3.0)
-                                        .bg(theme.canvas_bg)
+                                        .w(15.0)
+                                        .h(15.0)
+                                        .rounded(4.0)
+                                        .bg(theme.surface_card)
                                         .border_1()
                                         .border_color(theme.kit.border_strong),
                                 ),
                         )
                         .child(
-                            div().flex_1().child(
+                            div().flex_1().min_w(0.0).child(
                                 text("标题")
                                     .size(12.0)
+                                    .weight(500)
                                     .color(theme.kit.text_muted),
                             ),
                         )
                         .when(show_full_cols, |d| {
                             d.child(
-                                div().w(105.0).child(
+                                div().w(100.0).flex_shrink_0().child(
                                     text("位置")
                                         .size(12.0)
+                                        .weight(500)
                                         .color(theme.kit.text_muted),
                                 ),
                             )
                             .child(
-                                div().w(84.0).child(
+                                div().w(76.0).flex_shrink_0().child(
                                     text("所有者")
                                         .size(12.0)
+                                        .weight(500)
                                         .color(theme.kit.text_muted),
                                 ),
                             )
                             .child(
-                                div().w(96.0).child(
+                                div().w(92.0).flex_shrink_0().child(
                                     text("创建时间")
                                         .size(12.0)
+                                        .weight(500)
                                         .color(theme.kit.text_muted),
                                 ),
                             )
                         })
                         .when(!compact, |d| {
                             d.child(
-                                div().w(86.0).child(
+                                div().w(86.0).flex_shrink_0().child(
                                     text(time_col_label)
                                         .size(12.0)
+                                        .weight(500)
                                         .color(theme.kit.text_muted),
                                 ),
                             )
                         })
                         .child(
-                            div().w(if compact { 126.0 } else { 276.0 }).child(
+                            div().w(action_col_w).flex_shrink_0().child(
                                 text("操作")
                                     .size(12.0)
+                                    .weight(500)
                                     .color(theme.kit.text_muted),
                             ),
                         ),
                 )
-                .child(div().w_full().h(1.0).bg(theme.kit.border));
+                .child(div().w_full().h(1.0).bg(theme.border_subtle));
         }
 
+        let last_row = filtered.len().saturating_sub(1);
         for (idx, doc) in filtered.iter().enumerate() {
             let did = doc.id;
             let is_sel = view.selected_doc_ids.contains(&did);
@@ -1029,8 +1145,8 @@ pub fn render_home_view(
                     h_flex()
                         .id(("home-list-row", idx))
                         .w_full()
-                        .h(54.0)
-                        .px(8.0)
+                        .h(52.0)
+                        .px(12.0)
                         .gap(10.0)
                         .items_center()
                         .when(is_sel, |d| d.bg(theme.callout_bg))
@@ -1040,6 +1156,7 @@ pub fn render_home_view(
                                 .id(("home-row-chk", idx))
                                 .w(24.0)
                                 .h(24.0)
+                                .flex_shrink_0()
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
@@ -1051,15 +1168,15 @@ pub fn render_home_view(
                                 })
                                 .child(
                                     h_flex()
-                                        .w(16.0)
-                                        .h(16.0)
-                                        .rounded(3.0)
+                                        .w(15.0)
+                                        .h(15.0)
+                                        .rounded(4.0)
                                         .items_center()
                                         .justify_center()
                                         .bg(if is_sel {
                                             theme.kit.accent
                                         } else {
-                                            theme.canvas_bg
+                                            theme.surface_card
                                         })
                                         .border_1()
                                         .border_color(if is_sel {
@@ -1076,6 +1193,7 @@ pub fn render_home_view(
                             h_flex()
                                 .id(("home-row-open", idx))
                                 .flex_1()
+                                .min_w(0.0)
                                 .gap(10.0)
                                 .items_center()
                                 .cursor_pointer()
@@ -1095,21 +1213,21 @@ pub fn render_home_view(
                         )
                         .when(show_full_cols, |d| {
                             d.child(
-                                div().w(105.0).child(
+                                div().w(100.0).flex_shrink_0().child(
                                     text(doc.location.clone())
                                         .size(12.5)
                                         .color(theme.kit.text_secondary),
                                 ),
                             )
                             .child(
-                                div().w(84.0).child(
+                                div().w(76.0).flex_shrink_0().child(
                                     text(doc.creator_name.clone())
                                         .size(12.5)
                                         .color(theme.kit.text_secondary),
                                 ),
                             )
                             .child(
-                                div().w(96.0).child(
+                                div().w(92.0).flex_shrink_0().child(
                                     text(doc.created_at.clone())
                                         .size(12.5)
                                         .color(theme.kit.text_muted),
@@ -1118,7 +1236,7 @@ pub fn render_home_view(
                         })
                         .when(!compact, |d| {
                             d.child(
-                                div().w(86.0).child(
+                                div().w(86.0).flex_shrink_0().child(
                                     text(doc.updated_at.clone())
                                         .size(12.5)
                                         .color(theme.kit.text_muted),
@@ -1127,99 +1245,127 @@ pub fn render_home_view(
                         })
                         .child(
                             h_flex()
-                                .w(if compact { 126.0 } else { 276.0 })
-                                .gap(2.0)
+                                .w(action_col_w)
+                                .flex_shrink_0()
+                                .gap(3.0)
                                 .items_center()
-                                .child(icons::icon_button(
-                                    ("home-star", idx),
-                                    icons::star(doc.starred, 15.0, theme.kit.text_muted),
-                                    26.0,
-                                    theme.hover_bg,
-                                    move |_, _, app| {
-                                        e_star.update(app, |this, tcx| {
-                                            this.toggle_star(did, tcx);
-                                            tcx.notify();
-                                        });
-                                    },
-                                ))
-                                .when(!compact, |d| {
-                                    d.child(
-                                        Button::new(
-                                            ("home-pin", idx),
-                                            if doc.pinned { "已置顶" } else { "置顶" },
-                                        )
-                                        .ghost()
-                                        .size(ButtonSize::Sm)
-                                        .theme(theme.kit)
-                                        .on_click(move |_, app| {
-                                            e_pin.update(app, |this, tcx| {
-                                                this.toggle_pin(did, tcx);
+                                .child(
+                                    icons::icon_button(
+                                        ("home-star", idx),
+                                        icons::star(doc.starred, 15.0, theme.kit.text_muted),
+                                        28.0,
+                                        theme.hover_bg,
+                                        move |_, _, app| {
+                                            e_star.update(app, |this, tcx| {
+                                                this.toggle_star(did, tcx);
                                                 tcx.notify();
                                             });
-                                        }),
+                                        },
+                                    )
+                                    .a11y_label("收藏"),
+                                )
+                                .when(!compact, |d| {
+                                    d.child(
+                                        icons::icon_button(
+                                            ("home-pin", idx),
+                                            icons::pin(
+                                                doc.pinned,
+                                                15.0,
+                                                if doc.pinned {
+                                                    theme.kit.accent
+                                                } else {
+                                                    theme.kit.text_muted
+                                                },
+                                            ),
+                                            28.0,
+                                            theme.hover_bg,
+                                            move |_, _, app| {
+                                                e_pin.update(app, |this, tcx| {
+                                                    this.toggle_pin(did, tcx);
+                                                    tcx.notify();
+                                                });
+                                            },
+                                        )
+                                        .when(doc.pinned, |b| b.bg(theme.active_bg))
+                                        .a11y_label(if doc.pinned { "取消置顶" } else { "置顶" }),
                                     )
                                     .child(
-                                        Button::new(("home-ren", idx), "重命名")
-                                            .ghost()
-                                            .size(ButtonSize::Sm)
-                                            .theme(theme.kit)
-                                            .on_click(move |win, app| {
+                                        icons::icon_button(
+                                            ("home-ren", idx),
+                                            icons::edit(14.5, theme.kit.text_muted),
+                                            28.0,
+                                            theme.hover_bg,
+                                            move |_, win, app| {
                                                 let fh = ren_focus.read(app).focus_handle().clone();
                                                 e_ren.update(app, |this, tcx| {
                                                     this.open_rename_dialog(did, tcx);
                                                     tcx.notify();
                                                 });
                                                 win.focus(&fh);
-                                            }),
+                                            },
+                                        )
+                                        .a11y_label("重命名"),
                                     )
                                     .child(
-                                        Button::new(("home-dup", idx), "副本")
-                                            .ghost()
-                                            .size(ButtonSize::Sm)
-                                            .theme(theme.kit)
-                                            .on_click(move |_, app| {
+                                        icons::icon_button(
+                                            ("home-dup", idx),
+                                            icons::copy(14.5, theme.kit.text_muted),
+                                            28.0,
+                                            theme.hover_bg,
+                                            move |_, _, app| {
                                                 e_dup.update(app, |this, tcx| {
                                                     this.duplicate_doc(did, tcx);
                                                     tcx.notify();
                                                 });
-                                            }),
+                                            },
+                                        )
+                                        .a11y_label("创建副本"),
                                     )
                                 })
                                 .child(
-                                    Button::new(("home-share-row", idx), "分享")
-                                        .ghost()
-                                        .size(ButtonSize::Sm)
-                                        .theme(theme.kit)
-                                        .on_click(move |_, app| {
+                                    icons::icon_button(
+                                        ("home-share-row", idx),
+                                        icons::share(14.5, theme.kit.text_muted),
+                                        28.0,
+                                        theme.hover_bg,
+                                        move |_, _, app| {
                                             e_share.update(app, |this, tcx| {
                                                 this.open_doc(did, tcx);
                                                 this.share_drawer_open = true;
                                                 tcx.notify();
                                             });
-                                        }),
+                                        },
+                                    )
+                                    .a11y_label("分享"),
                                 )
                                 .child(
-                                    Button::new(("home-trash", idx), "删除")
-                                        .ghost()
-                                        .size(ButtonSize::Sm)
-                                        .theme(theme.kit)
-                                        .on_click(move |_, app| {
+                                    icons::icon_button(
+                                        ("home-trash", idx),
+                                        icons::trash(14.5, theme.kit.text_muted),
+                                        28.0,
+                                        theme.hover_bg,
+                                        move |_, _, app| {
                                             e_trash.update(app, |this, tcx| {
                                                 this.trash_doc(did, tcx);
                                                 tcx.notify();
                                             });
-                                        }),
+                                        },
+                                    )
+                                    .a11y_label("移至回收站"),
                                 ),
                         ),
                 )
-                .child(div().w_full().h(1.0).bg(theme.kit.border));
+                .when(idx < last_row, |d| {
+                    d.child(div().w_full().h(1.0).bg(theme.border_subtle))
+                });
         }
 
         content = content.child(table);
     }
 
-    div().size_full().child(
-        VScroll::new("home-view", view.main_scroll_y, content)
+    let centered_scroll = h_flex().w_full().justify_center().child(content);
+    let mut root = div().relative().size_full().child(
+        VScroll::new("home-view", view.main_scroll_y, centered_scroll)
             .bg(theme.canvas_bg)
             .theme(theme.kit)
             .on_scroll(move |dy, max_s, _, app| {
@@ -1228,15 +1374,139 @@ pub fn render_home_view(
                     tcx.notify();
                 });
             }),
-    )
+    );
+
+    if view.home_new_menu_open {
+        let e_dismiss = entity.clone();
+        let items = [
+            ("文档", "doc", "未命名文档", false),
+            ("表格", "sheet", "未命名表格", false),
+            ("多维表格", "base", "未命名多维表格", false),
+            ("幻灯片", "slides", "未命名幻灯片", false),
+            ("画板", "board", "未命名画板", false),
+            ("思维导图", "board", "未命名思维导图", true),
+            ("OpenPencil 设计稿", "design", "未命名设计稿", false),
+            ("文件夹", "folder", "未命名文件夹", false),
+        ];
+        let mut menu_box = v_flex()
+            .id("home-new-dropdown")
+            .w(232.0)
+            .py(6.0)
+            .bg(theme.surface_card)
+            .border_1()
+            .border_color(theme.kit.border)
+            .rounded(10.0)
+            .shadow_md()
+            .block_mouse();
+
+        for (i, (label, kind, default_title, is_mindmap)) in items.iter().enumerate() {
+            if *kind == "folder" {
+                menu_box = menu_box.child(div().w_full().h(1.0).my(4.0).bg(theme.border_subtle));
+            }
+            let e_item = entity.clone();
+            let k = (*kind).to_string();
+            let t = (*default_title).to_string();
+            let mindmap = *is_mindmap;
+            let item_icon = if *kind == "design" {
+                icons::design_color(18.0)
+            } else {
+                icons::file_kind(kind, 18.0)
+            };
+            menu_box = menu_box.child(
+                h_flex()
+                    .id(("home-new-opt", i))
+                    .w_full()
+                    .h(34.0)
+                    .px(14.0)
+                    .gap(10.0)
+                    .items_center()
+                    .hover(|s| s.bg(theme.hover_bg))
+                    .cursor_pointer()
+                    .on_click(move |_, _, app| {
+                        e_item.update(app, |this, tcx| {
+                            if k == "design" {
+                                this.home_new_menu_open = false;
+                                this.switch_module(NavModule::Design);
+                            } else {
+                                this.create_new_item(&t, &k, tcx);
+                                if k == "board" {
+                                    this.board_mode_mindmap = mindmap;
+                                }
+                            }
+                            tcx.notify();
+                        });
+                    })
+                    .child(item_icon)
+                    .child(text(*label).size(13.5).color(theme.kit.text_primary)),
+            );
+        }
+
+        let dropdown_top = if is_subpage {
+            view.titlebar_inset + 62.0
+        } else {
+            view.titlebar_inset + 164.0
+        };
+        let positioned_menu = if is_subpage {
+            menu_box.absolute().top(dropdown_top).right(pad + extra_pr)
+        } else {
+            menu_box.absolute().top(dropdown_top).left(pad + extra_pl)
+        };
+
+        root = root
+            .child(
+                div()
+                    .id("home-new-backdrop")
+                    .absolute()
+                    .top(0.0)
+                    .left(0.0)
+                    .size_full()
+                    .on_click(move |_, _, app| {
+                        e_dismiss.update(app, |this, tcx| {
+                            this.home_new_menu_open = false;
+                            tcx.notify();
+                        });
+                    }),
+            )
+            .child(positioned_menu);
+    }
+
+    root
 }
 
 #[allow(clippy::too_many_arguments)]
 fn action_card(
     id: &'static str,
     icon: icons::SvgIcon,
+    well_bg: Color,
     title: &'static str,
     desc: &'static str,
+    show_chevron: bool,
+    active: bool,
+    compact: bool,
+    theme: OpenLarkTheme,
+    on_press: impl Fn(&mut App) + 'static,
+) -> Div {
+    action_card_owned(
+        id,
+        icon,
+        well_bg,
+        title,
+        desc.to_string(),
+        show_chevron,
+        active,
+        compact,
+        theme,
+        on_press,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn action_card_owned(
+    id: &'static str,
+    icon: icons::SvgIcon,
+    well_bg: Color,
+    title: &'static str,
+    desc: String,
     show_chevron: bool,
     active: bool,
     compact: bool,
@@ -1246,28 +1516,36 @@ fn action_card(
     h_flex()
         .id(id)
         .when(compact, |d| d.w_full())
-        .when(!compact, |d| d.flex_1().min_w(210.0).max_w(305.0))
-        .h(64.0)
+        .when(!compact, |d| d.flex_1().min_w(195.0))
+        .h(72.0)
         .px(16.0)
         .gap(12.0)
         .items_center()
-        .rounded(8.0)
+        .rounded(10.0)
         .overflow_hidden()
-        .bg(if active { theme.callout_bg } else { theme.canvas_bg })
+        .bg(if active {
+            theme.callout_bg
+        } else {
+            theme.surface_card
+        })
         .border_1()
-        .border_color(if active { theme.kit.accent } else { theme.kit.border })
-        .hover(|s| s.bg(theme.hover_bg))
+        .border_color(if active {
+            theme.kit.accent
+        } else {
+            theme.border_subtle
+        })
+        .hover(|s| s.bg(theme.hover_bg).border_color(theme.kit.accent))
         .cursor_pointer()
         .on_click(move |_, _, app| on_press(app))
         .child(
             h_flex()
-                .w(34.0)
-                .h(34.0)
+                .w(38.0)
+                .h(38.0)
                 .flex_shrink_0()
-                .rounded(8.0)
+                .rounded(10.0)
                 .items_center()
                 .justify_center()
-                .bg(theme.sidebar_bg)
+                .bg(well_bg)
                 .child(icon),
         )
         .child(
@@ -1279,7 +1557,7 @@ fn action_card(
                 .child(
                     text(title)
                         .size(14.0)
-                        .weight(500)
+                        .weight(600)
                         .color(theme.kit.text_primary),
                 )
                 .child(

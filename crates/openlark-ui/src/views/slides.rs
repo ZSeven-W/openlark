@@ -942,7 +942,7 @@ pub fn render_slides_view(
     let compact = profile.mode == LayoutMode::Compact;
     let show_left_filmstrip = !compact;
     let shell_left = if profile.mode == LayoutMode::Expanded && !view.sidebar_collapsed {
-        269.0
+        crate::shell::SIDEBAR_WIDTH + 1.0
     } else {
         0.0
     };

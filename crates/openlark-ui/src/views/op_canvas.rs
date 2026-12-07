@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use crate::theme::OpenLarkTheme;
 use jian_ui::prelude::*;
 use jian_ui::{LayoutId, Length, Painter, Style};
 use jian_widgets::TextLayout;
@@ -36,7 +37,7 @@ impl OpCanvasTransform {
     }
 
     pub fn screen_to_doc(&self, canvas_origin: Point2D, window_pt: Point2D) -> Point2D {
-        let z = self.zoom.max(0.05);
+        let z = self.zoom.max(0.001);
         Point2D::new(
             (window_pt.x - canvas_origin.x - self.pan.x) / z,
             (window_pt.y - canvas_origin.y - self.pan.y) / z,
@@ -44,24 +45,32 @@ impl OpCanvasTransform {
     }
 
     /// Computes a centered fit transform for `rects` inside `(viewport_w, viewport_h)`.
-    pub fn fit_rects(
+    pub fn fit_rects(rects: &[ResolvedOpNode], viewport_w: f32, viewport_h: f32, pad: f32) -> Self {
+        Self::fit(rects, viewport_w, viewport_h, pad, 0.0, 0.0, 2.0)
+    }
+
+    /// Opening the inspector should not recenter a design that already fits.
+    fn fit(
         rects: &[ResolvedOpNode],
         viewport_w: f32,
         viewport_h: f32,
         pad: f32,
+        left: f32,
+        inspector: f32,
+        max_zoom: f32,
     ) -> Self {
-        let visible: Vec<&ResolvedOpNode> = rects.iter().filter(|n| n.visible).collect();
-        if visible.is_empty() || viewport_w <= 20.0 || viewport_h <= 20.0 {
+        let mut visible = rects.iter().filter(|n| n.visible).peekable();
+        if visible.peek().is_none() || viewport_w <= 20.0 || viewport_h <= 20.0 {
             return Self {
                 zoom: 1.0,
-                pan: Point2D::new(pad, pad),
+                pan: Point2D::new(pad + left, pad),
             };
         }
         let mut min_x = f32::INFINITY;
         let mut min_y = f32::INFINITY;
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
-        for n in &visible {
+        for n in visible {
             min_x = min_x.min(n.x);
             min_y = min_y.min(n.y);
             max_x = max_x.max(n.x + n.width.max(1.0));
@@ -69,10 +78,12 @@ impl OpCanvasTransform {
         }
         let bw = (max_x - min_x).max(40.0);
         let bh = (max_y - min_y).max(40.0);
-        let avail_w = (viewport_w - pad * 2.0).max(40.0);
+        let avail_w = (viewport_w - left - pad * 2.0).max(40.0);
         let avail_h = (viewport_h - pad * 2.0).max(40.0);
-        let zoom = (avail_w / bw).min(avail_h / bh).clamp(0.18, 2.0);
-        let pan_x = pad + (avail_w - bw * zoom) * 0.5 - min_x * zoom;
+        let zoom = (avail_w / bw).min(avail_h / bh).clamp(0.001, max_zoom);
+        let desired_x = (viewport_w + inspector - bw * zoom) * 0.5;
+        let pan_x = desired_x.clamp(left + pad, (viewport_w - pad - bw * zoom).max(left + pad))
+            - min_x * zoom;
         let pan_y = pad + (avail_h - bh * zoom) * 0.5 - min_y * zoom;
         Self {
             zoom,
@@ -150,7 +161,7 @@ pub fn parse_op_color(raw: &str, opacity: f32) -> Option<Color> {
     Some(Color::rgba_u8(r, g, b, a))
 }
 
-/// Paints a dot-grid backdrop and all resolved OpenPencil nodes onto `painter`.
+/// The editor shows the grid and frame names. Embedded previews show just the artwork.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_op_scene(
     painter: &mut dyn Painter,
@@ -160,6 +171,8 @@ pub fn paint_op_scene(
     selected_id: Option<&str>,
     hovered_id: Option<&str>,
     dark: bool,
+    guides: bool,
+    studio: Option<(Color, Color)>,
 ) {
     if bounds.size.x <= 1.0 || bounds.size.y <= 1.0 {
         return;
@@ -168,17 +181,21 @@ pub fn paint_op_scene(
     painter.save();
     painter.clip_rect(bounds);
 
-    let bg = if dark {
+    let bg = if let Some((surface, _)) = studio {
+        surface
+    } else if dark {
         Color::rgb_u8(0x18, 0x1A, 0x1F)
     } else {
         Color::rgb_u8(0xF5, 0xF6, 0xF8)
     };
     painter.fill_rect(bounds, bg);
 
-    paint_dot_grid(painter, bounds, transform, dark);
+    if guides && studio.is_none() {
+        paint_dot_grid(painter, bounds, transform, dark);
+    }
 
-    let zoom = transform.zoom.max(0.05);
-    let accent = Color::rgb_u8(0x33, 0x70, 0xFF);
+    let zoom = transform.zoom.max(0.001);
+    let accent = studio.map_or(Color::rgb_u8(0x33, 0x70, 0xFF), |(_, accent)| accent);
     let hover_stroke = Color::rgba_u8(0x33, 0x70, 0xFF, 0.5);
     let default_text_color = if dark {
         Color::rgb_u8(0xE8, 0xEA, 0xED)
@@ -217,17 +234,35 @@ pub fn paint_op_scene(
 
         // Top-level frame title + soft elevation shadow
         if node.depth == 0 && node.kind == OpNodeKind::Frame {
-            let shadow_col = if dark {
-                Color::rgba_u8(0, 0, 0, 0.28)
+            // Two-layer elevation: a tight contact shadow plus a wide ambient blur.
+            let (contact, ambient) = if dark {
+                (Color::rgba_u8(0, 0, 0, 0.35), Color::rgba_u8(0, 0, 0, 0.30))
             } else {
-                Color::rgba_u8(0x1F, 0x23, 0x29, 0.09)
+                (
+                    Color::rgba_u8(0x1F, 0x23, 0x29, 0.06),
+                    Color::rgba_u8(0x1F, 0x23, 0x29, 0.08),
+                )
             };
-            painter.fill_round_rect(
-                Rect::xywh(rect.origin.x, rect.origin.y + 3.0, rect.size.x, rect.size.y),
-                radius.max(2.0),
-                shadow_col,
+            let r = radius.max(2.0);
+            let blur = (16.0 * zoom).clamp(4.0, 24.0);
+            painter.fill_drop_shadow(
+                Rect::xywh(rect.origin.x, rect.origin.y + 1.0, rect.size.x, rect.size.y),
+                r,
+                2.0,
+                contact,
             );
-            if zoom >= 0.32 && !node.name.trim().is_empty() {
+            painter.fill_drop_shadow(
+                Rect::xywh(
+                    rect.origin.x,
+                    rect.origin.y + blur * 0.35,
+                    rect.size.x,
+                    rect.size.y,
+                ),
+                r,
+                blur,
+                ambient,
+            );
+            if guides && zoom >= 0.32 && !node.name.trim().is_empty() {
                 let lbl_col = if selected_id == Some(node.id.as_str()) {
                     accent
                 } else if dark {
@@ -245,7 +280,10 @@ pub fn paint_op_scene(
                 .with_font_weight(500);
                 painter.draw_text(
                     &lbl,
-                    Point2D::new(rect.origin.x, (rect.origin.y - 16.0).max(bounds.origin.y + 2.0)),
+                    Point2D::new(
+                        rect.origin.x,
+                        (rect.origin.y - 16.0).max(bounds.origin.y + 2.0),
+                    ),
                 );
             }
         }
@@ -295,7 +333,7 @@ pub fn paint_op_scene(
                 let content = node.text.as_deref().unwrap_or("");
                 if !content.is_empty() {
                     let tc = fill_color.unwrap_or(default_text_color);
-                    let font_px = (node.font_size * zoom).clamp(7.0, 72.0);
+                    let font_px = (node.font_size * zoom).clamp(1.0, 72.0);
                     let line_h = font_px * 1.32;
                     painter.save();
                     painter.clip_rect(Rect::xywh(
@@ -345,7 +383,12 @@ pub fn paint_op_scene(
         if selected_id != Some(hid) {
             if let Some(node) = nodes.iter().find(|n| n.id == hid && n.visible) {
                 let tl = transform.doc_to_screen(bounds.origin, Point2D::new(node.x, node.y));
-                let rect = Rect::xywh(tl.x, tl.y, (node.width * zoom).max(1.0), (node.height * zoom).max(1.0));
+                let rect = Rect::xywh(
+                    tl.x,
+                    tl.y,
+                    (node.width * zoom).max(1.0),
+                    (node.height * zoom).max(1.0),
+                );
                 painter.stroke_rect(rect, hover_stroke, 1.0);
             }
         }
@@ -384,15 +427,46 @@ pub fn paint_op_scene(
                 }
             }
 
-            // Dimension pill below selection
+            // Prefer the outside edge for text so the badge doesn't hide the next line.
             let dim_label = if node.locked {
-                format!("{} × {} (锁定)", node.width.round() as i32, node.height.round() as i32)
+                format!(
+                    "{} × {} (锁定)",
+                    node.width.round() as i32,
+                    node.height.round() as i32
+                )
             } else {
-                format!("{} × {}", node.width.round() as i32, node.height.round() as i32)
+                format!(
+                    "{} × {}",
+                    node.width.round() as i32,
+                    node.height.round() as i32
+                )
             };
-            let pill_w = (dim_label.chars().count() as f32 * 6.5 + 12.0).max(52.0);
-            let pill_x = sel_rect.origin.x + (sel_rect.size.x - pill_w) * 0.5;
-            let pill_y = sel_rect.origin.y + sel_rect.size.y + 6.0;
+            let pill_w = (painter
+                .measure_text_family_styled(&dim_label, 10.0, "sans-serif", 600, false)
+                .ceil()
+                + 12.0)
+                .max(48.0);
+            let alongside = node.kind == OpNodeKind::Text
+                && tl.x + sw + 8.0 + pill_w < bounds.origin.x + bounds.size.x;
+            let x = if alongside {
+                tl.x + sw + 8.0
+            } else {
+                tl.x + (sw - pill_w) * 0.5
+            };
+            let y = if alongside {
+                tl.y + (sh - 18.0) * 0.5
+            } else {
+                tl.y + sh + 6.0
+            };
+            let pill_x = x.clamp(
+                bounds.origin.x,
+                (bounds.origin.x + bounds.size.x - pill_w).max(bounds.origin.x),
+            );
+            let pill_y = if y + 18.0 > bounds.origin.y + bounds.size.y {
+                (tl.y - 24.0).max(bounds.origin.y)
+            } else {
+                y
+            };
             let pill_rect = Rect::xywh(pill_x, pill_y, pill_w, 18.0);
             painter.fill_round_rect(pill_rect, 4.0, sel_color);
             let pill_txt = TextLayout::single_run(
@@ -437,6 +511,14 @@ fn paint_dot_grid(
     }
 }
 
+#[derive(Clone, Copy)]
+struct StudioViewport {
+    left: f32,
+    inspector: f32,
+    surface: Color,
+    accent: Color,
+}
+
 /// Custom `jian-ui` element that paints a resolved OpenPencil scene and records
 /// its painted bounds & effective transform for 1:1 pointer hit-testing.
 pub struct OpSceneCanvas {
@@ -445,11 +527,14 @@ pub struct OpSceneCanvas {
     fixed_height: Option<f32>,
     nodes: Vec<ResolvedOpNode>,
     transform: Option<OpCanvasTransform>,
+    manual_view: Option<(Point2D, OpCanvasTransform)>,
     fit_zoom_scale: f32,
     fit_pad: f32,
     selected_id: Option<String>,
     hovered_id: Option<String>,
     dark: bool,
+    guides: bool,
+    studio: Option<StudioViewport>,
 }
 
 impl OpSceneCanvas {
@@ -464,12 +549,32 @@ impl OpSceneCanvas {
             fixed_height: None,
             nodes,
             transform: None,
+            manual_view: None,
             fit_zoom_scale: 1.0,
             fit_pad: 24.0,
             selected_id: None,
             hovered_id: None,
             dark: false,
+            guides: true,
+            studio: None,
         }
+    }
+
+    /// Keep auto-fit artwork clear of the editing tools and assistant.
+    pub(super) fn studio(mut self, left: f32, inspector: f32, theme: OpenLarkTheme) -> Self {
+        self.studio = Some(StudioViewport {
+            left,
+            inspector,
+            surface: theme.sidebar_bg,
+            accent: theme.kit.accent,
+        });
+        self.fit_pad = 24.0;
+        self
+    }
+
+    pub(super) fn manual_view(mut self, view: Option<(Point2D, OpCanvasTransform)>) -> Self {
+        self.manual_view = view;
+        self
     }
 
     pub fn height(mut self, px: f32) -> Self {
@@ -499,6 +604,11 @@ impl OpSceneCanvas {
         self
     }
 
+    pub fn guides(mut self, show: bool) -> Self {
+        self.guides = show;
+        self
+    }
+
     pub fn dark(mut self, dark: bool) -> Self {
         self.dark = dark;
         self
@@ -521,15 +631,15 @@ impl Element for OpSceneCanvas {
     ) -> (LayoutId, ()) {
         let style = if let Some(h) = self.fixed_height {
             Style {
-                width: Length::Percent(100.0),
+                width: Length::Percent(1.0),
                 height: Length::Px(h),
                 flex_shrink: 0.0,
                 ..Default::default()
             }
         } else {
             Style {
-                width: Length::Percent(100.0),
-                height: Length::Percent(100.0),
+                width: Length::Percent(1.0),
+                height: Length::Percent(1.0),
                 flex_grow: 1.0,
                 flex_shrink: 1.0,
                 ..Default::default()
@@ -558,22 +668,37 @@ impl Element for OpSceneCanvas {
         _cx: &mut App,
         painter: &mut dyn Painter,
     ) {
-        let effective = if let Some(tr) = self.transform {
+        let manual = self
+            .manual_view
+            .filter(|(size, _)| *size == bounds.size)
+            .map(|(_, tr)| tr);
+        let effective = if let Some(tr) = self.transform.or(manual) {
             tr
         } else {
-            let mut fit = OpCanvasTransform::fit_rects(
-                &self.nodes,
-                bounds.size.x,
-                bounds.size.y,
-                self.fit_pad,
-            );
+            let mut fit = match self.studio {
+                Some(view) => OpCanvasTransform::fit(
+                    &self.nodes,
+                    bounds.size.x,
+                    bounds.size.y,
+                    self.fit_pad,
+                    view.left.min((bounds.size.x - 128.0).max(0.0)),
+                    view.inspector,
+                    1.0,
+                ),
+                None => OpCanvasTransform::fit_rects(
+                    &self.nodes,
+                    bounds.size.x,
+                    bounds.size.y,
+                    self.fit_pad,
+                ),
+            };
             if (self.fit_zoom_scale - 1.0).abs() > 0.005 {
                 let cx = bounds.size.x * 0.5;
                 let cy = bounds.size.y * 0.5;
-                let ratio = self.fit_zoom_scale;
+                let ratio = (fit.zoom * self.fit_zoom_scale).clamp(0.001, 4.0) / fit.zoom;
                 fit.pan.x = cx - (cx - fit.pan.x) * ratio;
                 fit.pan.y = cy - (cy - fit.pan.y) * ratio;
-                fit.zoom = (fit.zoom * ratio).clamp(0.15, 4.0);
+                fit.zoom *= ratio;
             }
             fit
         };
@@ -587,6 +712,8 @@ impl Element for OpSceneCanvas {
             self.selected_id.as_deref(),
             self.hovered_id.as_deref(),
             self.dark,
+            self.guides,
+            self.studio.map(|view| (view.surface, view.accent)),
         );
     }
 }

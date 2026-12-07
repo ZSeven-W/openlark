@@ -27,6 +27,8 @@ pub struct AppState {
     pub cluster_bus: Arc<ClusterBusBackend>,
     pub job_config: JobSchedulerConfig,
     pub started_at: Instant,
+    #[cfg(feature = "noema")]
+    pub noema_bridge: Option<Arc<openlark_core::noema::NativeNoemaBridge>>,
 }
 
 #[derive(Clone)]
@@ -71,6 +73,22 @@ impl AppState {
         let cluster_bus = Arc::new(ClusterBusBackend::from_config(&cluster_config));
         let collab_hub = Arc::new(CollabHub::new_with_cluster_bus(cluster_bus.clone()));
         let job_config = JobSchedulerConfig::from_env();
+        #[cfg(feature = "noema")]
+        let noema_bridge = {
+            let root = std::env::var("NOEMA_ROOT")
+                .ok()
+                .map(PathBuf::from)
+                .or_else(|| {
+                    data_file
+                        .as_ref()
+                        .and_then(|p| p.parent().map(|d| d.join("noema")))
+                });
+            root.and_then(|dir| {
+                openlark_core::noema::NativeNoemaBridge::open(dir, &snapshot.user.name)
+                    .ok()
+                    .map(Arc::new)
+            })
+        };
 
         Self {
             inner: Arc::new(RwLock::new(ServerStore {
@@ -93,6 +111,8 @@ impl AppState {
             cluster_bus,
             job_config,
             started_at: startup_instant(),
+            #[cfg(feature = "noema")]
+            noema_bridge,
         }
     }
 

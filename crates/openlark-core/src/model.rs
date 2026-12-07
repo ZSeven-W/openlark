@@ -515,16 +515,22 @@ pub struct WhiteboardDoc {
     pub edges: Vec<BoardEdge>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiCitation {
     pub source_type: String,
     pub source_id: u64,
     pub title: String,
     pub snippet: String,
+    #[serde(default)]
+    pub score: Option<f32>,
+    #[serde(default)]
+    pub memory_id: Option<String>,
+    #[serde(default)]
+    pub explain: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiTurn {
     pub id: u64,
@@ -540,7 +546,7 @@ pub struct WorkspaceAskRequest {
     pub question: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceAskResponse {
     pub answer: String,
@@ -568,6 +574,8 @@ pub struct WorkspaceSnapshot {
     pub ai_turns: Vec<AiTurn>,
     #[serde(default)]
     pub attachments: Vec<AttachmentMeta>,
+    #[serde(default)]
+    pub noema: crate::noema::NoemaMemoryState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

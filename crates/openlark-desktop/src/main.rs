@@ -30,6 +30,8 @@ struct CliArgs {
     immersive: bool,
     doc_cover: bool,
     doc_slash: bool,
+    /// Screenshot aid: insert an OpenPencil block (`blank`, `card`, `mobile`, ...) into the doc.
+    op_block: Option<String>,
     screenshot: Option<PathBuf>,
 }
 
@@ -46,6 +48,7 @@ fn parse_args() -> CliArgs {
         immersive: false,
         doc_cover: false,
         doc_slash: false,
+        op_block: None,
         screenshot: None,
     };
     let mut args = std::env::args().skip(1);
@@ -68,6 +71,9 @@ fn parse_args() -> CliArgs {
             }
             "--slash" => {
                 out.doc_slash = true;
+            }
+            "--op-block" => {
+                out.op_block = args.next();
             }
             "--scale" => {
                 if let Some(s) = args.next() {
@@ -194,6 +200,33 @@ fn main() {
             v.share_drawer_open = cli.share_open;
             if cli.doc_cover {
                 v.doc_cover_idx = Some(0);
+            }
+            if let Some(arg) = cli.op_block.as_deref() {
+                use openlark_core::openpencil::OpTemplateKind as K;
+                // `<template>[:<node-id>[:code|lint]]`
+                let mut parts = arg.split(':');
+                let kind = parts.next().unwrap_or_default();
+                let select = parts.next().filter(|s| !s.is_empty());
+                let mode = parts.next();
+                let template = match kind {
+                    "card" => Some(K::UiCard),
+                    "mobile" => Some(K::MobileScreen),
+                    "hero" => Some(K::LandingHero),
+                    "arch" => Some(K::ArchitectureDiagram),
+                    "kit" => Some(K::ComponentKit),
+                    _ => None,
+                };
+                v.active_block_id = v.doc_blocks.get(1).map(|b| b.id);
+                let bid = v.insert_openpencil_block(template, false, vcx);
+                if let Some(node) = select {
+                    v.openpencil_block_select_node(bid, Some(node.to_owned()), vcx);
+                }
+                let st = v.openpencil.embed_blocks.entry(bid).or_default();
+                st.view_mode = match mode {
+                    Some("code") => openlark_ui::views::openpencil_embed::OpenPencilEmbedViewMode::Code,
+                    Some("lint") => openlark_ui::views::openpencil_embed::OpenPencilEmbedViewMode::Lint,
+                    _ => st.view_mode,
+                };
             }
             if cli.doc_slash {
                 if let Some(first) = v.doc_blocks.get(1).or_else(|| v.doc_blocks.first()) {
@@ -449,6 +482,15 @@ impl ApplicationHandler for DesktopApp {
                     let _ = host.resize(sz.width.max(1), sz.height.max(1), scale_factor as f32);
                     want_redraw = true;
                 }
+                WindowEvent::Focused(false) => {
+                    if let Some(view) = &self.view {
+                        host.update_entity(view, |v, cx| {
+                            v.cancel_design_drag();
+                            cx.notify();
+                        });
+                        want_redraw = true;
+                    }
+                }
                 WindowEvent::ModifiersChanged(mods) => {
                     let s = mods.state();
                     let mut m = Modifiers::empty();
@@ -484,6 +526,7 @@ impl ApplicationHandler for DesktopApp {
                             if !handled
                                 && btn == MouseButton::Left
                                 && self.cursor.y < 36.0
+                                && host.window().resolved_cursor() == CursorStyle::Default
                                 && !is_presenter
                             {
                                 let _ = win.drag_window();
@@ -498,7 +541,11 @@ impl ApplicationHandler for DesktopApp {
                 WindowEvent::MouseWheel { delta, .. } => {
                     let (dx, dy) = match delta {
                         MouseScrollDelta::LineDelta(x, y) => (x * 24.0, y * 24.0),
-                        MouseScrollDelta::PixelDelta(p) => (p.x as f32, p.y as f32),
+                        MouseScrollDelta::PixelDelta(p) => {
+                            // winit delivers physical pixels. Jian uses logical points, like CursorMoved.
+                            let delta = p.to_logical::<f32>(win.scale_factor());
+                            (delta.x, delta.y)
+                        }
                     };
                     host.scroll_wheel(self.cursor, dx, dy, self.modifiers);
                     want_redraw = true;

@@ -587,11 +587,7 @@ impl OpenLarkAppView {
                         b.code_lang = "mermaid".to_string();
                     } else if kind == BlockKind::OpenPencil {
                         b.code_lang = "openpencil".to_string();
-                        self.openpencil
-                            .embed_blocks
-                            .entry(aid)
-                            .or_default()
-                            .template_picker_open = true;
+                        self.openpencil.embed_blocks.entry(aid).or_default().close_panels();
                     }
                 }
                 self.sync_doc_blocks_to_snapshot(cx);
@@ -1373,6 +1369,7 @@ pub fn render_rich_block(
     view: &OpenLarkAppView,
     block: &crate::block_editor::DocBlock,
     idx: usize,
+    content_w: f32,
     is_active: bool,
     dark: bool,
     theme: OpenLarkTheme,
@@ -2664,7 +2661,7 @@ pub fn render_rich_block(
         }
 
         BlockKind::OpenPencil => crate::views::openpencil_embed::render_openpencil_block(
-            view, block, idx, is_active, dark, theme, entity,
+            view, block, idx, content_w, is_active, dark, theme, entity,
         ),
 
         _ => div(),
@@ -2748,15 +2745,15 @@ pub fn render_block_inline_suggestions(
             h_flex()
                 .id(("doc-inline-sug", sid as usize))
                 .w_full()
-                .px(8.0)
-                .py(5.0)
+                .px(10.0)
+                .py(7.0)
                 .gap(8.0)
                 .items_center()
                 .justify_between()
-                .rounded(5.0)
-                .bg(Color::rgba_u8(0, 180, 42, 0.08))
+                .rounded(8.0)
+                .bg(Color::rgba_u8(0, 180, 42, 0.06))
                 .border_1()
-                .border_color(Color::rgba_u8(0, 180, 42, 0.35))
+                .border_color(Color::rgba_u8(0, 180, 42, 0.24))
                 .child(
                     h_flex()
                         .flex_1()
@@ -2845,276 +2842,7 @@ pub fn render_block_inline_suggestions(
     Some(col)
 }
 
-/// Secondary collaboration & governance strip below the main Doc format bar:
-/// Follow Mode peers, Suggesting Mode toggle, Find & Replace, Version History, Backlinks,
-/// Watermark, Export/Import (DOCX/MD/PDF), and Offline Drafts.
-pub fn render_doc_extras_toolbar(
-    view: &OpenLarkAppView,
-    theme: OpenLarkTheme,
-    entity: Entity<OpenLarkAppView>,
-) -> Div {
-    let e_find = entity.clone();
-    let e_sug = entity.clone();
-    let e_hist = entity.clone();
-    let e_back = entity.clone();
-    let e_wm = entity.clone();
-    let e_draft = entity.clone();
-    let e_draft_save = entity.clone();
-    let e_exp_md = entity.clone();
-    let e_exp_docx = entity.clone();
-    let e_exp_pdf = entity.clone();
-    let e_imp_md = entity.clone();
-
-    let pending_sugs = view
-        .doc_extras
-        .suggestions
-        .iter()
-        .filter(|s| s.doc_id == view.active_doc_id && s.status == SuggestionStatus::Pending)
-        .count();
-    let draft_count = view.doc_extras.draft_store.len();
-    let cursors = view.active_doc_remote_cursors();
-
-    let mut bar = h_flex()
-        .id("doc-extras-bar")
-        .w_full()
-        .px(14.0)
-        .py(4.0)
-        .gap(6.0)
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .bg(theme.sidebar_bg);
-
-    let mut left = h_flex().gap(5.0).items_center().flex_wrap();
-
-    // Find & Replace toggle
-    left = left.child(extras_pill_btn(
-        "doc-btn-find",
-        "查找替换",
-        view.doc_extras.find_bar_open,
-        theme,
-        move |_, app| {
-            e_find.update(app, |this, tcx| {
-                this.doc_extras.find_bar_open = !this.doc_extras.find_bar_open;
-                tcx.notify();
-            });
-        },
-    ));
-
-    // Track Changes / Suggesting mode
-    let sug_label = if view.doc_extras.suggesting_mode {
-        format!("建议模式中 ({pending_sugs})")
-    } else if pending_sugs > 0 {
-        format!("修订建议 ({pending_sugs})")
-    } else {
-        "建议模式".to_string()
-    };
-    left = left.child(extras_pill_btn_owned(
-        "doc-btn-suggest",
-        sug_label,
-        view.doc_extras.suggesting_mode
-            || view.doc_extras.active_panel == DocSidePanel::Suggestions,
-        theme,
-        move |_, app| {
-            e_sug.update(app, |this, tcx| {
-                this.toggle_doc_suggesting_mode();
-                this.doc_extras.active_panel = if this.doc_extras.suggesting_mode {
-                    DocSidePanel::Suggestions
-                } else {
-                    DocSidePanel::None
-                };
-                tcx.notify();
-            });
-        },
-    ));
-
-    // Version History + Diff + Restore
-    left = left.child(extras_pill_btn(
-        "doc-btn-history",
-        "历史版本",
-        view.doc_extras.active_panel == DocSidePanel::History,
-        theme,
-        move |_, app| {
-            e_hist.update(app, |this, tcx| {
-                this.doc_extras.active_panel =
-                    if this.doc_extras.active_panel == DocSidePanel::History {
-                        DocSidePanel::None
-                    } else {
-                        DocSidePanel::History
-                    };
-                tcx.notify();
-            });
-        },
-    ));
-
-    // Backlinks
-    left = left.child(extras_pill_btn(
-        "doc-btn-backlinks",
-        "反向链接",
-        view.doc_extras.active_panel == DocSidePanel::Backlinks,
-        theme,
-        move |_, app| {
-            e_back.update(app, |this, tcx| {
-                this.doc_extras.active_panel =
-                    if this.doc_extras.active_panel == DocSidePanel::Backlinks {
-                        DocSidePanel::None
-                    } else {
-                        DocSidePanel::Backlinks
-                    };
-                tcx.notify();
-            });
-        },
-    ));
-
-    // Anti-leak Watermark toggle
-    left = left.child(extras_pill_btn(
-        "doc-btn-watermark",
-        if view.doc_extras.watermark_enabled {
-            "水印已开启"
-        } else {
-            "防泄密水印"
-        },
-        view.doc_extras.watermark_enabled,
-        theme,
-        move |_, app| {
-            e_wm.update(app, |this, tcx| {
-                this.doc_extras.watermark_enabled = !this.doc_extras.watermark_enabled;
-                tcx.notify();
-            });
-        },
-    ));
-
-    // Offline Draft Box
-    left = left.child(extras_pill_btn_owned(
-        "doc-btn-drafts",
-        if draft_count > 0 {
-            format!("离线草稿 ({draft_count})")
-        } else {
-            "离线草稿箱".to_string()
-        },
-        view.doc_extras.active_panel == DocSidePanel::Drafts,
-        theme,
-        move |_, app| {
-            e_draft.update(app, |this, tcx| {
-                this.doc_extras.active_panel =
-                    if this.doc_extras.active_panel == DocSidePanel::Drafts {
-                        DocSidePanel::None
-                    } else {
-                        DocSidePanel::Drafts
-                    };
-                tcx.notify();
-            });
-        },
-    ));
-    left = left.child(extras_pill_btn(
-        "doc-btn-save-draft",
-        "存草稿",
-        false,
-        theme,
-        move |_, app| {
-            e_draft_save.update(app, |this, tcx| {
-                let _ = this.save_active_doc_offline_draft(tcx);
-                tcx.notify();
-            });
-        },
-    ));
-
-    // Follow Mode collaborator pills
-    for (ci, cur) in cursors.iter().take(3).enumerate() {
-        let cid = cur.client_id;
-        let following = view.doc_extras.following_peer_id == Some(cid);
-        let col = parse_hex_color(&cur.color_hex, theme.peer_1);
-        let e_follow = entity.clone();
-        left = left.child(
-            h_flex()
-                .id(("doc-follow-peer", ci))
-                .h(22.0)
-                .px(7.0)
-                .gap(4.0)
-                .items_center()
-                .rounded(999.0)
-                .bg(if following { col } else { theme.canvas_bg })
-                .border_1()
-                .border_color(col)
-                .cursor_pointer()
-                .on_click(move |_, _, app| {
-                    e_follow.update(app, |this, tcx| {
-                        this.toggle_follow_peer(cid);
-                        tcx.notify();
-                    });
-                })
-                .child(
-                    text(if following {
-                        format!("跟随中: {}", cur.name)
-                    } else {
-                        format!("跟随 {}", cur.name)
-                    })
-                    .size(11.0)
-                    .weight(600)
-                    .color(if following { Color::WHITE } else { col }),
-                ),
-        );
-    }
-
-    // Export / Import buttons (wired to openlark-ooxml)
-    let right = h_flex()
-        .gap(5.0)
-        .items_center()
-        .child(extras_pill_btn(
-            "doc-exp-docx",
-            "导出 DOCX",
-            false,
-            theme,
-            move |_, app| {
-                e_exp_docx.update(app, |this, tcx| {
-                    let _ = this.export_active_doc_docx(tcx);
-                    tcx.notify();
-                });
-            },
-        ))
-        .child(extras_pill_btn(
-            "doc-exp-md",
-            "导出 MD",
-            false,
-            theme,
-            move |_, app| {
-                e_exp_md.update(app, |this, tcx| {
-                    this.export_active_doc_markdown(tcx);
-                    tcx.notify();
-                });
-            },
-        ))
-        .child(extras_pill_btn(
-            "doc-exp-pdf",
-            "导出 PDF",
-            false,
-            theme,
-            move |_, app| {
-                e_exp_pdf.update(app, |this, tcx| {
-                    this.export_active_doc_pdf_html(tcx);
-                    tcx.notify();
-                });
-            },
-        ))
-        .child(extras_pill_btn(
-            "doc-imp-md",
-            "导入 MD",
-            false,
-            theme,
-            move |_, app| {
-                e_imp_md.update(app, |this, tcx| {
-                    let sample = "# 导入文档示例\n\n> [!NOTE] 已通过 openlark-ooxml 解析导入\n\n- 支持标题、列表、公式与表格";
-                    this.import_markdown_into_active_doc(sample, tcx);
-                    tcx.notify();
-                });
-            },
-        ));
-
-    bar = bar.child(left).child(right);
-    bar
-}
-
-/// In-Document Find & Replace Bar rendered below the toolbar when open.
+/// In-document search appears below the header only while active.
 pub fn render_doc_find_replace_bar(
     view: &OpenLarkAppView,
     theme: OpenLarkTheme,
@@ -3274,7 +3002,7 @@ pub fn render_doc_find_replace_bar(
         )
 }
 
-/// Emoji reactions pill bar placed under the document author line.
+/// Reactions at the end of the page.
 pub fn render_doc_reactions_bar(
     view: &OpenLarkAppView,
     compact: bool,
@@ -3302,13 +3030,23 @@ pub fn render_doc_reactions_bar(
         let emo = pill.emoji.clone();
         let active = pill.reacted_by_me;
         let e_tog = entity.clone();
+        let cnt_str = format!("{}", pill.count);
+        let pill_w = match cnt_str.len() {
+            1 => 50.0,
+            2 => 56.0,
+            _ => 64.0,
+        };
+        let fg = if active {
+            theme.kit.accent
+        } else {
+            theme.kit.text_primary
+        };
         row = row.child(
             h_flex()
                 .id(("doc-react-pill", i))
-                .h(24.0)
-                .px(8.0)
-                .gap(4.0)
-                .items_center()
+                .w(pill_w)
+                .h(26.0)
+                .flex_shrink_0()
                 .rounded(999.0)
                 .bg(if active {
                     theme.active_bg
@@ -3328,13 +3066,15 @@ pub fn render_doc_reactions_bar(
                         tcx.notify();
                     });
                 })
-                .child(text(format!("{} {}", pill.emoji, pill.count)).size(11.5).color(
-                    if active {
-                        theme.kit.accent
-                    } else {
-                        theme.kit.text_primary
-                    },
-                )),
+                .child(
+                    icons::CenteredTextElement::new(cnt_str, 11.5, 600, fg).with_prefix(
+                        pill.emoji.clone(),
+                        12.5,
+                        400,
+                        fg,
+                        4.0,
+                    ),
+                ),
         );
     }
 
@@ -3346,9 +3086,9 @@ pub fn render_doc_reactions_bar(
         row = row.child(
             h_flex()
                 .id(("doc-react-add", qi))
-                .h(22.0)
-                .px(6.0)
-                .items_center()
+                .w(46.0)
+                .h(26.0)
+                .flex_shrink_0()
                 .rounded(999.0)
                 .bg(theme.canvas_bg)
                 .border_1()
@@ -3361,7 +3101,15 @@ pub fn render_doc_reactions_bar(
                         tcx.notify();
                     });
                 })
-                .child(text(format!("+{emo}")).size(11.0).color(theme.kit.text_muted)),
+                .child(
+                    icons::CenteredTextElement::new(
+                        emo,
+                        12.5,
+                        400,
+                        theme.kit.text_primary,
+                    )
+                    .with_prefix("+", 11.0, 500, theme.kit.text_muted, 3.0),
+                ),
         );
     }
 

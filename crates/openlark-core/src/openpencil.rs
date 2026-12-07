@@ -2915,7 +2915,8 @@ fn template_landing_hero() -> OpDocument {
     let mut headline = OpNode::text(
         "hero-h1",
         "Headline",
-        "Design, Write, and Ship Together",
+        // Text nodes don't auto-wrap; break explicitly so the copy fits its 540px column.
+        "Design, Write,\nand Ship Together",
         44.0,
         "$text",
     );
@@ -2923,7 +2924,7 @@ fn template_landing_hero() -> OpDocument {
     let subtitle = OpNode::text(
         "hero-sub",
         "Subtitle",
-        "Open-source collaborative docs, vector design canvas, and instant code export in one workspace.",
+        "Open-source collaborative docs, vector design canvas,\nand instant code export in one workspace.",
         18.0,
         "$text-secondary",
     );

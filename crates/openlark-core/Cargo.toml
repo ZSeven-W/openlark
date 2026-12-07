@@ -14,6 +14,7 @@ wasm-http = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:
 # Docker, release binaries) use API-compatible built-in fallback types and never
 # need the sibling jian checkout.
 jian = ["dep:jian-kit", "dep:jian-platform"]
+noema = ["dep:noema-core"]
 
 [dependencies]
 base64.workspace = true
@@ -28,6 +29,7 @@ thiserror.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 futures-util = { workspace = true, optional = true }
+noema-core = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
