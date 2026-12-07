@@ -15,6 +15,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates/openlark-collab crates/openlark-collab
 COPY crates/openlark-ooxml crates/openlark-ooxml
 COPY crates/openlark-core crates/openlark-core
+COPY crates/openlark-wasm crates/openlark-wasm
 COPY crates/openlark-server crates/openlark-server
 COPY crates/openlark-cli crates/openlark-cli
 
