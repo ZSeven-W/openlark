@@ -79,6 +79,18 @@ cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data
 cargo run --release -p openlark-desktop -- --server http://127.0.0.1:8080
 ```
 
+#### 界面语言与演示数据
+
+界面支持简体中文、English 与 Tiếng Việt。可通过侧边栏语言按钮（中 → EN → VI 循环）或「设置 → 界面语言」切换，也可用 `OPENLARK_LOCALE` 指定启动语言。演示空间跟随 `OPENLARK_DEMO_LOCALE`（未设置时沿用 `OPENLARK_LOCALE`），仅在首次创建数据目录时写入：
+
+```bash
+# 英文界面 + 英文演示空间
+OPENLARK_LOCALE=en cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data-en
+
+# 越南语界面 + 越南语演示空间
+OPENLARK_LOCALE=vi cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data-vi
+```
+
 ### 2. 协同服务端
 
 ```bash

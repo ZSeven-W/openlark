@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### 新增
+- 越南语（vi-VN）界面：全部 i18n 词条、导航与文档类型补齐越南语，语言按钮在 中 → EN → VI 间循环，设置页可选三种语言；`OPENLARK_LOCALE` 指定启动语言
+- 主页硬编码中文文案迁入 i18n 词条，三种语言下主页均完整翻译
+- 英文与越南语演示空间（`seed_en.rs`、`seed_vi.rs`），与默认演示保持相同 ID 与结构，通过 `OPENLARK_DEMO_LOCALE`（或 `OPENLARK_LOCALE`）选择，桌面端与服务端均生效
+
 ## 0.3.1
 
 ### 修复

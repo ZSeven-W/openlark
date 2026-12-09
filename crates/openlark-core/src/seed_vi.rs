@@ -45,7 +45,7 @@ fn when(v: &str) -> String {
         .replace(" 分钟前", " phút trước")
 }
 
-/// Vietnamese demo snapshot. Select it with `OPENLARK_DEMO_LOCALE=vi`
+/// Vietnamese demo snapshot. Select it with `OPENLARK_DEMO_LOCALE=vi` (or `OPENLARK_LOCALE=vi`)
 /// (see [`crate::seed::default_snapshot_from_env`]).
 pub fn vietnamese_snapshot() -> WorkspaceSnapshot {
     let mut snap = default_snapshot();
@@ -72,8 +72,14 @@ pub fn vietnamese_snapshot() -> WorkspaceSnapshot {
     }
 
     let wiki = [
-        ("Sổ tay kinh doanh", "Quy trình bán hàng, chính sách giá, mẫu báo giá và kịch bản tư vấn"),
-        ("Sổ tay vận hành kho", "Nhập – xuất kho, kiểm kê, giao hàng và đối soát công nợ"),
+        (
+            "Sổ tay kinh doanh",
+            "Quy trình bán hàng, chính sách giá, mẫu báo giá và kịch bản tư vấn",
+        ),
+        (
+            "Sổ tay vận hành kho",
+            "Nhập – xuất kho, kiểm kê, giao hàng và đối soát công nợ",
+        ),
     ];
     for (w, (name, desc)) in snap.wiki_spaces.iter_mut().zip(wiki) {
         w.name = s(name);
@@ -82,9 +88,24 @@ pub fn vietnamese_snapshot() -> WorkspaceSnapshot {
     }
 
     let org = [
-        (OWNER, "minhanh@anphat.example", "Ban giám đốc", "Giám đốc kinh doanh"),
-        (SALES, "thulan@anphat.example", "Phòng kinh doanh", "Trưởng nhóm sales"),
-        (OPS, "quochuy@anphat.example", "Phòng vận hành – kho", "Điều phối kho vận"),
+        (
+            OWNER,
+            "minhanh@anphat.example",
+            "Ban giám đốc",
+            "Giám đốc kinh doanh",
+        ),
+        (
+            SALES,
+            "thulan@anphat.example",
+            "Phòng kinh doanh",
+            "Trưởng nhóm sales",
+        ),
+        (
+            OPS,
+            "quochuy@anphat.example",
+            "Phòng vận hành – kho",
+            "Điều phối kho vận",
+        ),
     ];
     for (m, (name, email, dept, title)) in snap.org_members.iter_mut().zip(org) {
         m.name = s(name);
@@ -96,7 +117,8 @@ pub fn vietnamese_snapshot() -> WorkspaceSnapshot {
     if let Some(ch) = snap.channels.first_mut() {
         ch.name = s("Nhóm kinh doanh An Phát");
         ch.topic = s("Chốt đơn cuối năm & chăm sóc khách đại lý");
-        ch.last_message_preview = s("Thu Lan: Đã chốt thêm 12 đơn đại lý, cập nhật vào bảng doanh thu Q4");
+        ch.last_message_preview =
+            s("Thu Lan: Đã chốt thêm 12 đơn đại lý, cập nhật vào bảng doanh thu Q4");
     }
     if let Some(m) = snap.messages.first_mut() {
         m.sender_name = s(SALES);
@@ -128,7 +150,11 @@ pub fn vietnamese_snapshot() -> WorkspaceSnapshot {
             d.title = s(t);
         }
         d.creator_name = s(person(&d.creator_name));
-        d.location = if d.location == "产品规划" { s(folder_name) } else { s(home_name) };
+        d.location = if d.location == "产品规划" {
+            s(folder_name)
+        } else {
+            s(home_name)
+        };
         d.updated_at = when(&d.updated_at);
         d.deleted_at = d.deleted_at.as_deref().map(when);
     }
@@ -248,10 +274,18 @@ pub fn vietnamese_snapshot() -> WorkspaceSnapshot {
     if let Some(base) = snap.bases.first_mut() {
         base.name = s("Theo dõi việc phòng kinh doanh");
         let rows = [
-            ("Gọi lại 15 đại lý chưa đặt hàng tháng 12", OWNER, "Chăm sóc khách"),
+            (
+                "Gọi lại 15 đại lý chưa đặt hàng tháng 12",
+                OWNER,
+                "Chăm sóc khách",
+            ),
             ("Gửi báo giá cho Công ty Hoà Bình", SALES, "Báo giá"),
             ("Nhập danh sách khách cũ vào CRM", OPS, "CRM"),
-            ("Chuẩn bị chương trình giảm giá mã AP-205", SALES, "Khuyến mãi"),
+            (
+                "Chuẩn bị chương trình giảm giá mã AP-205",
+                SALES,
+                "Khuyến mãi",
+            ),
             ("Đối soát công nợ đại lý quý 4", SALES, "Kế toán"),
             ("Thuê thêm xe giao hàng cuối tuần", OWNER, "Kho vận"),
         ];
@@ -268,19 +302,31 @@ pub fn vietnamese_snapshot() -> WorkspaceSnapshot {
             (
                 "Kết quả kinh doanh 2026",
                 "Công ty TNHH Thương mại An Phát · Ban giám đốc",
-                ["Doanh thu cả năm đạt 112% kế hoạch", "Số đại lý hoạt động tăng từ 48 lên 73", "Biên lợi nhuận gộp giữ ở mức 31%"],
+                [
+                    "Doanh thu cả năm đạt 112% kế hoạch",
+                    "Số đại lý hoạt động tăng từ 48 lên 73",
+                    "Biên lợi nhuận gộp giữ ở mức 31%",
+                ],
                 "Mở đầu: tóm tắt kết quả năm.",
             ),
             (
                 "Kênh bán và sản phẩm chủ lực",
                 "Đại lý tỉnh · Bán lẻ online · Khách doanh nghiệp",
-                ["Kênh đại lý đóng góp 54% doanh thu", "Bán lẻ online tăng gấp đôi nhờ Zalo OA", "Gói triển khai doanh nghiệp có giá trị đơn cao nhất"],
+                [
+                    "Kênh đại lý đóng góp 54% doanh thu",
+                    "Bán lẻ online tăng gấp đôi nhờ Zalo OA",
+                    "Gói triển khai doanh nghiệp có giá trị đơn cao nhất",
+                ],
                 "Cơ cấu doanh thu.",
             ),
             (
                 "Kế hoạch 2027",
                 "Chuẩn hoá quy trình · Đưa dữ liệu về một nơi",
-                ["Triển khai CRM cho toàn bộ đội sales trong quý 1", "Mở thêm 20 đại lý khu vực miền Trung", "Báo cáo doanh số tự động mỗi sáng thứ Hai"],
+                [
+                    "Triển khai CRM cho toàn bộ đội sales trong quý 1",
+                    "Mở thêm 20 đại lý khu vực miền Trung",
+                    "Báo cáo doanh số tự động mỗi sáng thứ Hai",
+                ],
                 "Định hướng năm tới.",
             ),
         ];
@@ -343,9 +389,21 @@ pub fn vietnamese_snapshot() -> WorkspaceSnapshot {
         }
     }
     let candidates = [
-        ("Khách mới phải được gọi lại trong vòng 2 giờ làm việc.", &["Chăm sóc khách"][..], &["Đề xuất"][..]),
-        ("Trước khi gửi báo cáo năm, đối chiếu doanh thu với số liệu kế toán.", &["Báo cáo năm"][..], &["Kiểm tra"][..]),
-        ("Cho phép sales tự giảm giá đến 15% không cần duyệt.", &["Chính sách giá"][..], &["Cần xem lại"][..]),
+        (
+            "Khách mới phải được gọi lại trong vòng 2 giờ làm việc.",
+            &["Chăm sóc khách"][..],
+            &["Đề xuất"][..],
+        ),
+        (
+            "Trước khi gửi báo cáo năm, đối chiếu doanh thu với số liệu kế toán.",
+            &["Báo cáo năm"][..],
+            &["Kiểm tra"][..],
+        ),
+        (
+            "Cho phép sales tự giảm giá đến 15% không cần duyệt.",
+            &["Chính sách giá"][..],
+            &["Cần xem lại"][..],
+        ),
     ];
     for (c, (body, entities, tags)) in snap.noema.candidates.iter_mut().zip(candidates) {
         c.body = s(body);
@@ -388,7 +446,10 @@ mod tests {
             // `BaseStatus` serializes to fixed Chinese wire values; those are protocol, not demo text.
             .filter(|chunk| !BaseStatus::ALL.iter().any(|st| st.label() == *chunk))
             .collect();
-        assert!(leftovers.is_empty(), "Chinese text left in Vietnamese demo: {leftovers:?}");
+        assert!(
+            leftovers.is_empty(),
+            "Chinese text left in Vietnamese demo: {leftovers:?}"
+        );
     }
 
     #[test]

@@ -79,6 +79,18 @@ cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data
 cargo run --release -p openlark-desktop -- --server http://127.0.0.1:8080
 ```
 
+#### Language and demo data
+
+The UI ships in Simplified Chinese, English and Vietnamese. Switch from the sidebar language button (it cycles 中 → EN → VI) or **Settings → Language**, or pick the startup language with `OPENLARK_LOCALE`. The demo workspace follows `OPENLARK_DEMO_LOCALE` (falling back to `OPENLARK_LOCALE`); it is seeded once, when the data directory is created:
+
+```bash
+# English UI + English demo workspace
+OPENLARK_LOCALE=en cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data-en
+
+# Vietnamese UI + Vietnamese demo workspace
+OPENLARK_LOCALE=vi cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data-vi
+```
+
 ### 2. Collaboration server
 
 ```bash
