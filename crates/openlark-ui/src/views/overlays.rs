@@ -3395,6 +3395,7 @@ fn render_workspace_ai_dialog(
                                     text(match locale {
                                         Locale::ZhCn => "你",
                                         Locale::EnUs => "You",
+                                        Locale::ViVn => "Bạn",
                                     })
                                     .size(11.5)
                                     .weight(700)
@@ -3711,6 +3712,7 @@ fn render_workspace_ai_dialog(
                                             text(match locale {
                                                 Locale::ZhCn => "知识库 AI 问答",
                                                 Locale::EnUs => "Workspace AI Assistant",
+                                                Locale::ViVn => "Trợ lý AI cho tài liệu",
                                             })
                                             .size(15.5)
                                             .weight(700)

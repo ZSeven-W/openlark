@@ -1,6 +1,28 @@
 use crate::formula::recalculate_worksheet;
 use crate::model::*;
 
+/// Demo workspace chosen by `OPENLARK_DEMO_LOCALE`, falling back to `OPENLARK_LOCALE`:
+/// `en*` → [`crate::seed_en::english_snapshot`], `vi*` → [`crate::seed_vi::vietnamese_snapshot`],
+/// anything else (or unset) → [`default_snapshot`].
+pub fn default_snapshot_from_env() -> WorkspaceSnapshot {
+    let tag = std::env::var("OPENLARK_DEMO_LOCALE")
+        .or_else(|_| std::env::var("OPENLARK_LOCALE"))
+        .unwrap_or_default();
+    snapshot_for_locale(&tag)
+}
+
+/// Demo workspace for a locale tag (`zh`, `en`, `vi`, `en-US`, `vi_VN.UTF-8`, …).
+pub fn snapshot_for_locale(tag: &str) -> WorkspaceSnapshot {
+    let lower = tag.trim().to_ascii_lowercase();
+    if lower.starts_with("en") {
+        crate::seed_en::english_snapshot()
+    } else if lower.starts_with("vi") {
+        crate::seed_vi::vietnamese_snapshot()
+    } else {
+        default_snapshot()
+    }
+}
+
 /// Seed the OpenLark workspace matching `design/previews/` (`Kay 的空间`, `P2 同步服务设计`, `需求池`, etc.).
 pub fn default_snapshot() -> WorkspaceSnapshot {
     let user = User {

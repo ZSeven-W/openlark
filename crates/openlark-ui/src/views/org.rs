@@ -230,13 +230,17 @@ impl ChannelKind {
         match (locale, self) {
             (Locale::ZhCn, Self::EmailSmtp) => "邮件 / SMTP",
             (Locale::EnUs, Self::EmailSmtp) => "Email / SMTP",
+            (Locale::ViVn, Self::EmailSmtp) => "Email / SMTP",
             (Locale::ZhCn, Self::LarkFeishu) => "飞书 / Lark 机器人",
             (Locale::EnUs, Self::LarkFeishu) => "Lark / Feishu Bot",
+            (Locale::ViVn, Self::LarkFeishu) => "Bot Lark / Feishu",
             (_, Self::Slack) => "Slack Webhook",
             (Locale::ZhCn, Self::DingTalk) => "钉钉机器人",
             (Locale::EnUs, Self::DingTalk) => "DingTalk Bot",
+            (Locale::ViVn, Self::DingTalk) => "Bot DingTalk",
             (Locale::ZhCn, Self::WeCom) => "企业微信机器人",
             (Locale::EnUs, Self::WeCom) => "WeCom Bot",
+            (Locale::ViVn, Self::WeCom) => "Bot WeCom",
         }
     }
 }
@@ -364,8 +368,10 @@ impl DirectorySyncProvider {
             (_, Self::Ldap) => "LDAP / Active Directory",
             (Locale::ZhCn, Self::WeCom) => "企业微信 (WeCom)",
             (Locale::EnUs, Self::WeCom) => "WeCom Directory",
+            (Locale::ViVn, Self::WeCom) => "Danh bạ WeCom",
             (Locale::ZhCn, Self::DingTalk) => "钉钉组织架构 (DingTalk)",
             (Locale::EnUs, Self::DingTalk) => "DingTalk Directory",
+            (Locale::ViVn, Self::DingTalk) => "Danh bạ DingTalk",
         }
     }
 }
@@ -1224,6 +1230,12 @@ pub fn render_org_view(
         ),
         Locale::EnUs => format!(
             "{} · {} members · {} MFA enabled",
+            view.active_workspace_name(),
+            total_members,
+            mfa_count
+        ),
+        Locale::ViVn => format!(
+            "{} · {} thành viên · {} người đã bật 2 lớp",
             view.active_workspace_name(),
             total_members,
             mfa_count
@@ -2124,7 +2136,7 @@ fn render_storage_quota_tab(
     for (idx, row) in admin.storage.by_type.iter().enumerate() {
         let lbl = match locale {
             Locale::ZhCn => row.kind_label_zh,
-            Locale::EnUs => row.kind_label_en,
+            Locale::EnUs | Locale::ViVn => row.kind_label_en,
         };
         type_cards = type_cards.child(
             v_flex()
@@ -2625,7 +2637,7 @@ fn render_openapi_tab(
         let e_sel = entity.clone();
         let summary = match locale {
             Locale::ZhCn => ep.summary_zh,
-            Locale::EnUs => ep.summary_en,
+            Locale::EnUs | Locale::ViVn => ep.summary_en,
         };
         ep_list = ep_list.child(
             h_flex()
@@ -3152,6 +3164,7 @@ fn render_invite_dialog(
         match locale {
             Locale::ZhCn => "邀请成员加入组织",
             Locale::EnUs => "Invite Member to Organization",
+            Locale::ViVn => "Mời thành viên vào tổ chức",
         },
     )
     .size(dialog_w, 320.0)
@@ -3201,6 +3214,7 @@ fn render_invite_dialog(
                     match locale {
                         Locale::ZhCn => "组织角色",
                         Locale::EnUs => "Org Role",
+                        Locale::ViVn => "Vai trò trong tổ chức",
                     },
                     vec![
                         SegmentItem::new("member", t(locale, "org.role.member")),
@@ -3245,6 +3259,7 @@ fn render_invite_dialog(
                     match locale {
                         Locale::ZhCn => "发送邀请",
                         Locale::EnUs => "Send Invite",
+                        Locale::ViVn => "Gửi lời mời",
                     },
                 )
                 .primary()

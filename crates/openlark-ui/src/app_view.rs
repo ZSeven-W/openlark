@@ -13,7 +13,7 @@ use openlark_core::noema::{
 };
 use openlark_core::rag::ask_workspace_local;
 use openlark_core::responsive::{compute_layout_profile, LayoutMode, LayoutProfile};
-use openlark_core::seed::default_snapshot;
+use openlark_core::seed::default_snapshot_from_env;
 
 use crate::block_editor::{
     parse_doc_to_blocks, serialize_blocks_to_markdown, slash_menu_items, BlockKind, CalloutTone,
@@ -363,7 +363,7 @@ impl OpenLarkAppView {
     /// Allocate and initialize `OpenLarkAppView` inside a `jian-ui` `App`.
     pub fn spawn(app: &mut App, server_url: Option<String>) -> Entity<Self> {
         #[allow(unused_mut)]
-        let mut snapshot = default_snapshot();
+        let mut snapshot = default_snapshot_from_env();
         #[allow(unused_mut)]
         let mut connected = false;
         let resolved_url = server_url
@@ -652,7 +652,10 @@ impl OpenLarkAppView {
                 base_extras: Default::default(),
                 slides_extras: Default::default(),
                 wb_extras: Default::default(),
-                admin_extras: Default::default(),
+                admin_extras: crate::views::overlays::AdminAndI18nState {
+                    locale: crate::i18n::Locale::from_env(),
+                    ..Default::default()
+                },
                 openpencil,
             };
             if view.server_connected {
@@ -877,13 +880,14 @@ impl OpenLarkAppView {
     }
 
     pub fn home_kind_filter_label(&self) -> &'static str {
+        let locale = self.admin_extras.locale;
         match self.home_kind_filter.as_str() {
-            "doc" => "文档",
-            "sheet" => "表格",
-            "base" => "多维表格",
-            "board" => "画板",
-            "slides" => "幻灯片",
-            _ => "所有类型",
+            "doc" => crate::i18n::t(locale, "home.kind_doc"),
+            "sheet" => crate::i18n::t(locale, "home.kind_sheet"),
+            "base" => crate::i18n::t(locale, "home.kind_base"),
+            "board" => crate::i18n::t(locale, "home.kind_board"),
+            "slides" => crate::i18n::t(locale, "home.kind_slides"),
+            _ => crate::i18n::t(locale, "home.all_kinds"),
         }
     }
 
