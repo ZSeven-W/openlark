@@ -12,6 +12,7 @@ pub mod rag;
 pub mod responsive;
 pub mod sdk;
 pub mod seed;
+pub mod seed_vi;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
 pub mod client;

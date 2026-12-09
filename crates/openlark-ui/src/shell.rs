@@ -931,7 +931,7 @@ fn render_openlark_sidebar_inner(
                             move |_, _, app| {
                                 e_new_sheet.update(app, |this, tcx| {
                                     this.mobile_drawer_open = false;
-                                    this.create_new_item("未命名表格", "sheet", tcx);
+                                    this.create_new_item(t(locale, "home.untitled_sheet"), "sheet", tcx);
                                     tcx.notify();
                                 });
                             },
@@ -944,7 +944,7 @@ fn render_openlark_sidebar_inner(
                             move |_, _, app| {
                                 e_new_base.update(app, |this, tcx| {
                                     this.mobile_drawer_open = false;
-                                    this.create_new_item("未命名多维表格", "base", tcx);
+                                    this.create_new_item(t(locale, "home.untitled_base"), "base", tcx);
                                     tcx.notify();
                                 });
                             },
@@ -957,7 +957,7 @@ fn render_openlark_sidebar_inner(
                             move |_, _, app| {
                                 e_new_doc.update(app, |this, tcx| {
                                     this.mobile_drawer_open = false;
-                                    this.create_new_item("未命名文档", "doc", tcx);
+                                    this.create_new_item(t(locale, "home.untitled_doc"), "doc", tcx);
                                     tcx.notify();
                                 });
                             },

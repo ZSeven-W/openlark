@@ -11,7 +11,7 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 use openlark_core::model::*;
 use openlark_core::openpencil::{DesignRecord, DesignSummary, DesignVersionSummary};
-use openlark_core::seed::default_snapshot;
+use openlark_core::seed::default_snapshot_from_env;
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -877,7 +877,7 @@ impl Db {
             return Ok(());
         }
 
-        let snap = legacy.unwrap_or_else(default_snapshot);
+        let snap = legacy.unwrap_or_else(default_snapshot_from_env);
         let default_pw_hash = hash_password("openlark123", DEFAULT_PBKDF2_ITERATIONS)?;
         self.persist_full_snapshot_internal(&snap, Some(&default_pw_hash))?;
         self.set_meta("seeded", "1")?;
@@ -1249,7 +1249,7 @@ impl Db {
 
     /// Reconstructs a `WorkspaceSnapshot` from SQLite tables.
     pub fn load_snapshot(&self) -> Result<WorkspaceSnapshot, String> {
-        let defaults = default_snapshot();
+        let defaults = default_snapshot_from_env();
         let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
 
         let user = guard

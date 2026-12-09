@@ -1,6 +1,17 @@
 use crate::formula::recalculate_worksheet;
 use crate::model::*;
 
+/// Demo workspace chosen by `OPENLARK_DEMO_LOCALE` (`vi`/`vi-VN` → Vietnamese demo);
+/// anything else returns [`default_snapshot`].
+pub fn default_snapshot_from_env() -> WorkspaceSnapshot {
+    let tag = std::env::var("OPENLARK_DEMO_LOCALE").unwrap_or_default();
+    if tag.trim().to_ascii_lowercase().starts_with("vi") {
+        crate::seed_vi::vietnamese_snapshot()
+    } else {
+        default_snapshot()
+    }
+}
+
 /// Seed the OpenLark workspace matching `design/previews/` (`Kay 的空间`, `P2 同步服务设计`, `需求池`, etc.).
 pub fn default_snapshot() -> WorkspaceSnapshot {
     let user = User {

@@ -130,15 +130,15 @@ pub(super) fn render(
         );
     }
     let mut languages = h_flex().w_full().gap(6.0).items_center();
-    for lang in [Locale::ZhCn, Locale::EnUs] {
+    for lang in Locale::ALL {
         let e = entity.clone();
         let active = lang == locale;
         languages = languages.child(
             h_flex()
-                .id(if lang == Locale::ZhCn {
-                    "settings-zh"
-                } else {
-                    "settings-en"
+                .id(match lang {
+                    Locale::ZhCn => "settings-zh",
+                    Locale::EnUs => "settings-en",
+                    Locale::ViVn => "settings-vi",
                 })
                 .h(34.0)
                 .px(14.0)

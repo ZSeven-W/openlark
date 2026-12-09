@@ -34,10 +34,13 @@ fn i18n_catalog_completeness_and_live_locale_switching() {
     for key in keys {
         let zh = t(Locale::ZhCn, key);
         let en = t(Locale::EnUs, key);
+        let vi = t(Locale::ViVn, key);
         assert!(!zh.trim().is_empty(), "empty zh-CN translation for {key}");
         assert!(!en.trim().is_empty(), "empty en-US translation for {key}");
+        assert!(!vi.trim().is_empty(), "empty vi-VN translation for {key}");
         assert_ne!(zh, key, "zh-CN fell back to raw key for {key}");
         assert_ne!(en, key, "en-US fell back to raw key for {key}");
+        assert_ne!(vi, key, "vi-VN fell back to raw key for {key}");
     }
 
     for m in ALL_MODULES {
@@ -45,7 +48,17 @@ fn i18n_catalog_completeness_and_live_locale_switching() {
         assert!(!nav_label(Locale::EnUs, m).is_empty());
         assert!(!nav_short_label(Locale::ZhCn, m).is_empty());
         assert!(!nav_short_label(Locale::EnUs, m).is_empty());
+        assert!(!nav_label(Locale::ViVn, m).is_empty());
+        assert!(!nav_short_label(Locale::ViVn, m).is_empty());
     }
+
+    // Locale cycle and tag parsing.
+    assert_eq!(Locale::ZhCn.toggle(), Locale::EnUs);
+    assert_eq!(Locale::EnUs.toggle(), Locale::ViVn);
+    assert_eq!(Locale::ViVn.toggle(), Locale::ZhCn);
+    assert_eq!(Locale::from_tag("vi_VN.UTF-8"), Some(Locale::ViVn));
+    assert_eq!(Locale::from_tag("en"), Some(Locale::EnUs));
+    assert_eq!(Locale::from_tag("fr"), None);
 
     // Language is available from the desktop sidebar and editor overflow menu.
     let mut cx = TestAppContext::new(1280.0, 800.0);
@@ -63,7 +76,7 @@ fn i18n_catalog_completeness_and_live_locale_switching() {
     ));
     assert_eq!(view.read(&cx.app).admin_extras.locale, Locale::EnUs);
 
-    // Switch to Doc editor and toggle back from More.
+    // Switch to Doc editor and advance to Vietnamese from More.
     view.update(&mut cx.app, |v, vcx| {
         v.switch_module(NavModule::Doc);
         vcx.notify();
@@ -80,7 +93,7 @@ fn i18n_catalog_completeness_and_live_locale_switching() {
         hdr_lang.origin.x + hdr_lang.size.x * 0.5,
         hdr_lang.origin.y + hdr_lang.size.y * 0.5,
     ));
-    assert_eq!(view.read(&cx.app).admin_extras.locale, Locale::ZhCn);
+    assert_eq!(view.read(&cx.app).admin_extras.locale, Locale::ViVn);
 }
 
 #[test]
