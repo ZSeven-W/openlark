@@ -47,6 +47,21 @@ describe("XLSX import", () => {
     expect(result.warnings).not.toContain("styles_not_preserved");
     expect(result.warnings).not.toContain("cell_formatting_not_preserved");
   });
+  it("accepts OpenPyXL empty inline string cells and preserves their styles", async () => {
+    const base = writeXlsx({sheets:[{name:"Sheet1",cells:[
+      {row:0,col:0,value:"表头"},
+      {row:1,col:0,value:"styled",style:{fill:"#FFF7E6"}},
+      {row:2,col:0,value:"remove"},
+    ]}]});
+    const bytes = await replacePart(base,"xl/worksheets/sheet1.xml",(xml) => xml
+      .replace('<c r="A2" s="1" t="inlineStr"><is><t xml:space="preserve">styled</t></is></c>','<c r="A2" s="1" t="inlineStr"/>')
+      .replace('<c r="A3" t="inlineStr"><is><t xml:space="preserve">remove</t></is></c>','<c r="A3" t="inlineStr"/>'));
+    const result = await readXlsx(bytes);
+    expect(result.workbook.sheets[0].cells).toEqual([
+      {row:0,col:0,value:"表头"},
+      {row:1,col:0,style:{fill:"#FFF7E6"}},
+    ]);
+  });
   it("reads shared rich strings and reports their formatting loss", async () => {
     const base = writeXlsx({sheets:[{name:"Sheet1",cells:[{row:0,col:0,value:"abc"}]}]});
     const withSheet = await replacePart(base,"xl/worksheets/sheet1.xml",(xml) => xml.replace('<c r="A1" t="inlineStr"><is><t xml:space="preserve">abc</t></is></c>', '<c r="A1" t="s"><v>0</v></c>'));

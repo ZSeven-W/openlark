@@ -451,7 +451,11 @@ export async function readXlsx(bytes: Uint8Array, options: ReadXlsxOptions = {})
           const type = xattr(cell, "t") ?? "n";
           const raw = values.length ? plainText(values[0]) : undefined;
           let value: XlsxScalar | undefined;
-          if (type === "inlineStr") { if (formula || values.length || inline.length !== 1) throw new XlsxError("invalid inline string"); value = stringItem(inline[0], warnings); }
+          if (type === "inlineStr") {
+            if (formula || values.length) throw new XlsxError("invalid inline string");
+            // OpenPyXL can serialize a styled empty string without an <is> node.
+            if (inline.length) value = stringItem(inline[0], warnings);
+          }
           else if (type === "s") {
             if (formula || inline.length || raw === undefined || !/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) >= shared.length) throw new XlsxError("invalid shared string index");
             value = shared[Number(raw)];
@@ -464,7 +468,7 @@ export async function readXlsx(bytes: Uint8Array, options: ReadXlsxOptions = {})
             if (raw !== undefined && raw !== "") { value = Number(raw); if (!Number.isFinite(value)) throw new XlsxError("numeric cell is out of range"); }
           } else throw new XlsxError(`unsupported cell type: ${type}`);
           if (formula !== undefined && type === "str" && value === "") { warnings.add("empty_formula_cache_not_preserved"); value = undefined; }
-          if (formula === undefined && type !== "n" && value === undefined) throw new XlsxError("missing typed cell value");
+          if (formula === undefined && type !== "n" && !(type === "inlineStr" && inline.length === 0) && value === undefined) throw new XlsxError("missing typed cell value");
           const styled = style ? { style } : {};
           if (formula !== undefined) cells.push({ ...point, formula, ...(value === undefined ? {} : { value }), ...styled });
           else if (value !== undefined) cells.push({ ...point, value, ...styled });
