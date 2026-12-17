@@ -11,7 +11,8 @@
   <a href="README.fr.md">Français</a> ·
   <a href="README.de.md">Deutsch</a> ·
   <a href="README.es.md">Español</a> ·
-  <a href="README.ru.md">Русский</a>
+  <a href="README.ru.md">Русский</a> ·
+  <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
 <p align="center">
@@ -77,6 +78,18 @@ cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data
 
 # Or connect to an existing server (open a second window to try live collaboration)
 cargo run --release -p openlark-desktop -- --server http://127.0.0.1:8080
+```
+
+#### Language and demo data
+
+The UI ships in Simplified Chinese, English and Vietnamese. Switch from the sidebar language button (it cycles 中 → EN → VI) or **Settings → Language**, or pick the startup language with `OPENLARK_LOCALE`. The demo workspace follows `OPENLARK_DEMO_LOCALE` (falling back to `OPENLARK_LOCALE`); it is seeded once, when the data directory is created:
+
+```bash
+# English UI + English demo workspace
+OPENLARK_LOCALE=en cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data-en
+
+# Vietnamese UI + Vietnamese demo workspace
+OPENLARK_LOCALE=vi cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data-vi
 ```
 
 ### 2. Collaboration server

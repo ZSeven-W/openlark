@@ -550,6 +550,7 @@ impl SurveyState {
                     let msg = match locale {
                         Locale::ZhCn => format!("请先完成必填题：{title}"),
                         Locale::EnUs => format!("Required question missing: {title}"),
+                        Locale::ViVn => format!("Chưa trả lời câu bắt buộc: {title}"),
                     };
                     self.validation_error = Some(msg.clone());
                     return Err(msg);
@@ -573,6 +574,7 @@ impl SurveyState {
             submitted_at: match locale {
                 Locale::ZhCn => "刚刚".to_string(),
                 Locale::EnUs => "Just now".to_string(),
+                Locale::ViVn => "Vừa xong".to_string(),
             },
             answers: filtered_answers,
         });
@@ -582,6 +584,10 @@ impl SurveyState {
             Locale::ZhCn => format!("答卷 #{next_id} 已成功提交！总回收 {} 份。", self.responses.len()),
             Locale::EnUs => format!(
                 "Response #{next_id} submitted! Total {} responses.",
+                self.responses.len()
+            ),
+            Locale::ViVn => format!(
+                "Đã gửi câu trả lời #{next_id}! Tổng cộng {} câu trả lời.",
                 self.responses.len()
             ),
         });
@@ -967,6 +973,10 @@ fn render_builder_body(
                     "Condition: Show when Q#{} equals \"{}\"",
                     cond.depends_on_question_id, cond.expected_value
                 ),
+                Locale::ViVn => format!(
+                    "Điều kiện: hiện khi câu #{} trả lời là \"{}\"",
+                    cond.depends_on_question_id, cond.expected_value
+                ),
             };
             card = card.child(
                 div()
@@ -996,6 +1006,7 @@ fn render_builder_body(
                             let label = match this.admin_extras.locale {
                                 Locale::ZhCn => format!("选项 {next_opt_n}"),
                                 Locale::EnUs => format!("Option {next_opt_n}"),
+                                Locale::ViVn => format!("Lựa chọn {next_opt_n}"),
                             };
                             this.admin_extras.survey.add_option(qid, label);
                             tcx.notify();
@@ -1270,6 +1281,7 @@ fn render_public_fill_body(
                     match locale {
                         Locale::ZhCn => "建议增强多维表格离线同步与批量导入导出速度",
                         Locale::EnUs => "Please add offline Base sync and faster batch export",
+                        Locale::ViVn => "Mong có đồng bộ Base khi mất mạng và xuất hàng loạt nhanh hơn",
                     }
                 } else {
                     "team@openlark.dev"
@@ -1291,6 +1303,7 @@ fn render_public_fill_body(
                                 match locale {
                                     Locale::ZhCn => "点击右侧快捷填入或通过表单接口填写…".to_string(),
                                     Locale::EnUs => "Click quick-fill or enter response text…".to_string(),
+                                    Locale::ViVn => "Bấm điền nhanh hoặc nhập câu trả lời…".to_string(),
                                 }
                             } else {
                                 existing
@@ -1304,6 +1317,7 @@ fn render_public_fill_body(
                                 match locale {
                                     Locale::ZhCn => "填入示例",
                                     Locale::EnUs => "Fill Sample",
+                                    Locale::ViVn => "Điền mẫu",
                                 },
                             )
                             .secondary()
@@ -1361,6 +1375,7 @@ fn render_analytics_body(
                 match locale {
                     Locale::ZhCn => "总回收答卷",
                     Locale::EnUs => "Total Responses",
+                    Locale::ViVn => "Tổng số câu trả lời",
                 },
                 format!("{}", survey.responses.len()),
                 theme,
@@ -1370,6 +1385,7 @@ fn render_analytics_body(
                 match locale {
                     Locale::ZhCn => "问卷题目数",
                     Locale::EnUs => "Questions",
+                    Locale::ViVn => "Số câu hỏi",
                 },
                 format!("{}", survey.questions.len()),
                 theme,
@@ -1379,6 +1395,7 @@ fn render_analytics_body(
                 match locale {
                     Locale::ZhCn => "条件分支规则",
                     Locale::EnUs => "Branch Rules",
+                    Locale::ViVn => "Quy tắc rẽ nhánh",
                 },
                 format!(
                     "{}",

@@ -20,9 +20,9 @@ pub fn render_home_view(
 ) -> Div {
     let locale = view.admin_extras.locale;
     let page_title = match view.active_module {
-        NavModule::Recent => "最近访问",
-        NavModule::Favorites => "收藏",
-        _ => "主页",
+        NavModule::Recent => t(locale, "home.recent"),
+        NavModule::Favorites => t(locale, "home.starred"),
+        _ => t(locale, "home.title"),
     };
     let is_subpage = matches!(view.active_module, NavModule::Recent | NavModule::Favorites);
     let compact = profile.mode == LayoutMode::Compact;
@@ -75,12 +75,12 @@ pub fn render_home_view(
                 )
                 .when(!compact && !is_subpage, |d| {
                     d.child(
-                        text(format!(
-                            "{} · {} 篇文档 · {} 条 Noema 皮层记忆",
-                            view.active_workspace_name(),
-                            total_docs,
-                            cortex_count
-                        ))
+                        text(
+                            t(locale, "home.meta")
+                                .replace("{ws}", view.active_workspace_name())
+                                .replace("{docs}", &total_docs.to_string())
+                                .replace("{mem}", &cortex_count.to_string()),
+                        )
                         .size(12.0)
                         .color(theme.kit.text_muted),
                     )
@@ -139,7 +139,7 @@ pub fn render_home_view(
                                 });
                             })
                             .child(icons::add(13.0, Color::WHITE))
-                            .child(text("新建").size(13.0).weight(500).color(Color::WHITE))
+                            .child(text(t(locale, "home.new")).size(13.0).weight(500).color(Color::WHITE))
                             .child(icons::chevron_down(12.0, Color::WHITE)),
                     )
                 }),
@@ -162,9 +162,11 @@ pub fn render_home_view(
         let e_act_tpl = entity.clone();
         let e_act_noema = entity.clone();
         let noema_desc = if pending_count > 0 {
-            format!("{cortex_count} 条皮层 · {pending_count} 条待审核")
+            t(locale, "home.noema_pending")
+                .replace("{c}", &cortex_count.to_string())
+                .replace("{p}", &pending_count.to_string())
         } else {
-            format!("{cortex_count} 条皮层记忆 · PageIndex")
+            t(locale, "home.noema_idle").replace("{c}", &cortex_count.to_string())
         };
 
         let cards_row = h_flex()
@@ -177,8 +179,8 @@ pub fn render_home_view(
                 "qa-create",
                 icons::new_doc_glyph(22.0),
                 theme.active_bg,
-                "新建",
-                "新建文档、表格或画板",
+                t(locale, "home.new"),
+                t(locale, "home.new_desc"),
                 true,
                 view.home_new_menu_open,
                 compact,
@@ -194,8 +196,8 @@ pub fn render_home_view(
                 "qa-sync",
                 icons::upload_glyph(22.0),
                 theme.status_rev_bg,
-                "上传与导入",
-                "同步 Rust 后端或导入文档",
+                t(locale, "home.upload"),
+                t(locale, "home.upload_desc"),
                 false,
                 false,
                 compact,
@@ -212,8 +214,8 @@ pub fn render_home_view(
                 "qa-tpl",
                 icons::template_glyph(22.0),
                 theme.status_done_bg,
-                "模板库",
-                "选择结构化模板快速开始",
+                t(locale, "home.templates"),
+                t(locale, "home.templates_desc"),
                 false,
                 false,
                 compact,
@@ -285,7 +287,7 @@ pub fn render_home_view(
                     icons::chevron_down(13.0, theme.kit.text_muted)
                 })
                 .child(
-                    text("置顶文档")
+                    text(t(locale, "home.pinned"))
                         .size(13.0)
                         .weight(600)
                         .color(theme.kit.text_secondary),
@@ -392,11 +394,11 @@ pub fn render_home_view(
     let e_view_grid = entity.clone();
 
     let tab_defs = [
-        (HomeTab::Recent, "最近访问"),
-        (HomeTab::Updated, "最近更新"),
-        (HomeTab::Mine, "我创建的"),
-        (HomeTab::Shared, "与我共享"),
-        (HomeTab::Favorites, "收藏"),
+        (HomeTab::Recent, t(locale, "home.recent")),
+        (HomeTab::Updated, t(locale, "home.updated")),
+        (HomeTab::Mine, t(locale, "home.mine")),
+        (HomeTab::Shared, t(locale, "home.shared")),
+        (HomeTab::Favorites, t(locale, "home.starred")),
     ];
 
     let mut tabs_row = h_flex().gap(20.0).items_center().flex_wrap();
@@ -404,9 +406,9 @@ pub fn render_home_view(
         tabs_row = tabs_row.child(
             div().pb(8.0).child(
                 text(if view.active_module == NavModule::Favorites {
-                    "收藏的文档"
+                    t(locale, "home.starred_docs")
                 } else {
-                    "最近访问"
+                    t(locale, "home.recent")
                 })
                 .size(14.5)
                 .weight(600)
@@ -637,7 +639,7 @@ pub fn render_home_view(
                 .border_color(theme.callout_border)
                 .rounded(8.0)
                 .child(
-                    Button::new("batch-all", if all_selected { "取消全选" } else { "全选" })
+                    Button::new("batch-all", if all_selected { t(locale, "home.deselect_all") } else { t(locale, "home.select_all") })
                         .ghost()
                         .size(ButtonSize::Sm)
                         .theme(theme.kit)
@@ -654,13 +656,13 @@ pub fn render_home_view(
                         }),
                 )
                 .child(
-                    text(format!("已选择 {} 项", view.selected_doc_ids.len()))
+                    text(t(locale, "home.selected").replace("{n}", &view.selected_doc_ids.len().to_string()))
                         .size(13.0)
                         .weight(600)
                         .color(theme.kit.text_primary),
                 )
                 .child(
-                    Button::new("batch-fav", "收藏")
+                    Button::new("batch-fav", t(locale, "home.starred"))
                         .secondary()
                         .size(ButtonSize::Sm)
                         .theme(theme.kit)
@@ -672,7 +674,7 @@ pub fn render_home_view(
                         }),
                 )
                 .child(
-                    Button::new("batch-pin", "置顶")
+                    Button::new("batch-pin", t(locale, "home.pin"))
                         .secondary()
                         .size(ButtonSize::Sm)
                         .theme(theme.kit)
@@ -684,7 +686,7 @@ pub fn render_home_view(
                         }),
                 )
                 .child(
-                    Button::new("batch-trash", "删除")
+                    Button::new("batch-trash", t(locale, "home.delete"))
                         .destructive()
                         .size(ButtonSize::Sm)
                         .theme(theme.kit)
@@ -696,7 +698,7 @@ pub fn render_home_view(
                         }),
                 )
                 .child(
-                    Button::new("batch-clear", "取消选择")
+                    Button::new("batch-clear", t(locale, "home.cancel_selection"))
                         .ghost()
                         .size(ButtonSize::Sm)
                         .theme(theme.kit)
@@ -712,14 +714,14 @@ pub fn render_home_view(
 
     if filtered.is_empty() {
         let empty_msg = if view.home_kind_filter != "all" {
-            "没有此类型的文档"
+            t(locale, "home.empty_kind")
         } else {
             match active_tab {
-                HomeTab::Favorites => "还没有收藏的文档",
-                HomeTab::Shared => "还没有与我共享的文档",
-                HomeTab::Mine => "暂无我创建的文档",
-                HomeTab::Recent => "还没有最近访问的文档",
-                HomeTab::Updated => "暂无最近更新的文档",
+                HomeTab::Favorites => t(locale, "home.empty_starred"),
+                HomeTab::Shared => t(locale, "home.empty_shared"),
+                HomeTab::Mine => t(locale, "home.empty_mine"),
+                HomeTab::Recent => t(locale, "home.empty_recent"),
+                HomeTab::Updated => t(locale, "home.empty_updated"),
             }
         };
         let e_empty_act = entity.clone();
@@ -754,9 +756,9 @@ pub fn render_home_view(
                     Button::new(
                         "home-empty-action",
                         if has_filter {
-                            "查看所有类型"
+                            t(locale, "home.show_all_kinds")
                         } else {
-                            "+ 新建文档"
+                            t(locale, "home.new_doc")
                         },
                     )
                     .secondary()
@@ -767,7 +769,7 @@ pub fn render_home_view(
                             if has_filter {
                                 this.home_kind_filter = "all".to_string();
                             } else {
-                                this.create_new_item("未命名文档", "doc", tcx);
+                                this.create_new_item(t(locale, "home.untitled_doc"), "doc", tcx);
                             }
                             tcx.notify();
                         });
@@ -1027,9 +1029,9 @@ pub fn render_home_view(
             .overflow_hidden();
 
         let time_col_label = if active_tab == HomeTab::Recent {
-            "最近访问"
+            t(locale, "home.recent")
         } else {
-            "最近更新"
+            t(locale, "home.updated")
         };
 
         if view.selected_doc_ids.is_empty() {
@@ -1072,7 +1074,7 @@ pub fn render_home_view(
                         )
                         .child(
                             div().flex_1().min_w(0.0).child(
-                                text("标题")
+                                text(t(locale, "home.col_title"))
                                     .size(12.0)
                                     .weight(500)
                                     .color(theme.kit.text_muted),
@@ -1081,7 +1083,7 @@ pub fn render_home_view(
                         .when(show_full_cols, |d| {
                             d.child(
                                 div().w(100.0).flex_shrink_0().child(
-                                    text("位置")
+                                    text(t(locale, "home.col_location"))
                                         .size(12.0)
                                         .weight(500)
                                         .color(theme.kit.text_muted),
@@ -1089,7 +1091,7 @@ pub fn render_home_view(
                             )
                             .child(
                                 div().w(76.0).flex_shrink_0().child(
-                                    text("所有者")
+                                    text(t(locale, "home.col_owner"))
                                         .size(12.0)
                                         .weight(500)
                                         .color(theme.kit.text_muted),
@@ -1097,7 +1099,7 @@ pub fn render_home_view(
                             )
                             .child(
                                 div().w(92.0).flex_shrink_0().child(
-                                    text("创建时间")
+                                    text(t(locale, "home.col_created"))
                                         .size(12.0)
                                         .weight(500)
                                         .color(theme.kit.text_muted),
@@ -1116,7 +1118,7 @@ pub fn render_home_view(
                         })
                         .child(
                             div().w(action_col_w).flex_shrink_0().child(
-                                text("操作")
+                                text(t(locale, "home.col_actions"))
                                     .size(12.0)
                                     .weight(500)
                                     .color(theme.kit.text_muted),
@@ -1262,7 +1264,7 @@ pub fn render_home_view(
                                             });
                                         },
                                     )
-                                    .a11y_label("收藏"),
+                                    .a11y_label(t(locale, "home.starred")),
                                 )
                                 .when(!compact, |d| {
                                     d.child(
@@ -1287,7 +1289,7 @@ pub fn render_home_view(
                                             },
                                         )
                                         .when(doc.pinned, |b| b.bg(theme.active_bg))
-                                        .a11y_label(if doc.pinned { "取消置顶" } else { "置顶" }),
+                                        .a11y_label(if doc.pinned { t(locale, "home.unpin") } else { t(locale, "home.pin") }),
                                     )
                                     .child(
                                         icons::icon_button(
@@ -1304,7 +1306,7 @@ pub fn render_home_view(
                                                 win.focus(&fh);
                                             },
                                         )
-                                        .a11y_label("重命名"),
+                                        .a11y_label(t(locale, "home.rename")),
                                     )
                                     .child(
                                         icons::icon_button(
@@ -1319,7 +1321,7 @@ pub fn render_home_view(
                                                 });
                                             },
                                         )
-                                        .a11y_label("创建副本"),
+                                        .a11y_label(t(locale, "home.duplicate")),
                                     )
                                 })
                                 .child(
@@ -1336,7 +1338,7 @@ pub fn render_home_view(
                                             });
                                         },
                                     )
-                                    .a11y_label("分享"),
+                                    .a11y_label(t(locale, "home.share")),
                                 )
                                 .child(
                                     icons::icon_button(
@@ -1351,7 +1353,7 @@ pub fn render_home_view(
                                             });
                                         },
                                     )
-                                    .a11y_label("移至回收站"),
+                                    .a11y_label(t(locale, "home.trash")),
                                 ),
                         ),
                 )
@@ -1379,14 +1381,14 @@ pub fn render_home_view(
     if view.home_new_menu_open {
         let e_dismiss = entity.clone();
         let items = [
-            ("文档", "doc", "未命名文档", false),
-            ("表格", "sheet", "未命名表格", false),
-            ("多维表格", "base", "未命名多维表格", false),
-            ("幻灯片", "slides", "未命名幻灯片", false),
-            ("画板", "board", "未命名画板", false),
-            ("思维导图", "board", "未命名思维导图", true),
-            ("OpenPencil 设计稿", "design", "未命名设计稿", false),
-            ("文件夹", "folder", "未命名文件夹", false),
+            (t(locale, "home.kind_doc"), "doc", t(locale, "home.untitled_doc"), false),
+            (t(locale, "home.kind_sheet"), "sheet", t(locale, "home.untitled_sheet"), false),
+            (t(locale, "home.kind_base"), "base", t(locale, "home.untitled_base"), false),
+            (t(locale, "home.kind_slides"), "slides", t(locale, "home.untitled_slides"), false),
+            (t(locale, "home.kind_board"), "board", t(locale, "home.untitled_board"), false),
+            (t(locale, "home.kind_mindmap"), "board", t(locale, "home.untitled_mindmap"), true),
+            (t(locale, "home.kind_design"), "design", t(locale, "home.untitled_design"), false),
+            (t(locale, "home.kind_folder"), "folder", t(locale, "home.untitled_folder"), false),
         ];
         let mut menu_box = v_flex()
             .id("home-new-dropdown")

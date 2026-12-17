@@ -11,7 +11,8 @@
   <a href="README.fr.md">Français</a> ·
   <a href="README.de.md">Deutsch</a> ·
   <a href="README.es.md">Español</a> ·
-  <b>Русский</b>
+  <b>Русский</b> ·
+  <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
 <p align="center">
