@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { createZip, listZip, readZipEntry } from "@zseven-w/ooxml/zip";
 import { readXlsx, XLSX_MAX_INPUT_BYTES } from "../src/xlsx-read.js";
-import { writeXlsx, XlsxError } from "../src/xlsx.js";
+import { writeXlsx, XLSX_MAX_CELLS, XlsxError } from "../src/xlsx.js";
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 async function replacePart(source: Uint8Array, path: string, replace: (xml: string) => string, extra: {name:string;data:Uint8Array}[] = []) {
@@ -219,9 +219,9 @@ describe("XLSX import", () => {
     expect(parsed.workbook.sheets[1].comments).toBeUndefined();
   });
 
-  it("reads an exported worksheet at the advertised cell limit", async () => {
-    const cells = Array.from({length:50_000}, (_,row) => ({row,col:0,value:"x"}));
+  it("reads an exported worksheet at the advertised cell and XML element limits", async () => {
+    const cells = Array.from({length:XLSX_MAX_CELLS}, (_,index) => ({row:Math.floor(index/4),col:index%4,value:index}));
     const result = await readXlsx(writeXlsx({sheets:[{name:"Limit",cells}]}));
-    expect(result.workbook.sheets[0].cells).toHaveLength(50_000);
+    expect(result.workbook.sheets[0].cells).toHaveLength(XLSX_MAX_CELLS);
   });
 });
