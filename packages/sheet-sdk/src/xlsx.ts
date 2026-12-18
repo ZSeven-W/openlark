@@ -59,7 +59,7 @@ export interface WriteXlsxOptions {
 
 export class XlsxError extends Error { constructor(message: string) { super(message); this.name = "XlsxError"; } }
 
-export const XLSX_MAX_SHEETS = 100, XLSX_MAX_CELLS = 50_000, XLSX_MAX_XML_BYTES = 32 * 1024 * 1024, XLSX_MAX_FILE_BYTES = 20 * 1024 * 1024;
+export const XLSX_MAX_SHEETS = 100, XLSX_MAX_CELLS = 200_000, XLSX_MAX_XML_BYTES = 32 * 1024 * 1024, XLSX_MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_ROWS = 1_048_576, MAX_COLS = 16_384, MAX_CELL_TEXT = 32_767, MAX_FORMULA = 8_192;
 const encoder = new TextEncoder();
 const xmlText = (value: string) => escapeXml(value).replace(/\r/g, "&#13;");

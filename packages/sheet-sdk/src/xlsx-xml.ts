@@ -1,5 +1,5 @@
 import { parseXml, type XmlElement } from "@zseven-w/ooxml/xml";
-import { XlsxError } from "./xlsx.js";
+import { XLSX_MAX_CELLS, XlsxError } from "./xlsx.js";
 
 export interface XlsxXmlNode { name: string; ns: string; attrs: Record<string, string>; children: (XlsxXmlNode | string)[] }
 const XML_NS = "http://www.w3.org/XML/1998/namespace";
@@ -33,7 +33,9 @@ export function xlsxXml(source: string): XlsxXmlNode {
     return { name, ns, attrs, children: node.children.map((entry) => typeof entry === "string" ? entry : convert(entry, scope)) };
   };
   // XML parsers normalize literal CR/CRLF before resolving character references.
-  return convert(parseXml(source.replace(/\r\n?/g, "\n"), { maxNodes: 250_000 }), new Map([["xml", XML_NS]]));
+  // Rows and inline strings can require four elements per cell; retain bounded headroom for worksheet metadata.
+  const maxNodes = XLSX_MAX_CELLS * 5;
+  return convert(parseXml(source.replace(/\r\n?/g, "\n"), { maxNodes }), new Map([["xml", XML_NS]]));
 }
 export const xattr = (node: XlsxXmlNode, name: string, ns = "") => node.attrs[`${ns}|${name}`];
 export const xchildren = (node: XlsxXmlNode, name?: string, ns = node.ns): XlsxXmlNode[] => node.children.filter((value): value is XlsxXmlNode => typeof value !== "string" && value.ns === ns && (name === undefined || value.name === name));
