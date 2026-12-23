@@ -382,13 +382,17 @@ pub fn render_ai_panel(
                     for (ci, c) in doc_cites.iter().enumerate() {
                         let e_cite = entity.clone();
                         let src_id = c.source_id;
-                        let kind = view
-                            .snapshot
-                            .docs
-                            .iter()
-                            .find(|doc| doc.id == src_id)
-                            .map(|doc| doc.kind.as_str())
-                            .unwrap_or("doc");
+                        let is_design = c.source_type == "design";
+                        let kind = if is_design {
+                            "design"
+                        } else {
+                            view.snapshot
+                                .docs
+                                .iter()
+                                .find(|doc| doc.id == src_id)
+                                .map(|doc| doc.kind.as_str())
+                                .unwrap_or("doc")
+                        };
                         cites = cites.child(
                             h_flex()
                                 .id(("ai-cite", idx * 20 + ci))
@@ -404,7 +408,11 @@ pub fn render_ai_panel(
                                 .cursor_pointer()
                                 .on_click(move |_, _, app| {
                                     e_cite.update(app, |this, tcx| {
-                                        this.open_doc(src_id, tcx);
+                                        if is_design {
+                                            this.switch_module(NavModule::Design);
+                                        } else {
+                                            this.open_doc(src_id, tcx);
+                                        }
                                         tcx.notify();
                                     });
                                 })

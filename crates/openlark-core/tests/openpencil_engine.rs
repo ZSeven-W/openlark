@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 
 use openlark_core::openpencil::{
-    compute_scene_rects, create_starter_op_doc, export_op_code, lint_op_document, render_op_to_svg,
-    wcag_contrast_ratio, OpCodeTarget, OpCornerRadius, OpDocument, OpFill, OpLayout, OpLintSeverity,
-    OpNode, OpNodeKind, OpPadding, OpSize, OpStroke, OpTemplateKind, OpVariable,
+    analyze_op_dsl, answer_op_dsl_question, compute_scene_rects, create_starter_op_doc,
+    export_op_code, lint_op_document, render_op_to_svg, wcag_contrast_ratio, OpCodeTarget,
+    OpCornerRadius, OpDocument, OpFill, OpLayout, OpLintSeverity, OpNode, OpNodeKind, OpPadding,
+    OpSize, OpStroke, OpTemplateKind, OpVariable,
 };
 use serde_json::json;
 
@@ -167,22 +168,22 @@ fn multipage_document_and_mutations_and_hit_testing() {
     frame.fill = vec![OpFill::solid("#FFFFFF")];
     doc.add_node(0, None, frame).unwrap();
 
-    let mut back = OpNode::rect("rect-back", "Back Layer", 200.0, 120.0, "$brand");
-    back.x = Some(50.0);
-    back.y = Some(50.0);
-    doc.add_node(0, Some("root"), back).unwrap();
-
     let mut front = OpNode::rect("rect-front", "Front Layer", 120.0, 80.0, "#00B42A");
     front.x = Some(100.0);
     front.y = Some(70.0);
     doc.add_node(0, Some("root"), front).unwrap();
+
+    let mut back = OpNode::rect("rect-back", "Back Layer", 200.0, 120.0, "$brand");
+    back.x = Some(50.0);
+    back.y = Some(50.0);
+    doc.add_node(0, Some("root"), back).unwrap();
 
     let mut label = OpNode::text("lbl-1", "Label", "Hello", 16.0, "#1F2329");
     label.x = Some(300.0);
     label.y = Some(50.0);
     doc.add_node(0, Some("root"), label).unwrap();
 
-    // Hit-test returns top-most visible unlocked node.
+    // Hit-test returns top-most visible unlocked node: the first child is in front.
     assert_eq!(doc.hit_test(0, 120.0, 90.0).as_deref(), Some("rect-front"));
     assert_eq!(doc.hit_test(0, 60.0, 60.0).as_deref(), Some("rect-back"));
     assert_eq!(doc.hit_test(0, 10.0, 10.0).as_deref(), Some("root"));
@@ -225,6 +226,8 @@ fn multipage_document_and_mutations_and_hit_testing() {
         .expect("duplicate should succeed");
     assert_ne!(dup_id, "rect-front");
     assert!(doc.find_node(0, &dup_id).is_some());
+    let order: Vec<&str> = doc.pages[0].children[0].children.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(order[..2], [dup_id.as_str(), "rect-front"], "a copy lands in front");
     assert!(doc.delete_node(0, &dup_id));
     assert!(doc.find_node(0, &dup_id).is_none());
 
@@ -389,18 +392,21 @@ fn svg_xml_escaping_and_gradient_and_corner_radius_variants() {
         ],
         opacity: None,
         enabled: None,
+        extra: Default::default(),
     }];
     container.stroke = Some(OpStroke::solid("#DEE0E3", 2.0));
 
     let txt = OpNode::text("t1", "Escaped", "A < B & \"C\" > 'D'", 14.0, "#FFFFFF");
-    let poly = OpNode::new("p1", OpNodeKind::Polygon);
+    let mut poly = OpNode::new("p1", OpNodeKind::Polygon);
+    poly.fill = vec![OpFill::solid("#FFD666")];
     container.children = vec![txt, poly];
     doc.add_node(0, None, container).unwrap();
 
     let svg = render_op_to_svg(&doc, 0);
     assert!(svg.contains("A &lt; B &amp; &quot;C&quot; &gt; &apos;D&apos;"));
     assert!(svg.contains("<polygon"));
-    assert!(svg.contains("rx=\"12\""));
+    // Every corner keeps its own radius.
+    assert!(svg.contains("A8 8") && svg.contains("A12 12"));
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
@@ -481,4 +487,42 @@ fn live_mcp_client_json_rpc_bridge_over_loopback() {
     assert_eq!(pushed["accepted"], json!(true));
 
     handle.join().expect("server thread finished");
+}
+
+#[test]
+fn op_dsl_analysis_decomposes_jiange_and_find_replace_modules_and_layouts() {
+    let jiange_raw = design_file("jiange.op");
+    let jiange = OpDocument::from_op_json(&jiange_raw).expect("parse jiange.op");
+    let analysis = analyze_op_dsl(&jiange, "jiange.op");
+
+    assert_eq!(analysis.module_count, 7);
+    assert_eq!(analysis.variable_count, 14);
+    let names: Vec<&str> = analysis.modules.iter().map(|m| m.name.as_str()).collect();
+    for expected in [
+        "Login",
+        "App · Doc",
+        "App · Presence",
+        "Editor · Rich",
+        "Trash",
+        "Share",
+        "Bitable",
+    ] {
+        assert!(names.contains(&expected), "missing module {expected} in {names:?}");
+    }
+    assert!(analysis.dsl_tree.contains("Sidebar"));
+    assert!(analysis.dsl_tree.contains("TopBar"));
+    assert!(analysis.dsl_tree.contains("ShareDialog"));
+
+    let answer = answer_op_dsl_question(&jiange, "jiange.op", "这个设计稿有哪些模块和布局？");
+    assert!(answer.contains("7 个页面模块"));
+    assert!(answer.contains("App · Doc"));
+    assert!(answer.contains("```dsl"));
+    assert!(answer.contains("horizontal"));
+    assert!(answer.contains("vertical"));
+
+    let find_raw = design_file("find-replace.op");
+    let find_doc = OpDocument::from_op_json(&find_raw).expect("parse find-replace.op");
+    let find_analysis = analyze_op_dsl(&find_doc, "find-replace.op");
+    assert_eq!(find_analysis.module_count, 1);
+    assert_eq!(find_analysis.modules[0].name, "Find and replace reference");
 }

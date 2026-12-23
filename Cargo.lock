@@ -1769,8 +1769,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jian-a11y"
-version = "0.0.1"
-source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72655225b49fcffc010a3b685e4cc807bf4aee48ce18ef119dfa68b4d16509ae"
 dependencies = [
  "accesskit",
  "jian-core",
@@ -1780,8 +1781,9 @@ dependencies = [
 
 [[package]]
 name = "jian-core"
-version = "0.0.1"
-source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d63043c9966d4b25d78fc354089c1dce131f753dc81ab55963afb7dbe0478cf3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1805,8 +1807,9 @@ dependencies = [
 
 [[package]]
 name = "jian-gpu"
-version = "0.0.1"
-source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a719f0d64b7968a52920be1ee2e3cc3cd643de87c25763ab7749eb1c3fa70806"
 dependencies = [
  "pollster",
  "raw-window-handle",
@@ -1816,8 +1819,9 @@ dependencies = [
 
 [[package]]
 name = "jian-kit"
-version = "0.0.1"
-source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2490702b03680fbca39f71b22a37eac01f775da1adaf89c8a29a54fd07029817"
 dependencies = [
  "jian-a11y",
  "jian-core",
@@ -1830,8 +1834,9 @@ dependencies = [
 
 [[package]]
 name = "jian-ops-schema"
-version = "0.0.1"
-source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f5b5e981e624ba9c15ae79227ec5193605279f5388f24e9d56c2961a02d33c1"
 dependencies = [
  "base64 0.22.1",
  "schemars",
@@ -1842,8 +1847,9 @@ dependencies = [
 
 [[package]]
 name = "jian-platform"
-version = "0.0.1"
-source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96e0be385fffd2af6d9a436fe9d3ffd50abe08486c1f67324e8d9da39c8d28a4"
 dependencies = [
  "jian-a11y",
  "raw-window-handle",
@@ -1854,8 +1860,9 @@ dependencies = [
 
 [[package]]
 name = "jian-render"
-version = "0.0.1"
-source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "21c0cf039b5d344e39c11583af5a4f751c59bdc450313dbb8caa51849c1ccc0a"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -1864,6 +1871,7 @@ dependencies = [
  "image",
  "jian-core",
  "jian-gpu",
+ "jian-ops-schema",
  "jian-text",
  "jian-widgets",
  "kurbo",
@@ -1874,11 +1882,14 @@ dependencies = [
 
 [[package]]
 name = "jian-text"
-version = "0.0.1"
-source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d1c0d7999872e06df1e5d3ef1e51fd1d75d52d3ac779ec134fbcaee4a319599"
 dependencies = [
  "fontique",
+ "harfrust",
  "jian-core",
+ "parlance",
  "parley",
  "png 0.18.1",
  "skrifa",
@@ -1889,10 +1900,12 @@ dependencies = [
 
 [[package]]
 name = "jian-ui"
-version = "0.0.1"
-source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f2fa8228315aee73ca3e4ab37c0b4f1e6c12cf930ba7e4b2a4c52aee940f256"
 dependencies = [
  "bitflags 2.13.2",
+ "image",
  "jian-a11y",
  "jian-core",
  "jian-gpu",
@@ -1906,8 +1919,9 @@ dependencies = [
 
 [[package]]
 name = "jian-widgets"
-version = "0.0.1"
-source = "git+https://github.com/ZSeven-W/jian?rev=59fb07297b0e23c0692aaefd026d9a733a68715d#59fb07297b0e23c0692aaefd026d9a733a68715d"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba35547512df9379fa6ee1facd28a431c214563e979e469fb5f371aaafcbdd42"
 dependencies = [
  "glam",
  "jian-core",
@@ -2846,9 +2860,13 @@ name = "openlark-ui"
 version = "0.3.1"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "jian-a11y",
+ "jian-core",
  "jian-kit",
+ "jian-ops-schema",
  "jian-platform",
+ "jian-text",
  "jian-ui",
  "jian-widgets",
  "openlark-collab",

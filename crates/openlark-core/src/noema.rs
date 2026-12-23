@@ -14,8 +14,9 @@
 //! `NoemaEngine` (`Markdown + JSON frontmatter` cortex & `hippocampus/*.jsonl`).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -542,21 +543,32 @@ pub fn contains_secret_material(text: &str) -> bool {
     if lower.contains("bearer eyj") {
         return true;
     }
-    let secret_prefixes = [
-        r"(?i)\bsk-[A-Za-z0-9_-]{16,}\b",
-        r"(?i)\bgh[pousr]_[A-Za-z0-9]{16,}\b",
-        r"\bAKIA[0-9A-Z]{16}\b",
-        r"(?i)\b(api_key|apikey|secret_key|access_token|password|passwd)\s*[:=]\s*[^\s]{6,}",
-        r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
-    ];
-    for pat in secret_prefixes {
-        if let Ok(re) = Regex::new(pat) {
-            if re.is_match(trimmed) {
-                return true;
-            }
-        }
-    }
-    false
+    contains_secret_token(trimmed) || secret_assignment().is_match(trimmed)
+}
+
+fn secret_assignment() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\b(api_key|apikey|secret_key|access_token|password|passwd)\s*[:=]\s*[^\s]{6,}",
+        )
+        .expect("valid secret assignment pattern")
+    })
+}
+
+/// Recognizable credential formats (OpenAI, GitHub, AWS, JWT), independent of context.
+pub fn contains_secret_token(text: &str) -> bool {
+    static RE: OnceLock<RegexSet> = OnceLock::new();
+    RE.get_or_init(|| {
+        RegexSet::new([
+            r"(?i)\bsk-[A-Za-z0-9_-]{16,}\b",
+            r"(?i)\bgh[pousr]_[A-Za-z0-9]{16,}\b",
+            r"\bAKIA[0-9A-Z]{16}\b",
+            r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
+        ])
+        .expect("valid secret token patterns")
+    })
+    .is_match(text)
 }
 
 // ---------------------------------------------------------------------------

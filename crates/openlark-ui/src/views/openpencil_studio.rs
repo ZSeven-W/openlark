@@ -9,9 +9,9 @@ use jian_kit::prelude::*;
 use jian_ui::prelude::*;
 use openlark_core::model::NavModule;
 use openlark_core::openpencil::{
-    compute_scene_rects, create_starter_op_doc, export_op_code, lint_op_document, render_op_to_svg,
+    create_starter_op_doc, export_op_code, lint_op_document,
     OpCodeTarget, OpCornerRadius, OpDocument, OpFill, OpLintIssue, OpLintSeverity, OpNode,
-    OpNodeKind, OpSize, OpStroke, OpTemplateKind, OpVariable,
+    OpNodeKind, OpStroke, OpTemplateKind, OpVariable,
 };
 use openlark_core::responsive::{LayoutMode, LayoutProfile};
 
@@ -31,6 +31,7 @@ use crate::views::editor_menu::EditorMenu;
 use crate::views::op_canvas::{
     get_canvas_geometry, parse_op_color, OpCanvasTransform, OpSceneCanvas,
 };
+use crate::views::op_scene::{resolved_scene, scene_svg};
 pub use crate::views::op_drag::CanvasDrag as StudioCanvasDrag;
 use crate::views::openpencil_embed::{
     create_blank_op_doc, generate_op_doc_with_builtin_harness, serialize_block_op_doc,
@@ -129,6 +130,7 @@ pub struct OpenPencilState {
     pub compact_right_drawer_open: bool,
     pub last_svg_export: Option<String>,
     pub last_op_export: Option<String>,
+    pub loaded_file_name: Option<String>,
     pub embed_blocks: HashMap<u64, OpenPencilEmbedBlockState>,
     // Interactive text inputs
     pub embed_text_input: Entity<InputState>,
@@ -193,6 +195,7 @@ impl OpenPencilState {
             compact_right_drawer_open: false,
             last_svg_export: None,
             last_op_export: None,
+            loaded_file_name: None,
             embed_blocks: HashMap::new(),
             embed_text_input,
             import_input,
@@ -364,7 +367,7 @@ impl OpenLarkAppView {
     pub fn studio_fit_canvas(&mut self) {
         self.openpencil.auto_fit = true;
         let page = self.openpencil.active_page();
-        let rects = compute_scene_rects(&self.openpencil.doc, page);
+        let rects = resolved_scene(&self.openpencil.doc, page);
         let (vw, vh) = get_canvas_geometry(STUDIO_CANVAS_KEY)
             .map(|(r, _)| (r.size.x, r.size.y))
             .unwrap_or((720.0, 520.0));
@@ -409,10 +412,7 @@ impl OpenLarkAppView {
                 "#00B42A",
             ),
             OpStudioTool::Line => {
-                let mut l = OpNode::new(format!("line-{seq}"), OpNodeKind::Line);
-                l.name = Some(format!("Line {seq}"));
-                l.width = Some(OpSize::Fixed(160.0));
-                l.height = Some(OpSize::Fixed(2.0));
+                let mut l = OpNode::line(format!("line-{seq}"), format!("Line {seq}"), 160.0, 0.0);
                 l.stroke = Some(OpStroke::solid("#646A73", 2.0));
                 l
             }
@@ -430,7 +430,7 @@ impl OpenLarkAppView {
         let id = node.id.clone();
 
         self.studio_push_undo();
-        let _ = self.openpencil.doc.add_node(page, None, node);
+        let _ = self.openpencil.doc.add_node_in_front(page, node);
         self.openpencil.active_tool = OpStudioTool::Select;
         self.studio_select_node(Some(id.clone()), cx);
         self.sync_studio_to_linked_doc_block(cx);
@@ -688,7 +688,7 @@ impl OpenLarkAppView {
 
     pub fn studio_export_svg(&mut self, cx: &mut Context<Self>) -> String {
         let page = self.openpencil.active_page();
-        let svg = render_op_to_svg(&self.openpencil.doc, page);
+        let svg = scene_svg(&self.openpencil.doc, page);
         self.openpencil.last_svg_export = Some(svg.clone());
         let msg = t(self.admin_extras.locale, "op.toast_svg").replace("{n}", &svg.len().to_string());
         self.push_toast(

@@ -513,7 +513,7 @@ pub enum WikiCommand {
         out: Option<PathBuf>,
         #[arg(long)]
         name: Option<String>,
-        #[arg(long, default_value_t = 400)]
+        #[arg(long, default_value_t = crate::codebase_scan::DEFAULT_MAX_FILES)]
         max_files: usize,
         #[arg(long)]
         state_file: Option<PathBuf>,
@@ -1000,6 +1000,14 @@ pub enum DesignCommand {
         page: usize,
         #[arg(short = 'o', long = "out")]
         out: Option<PathBuf>,
+    },
+
+    /// Ask a question about a .op design file's modules and layout via structured DSL analysis (offline)
+    Ask {
+        file: PathBuf,
+        question: String,
+        #[arg(long)]
+        json: bool,
     },
 
     /// Generate or refine a .op design using OpenLark's Built-in AI Harness (offline or server-backed)

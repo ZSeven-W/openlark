@@ -956,7 +956,7 @@ pub fn render_drive_view(
     let pad = if compact { 16.0 } else { 36.0 };
 
     if is_wiki {
-        return super::wiki::render_wiki_view(view, profile, theme, entity, window);
+        return super::wiki::render_wiki_view(view, profile, theme, entity, window, cx);
     }
 
     let (extra_pl, extra_pr) =

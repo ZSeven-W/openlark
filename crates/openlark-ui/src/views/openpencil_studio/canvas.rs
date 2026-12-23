@@ -1,9 +1,11 @@
+use std::rc::Rc;
+
 use super::*;
 use crate::views::op_drag::{self, Surface};
 
 pub(super) fn render(
     view: &OpenLarkAppView,
-    resolved_nodes: &[openlark_core::openpencil::ResolvedOpNode],
+    resolved_nodes: &Rc<Vec<openlark_core::openpencil::ResolvedOpNode>>,
     dark: bool,
     layout: chrome::StudioLayout,
     theme: OpenLarkTheme,
@@ -16,7 +18,7 @@ pub(super) fn render(
     let canvas = OpSceneCanvas::new(
         "op-studio-gpu-canvas",
         STUDIO_CANVAS_KEY,
-        resolved_nodes.to_vec(),
+        Rc::clone(resolved_nodes),
     )
     .selected(st.selected_node_id.clone())
     .hovered(st.hovered_node_id.clone())

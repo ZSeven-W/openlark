@@ -403,7 +403,7 @@ impl OpenLarkAppView {
             .map(|s| s.page_idx)
             .unwrap_or(0)
             .min(doc.pages.len().saturating_sub(1));
-        let svg = render_op_to_svg(&doc, page_idx);
+        let svg = scene_svg(&doc, page_idx);
         let st = self.openpencil.embed_blocks.entry(block_id).or_default();
         st.last_svg_export = Some(svg.clone());
         let msg =

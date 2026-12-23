@@ -125,6 +125,7 @@ pub enum WikiTab {
     Cortex,
     Hippocampus,
     PageIndex,
+    Graph,
     RecallAudit,
 }
 
@@ -253,6 +254,7 @@ pub struct OpenLarkAppView {
     pub drive_grid_mode: bool,
     pub active_wiki_space_id: Option<u64>,
     pub wiki_tab: WikiTab,
+    pub knowledge_graph: crate::views::knowledge_graph::KnowledgeGraphState,
     pub noema_kind_filter: Option<NoemaMemoryKind>,
     pub noema_new_kind: NoemaMemoryKind,
     pub noema_new_scope: NoemaScope,
@@ -335,6 +337,7 @@ pub struct OpenLarkAppView {
     pub invite_email_input: Entity<InputState>,
     pub rename_input: Entity<InputState>,
     pub wiki_name_input: Entity<InputState>,
+    pub kg_search_input: Entity<InputState>,
     pub wiki_desc_input: Entity<InputState>,
     pub drive_filter_input: Entity<InputState>,
     pub doc_title_input: Entity<InputState>,
@@ -432,6 +435,9 @@ impl OpenLarkAppView {
         let invite_email_input =
             app.new_entity(|_| InputState::new("").with_placeholder("输入邮箱邀请协作者"));
         let rename_input = app.new_entity(|_| InputState::new("").with_placeholder("输入新名称…"));
+        let kg_search_input = app.new_entity(|_| {
+            InputState::new("").with_placeholder(crate::i18n::t(Default::default(), "kg.search"))
+        });
         let wiki_name_input =
             app.new_entity(|_| InputState::new("").with_placeholder("输入知识库名称…"));
         let wiki_desc_input =
@@ -554,6 +560,7 @@ impl OpenLarkAppView {
                 drive_grid_mode: false,
                 active_wiki_space_id: first_wiki_id,
                 wiki_tab: WikiTab::Spaces,
+                knowledge_graph: Default::default(),
                 noema_kind_filter: None,
                 noema_new_kind: NoemaMemoryKind::Decision,
                 noema_new_scope: NoemaScope::Project,
@@ -632,6 +639,7 @@ impl OpenLarkAppView {
                 invite_email_input,
                 rename_input,
                 wiki_name_input,
+                kg_search_input,
                 wiki_desc_input,
                 drive_filter_input,
                 doc_title_input,
@@ -4284,7 +4292,46 @@ impl OpenLarkAppView {
                 return;
             }
         }
-        let final_resp = resp.unwrap_or_else(|| ask_workspace_local(&self.snapshot, q));
+        let final_resp = resp.unwrap_or_else(|| {
+            let q_low = q.to_ascii_lowercase();
+            let is_op_dsl_query = q_low.contains(".op")
+                || q_low.contains("openpencil")
+                || q_low.contains("dsl")
+                || q_low.contains("jiange")
+                || ((q.contains("设计稿") || q.contains("设计"))
+                    && (q.contains("模块")
+                        || q.contains("布局")
+                        || q.contains("结构")
+                        || q.contains("图层")));
+            if is_op_dsl_query {
+                let source_label = self
+                    .openpencil
+                    .loaded_file_name
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| self.openpencil.doc.name.clone());
+                let answer = openlark_core::openpencil::answer_op_dsl_question(
+                    &self.openpencil.doc,
+                    &source_label,
+                    q,
+                );
+                WorkspaceAskResponse {
+                    answer,
+                    citations: vec![AiCitation {
+                        source_type: "design".to_string(),
+                        source_id: 0,
+                        title: format!("{source_label} (.op DSL)"),
+                        snippet: "OpenPencil .op 结构化布局与模块解析".to_string(),
+                        score: Some(1.0),
+                        memory_id: None,
+                        explain: vec!["DSL AST".to_string()],
+                    }],
+                    engine: "openpencil-dsl".to_string(),
+                }
+            } else {
+                ask_workspace_local(&self.snapshot, q)
+            }
+        });
         self.snapshot.ai_turns.push(AiTurn {
             id: next_id + 1,
             role: "assistant".to_string(),

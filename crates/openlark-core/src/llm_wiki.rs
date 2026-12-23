@@ -10,7 +10,7 @@
 //! 3. **Layer 3 (`SCHEMA.md` + `Noema`)**: Schema rules, `ingest` / `query` / `lint`
 //!    maintenance operations, and distilled durable facts in [`NoemaMemoryState`].
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -18,11 +18,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{BoardEdge, BoardNode, DocContent, DocMeta, WhiteboardDoc};
 use crate::noema::{
-    contains_secret_material, distill_doc_to_candidates, fusion_recall, review_decide,
-    submit_candidate, NoemaMemoryKind, NoemaMemoryState, NoemaRecallHit, NoemaRememberRequest,
-    NoemaReviewAction, NoemaScope, NoemaSensitivity, NoemaSubmitOutcome,
+    distill_doc_to_candidates, fusion_recall, NoemaMemoryState, NoemaRecallHit,
 };
-use crate::sdk::BoardSdk;
+
+pub use crate::llm_wiki_reverse::reverse_engineer_codebase;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -162,16 +161,16 @@ impl KgNodeKind {
 
     pub fn color_hex(self) -> &'static str {
         match self {
-            Self::Module => "#1456F0",
-            Self::Concept => "#6347F5",
-            Self::Symbol => "#00A870",
-            Self::Route => "#FF8800",
-            Self::CliCommand => "#0E94E8",
-            Self::McpTool => "#9333EA",
-            Self::Table => "#D97706",
-            Self::EnvVar => "#646A73",
-            Self::File => "#475569",
-            Self::WikiPage => "#2563EB",
+            Self::Module => "#257DE0",
+            Self::Concept => "#6A4CE2",
+            Self::Symbol => "#8A919C",
+            Self::Route => "#F47230",
+            Self::CliCommand => "#EC4647",
+            Self::McpTool => "#EE7FAC",
+            Self::Table => "#F2A600",
+            Self::EnvVar => "#008A17",
+            Self::File => "#5C6470",
+            Self::WikiPage => "#00B894",
         }
     }
 
@@ -253,6 +252,13 @@ pub struct KnowledgeGraphEdge {
     pub to: String,
     pub relation: KgRelation,
     pub label: String,
+    /// Number of files behind the relation; 0 when it is only declared.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub weight: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -313,16 +319,29 @@ impl CodeKnowledgeGraph {
         relation: KgRelation,
         label: impl Into<String>,
     ) {
+        self.add_weighted_edge(from, to, relation, label, 0);
+    }
+
+    /// Adds an edge backed by `weight` files; an existing edge keeps the larger weight.
+    pub fn add_weighted_edge(
+        &mut self,
+        from: impl Into<String>,
+        to: impl Into<String>,
+        relation: KgRelation,
+        label: impl Into<String>,
+        weight: usize,
+    ) {
         let from_s = from.into();
         let to_s = to.into();
         if from_s == to_s {
             return;
         }
-        if self
+        if let Some(e) = self
             .edges
-            .iter()
-            .any(|e| e.from == from_s && e.to == to_s && e.relation == relation)
+            .iter_mut()
+            .find(|e| e.from == from_s && e.to == to_s && e.relation == relation)
         {
+            e.weight = e.weight.max(weight);
             return;
         }
         self.edges.push(KnowledgeGraphEdge {
@@ -330,6 +349,7 @@ impl CodeKnowledgeGraph {
             to: to_s,
             relation,
             label: label.into(),
+            weight,
         });
     }
 
@@ -365,6 +385,11 @@ impl CodeKnowledgeGraph {
                     || n.label.to_ascii_lowercase().contains(&q_lower)
             })
             .map(|n| n.id.clone())
+    }
+
+    /// Reads the `graph/knowledge-graph.json` of a compiled wiki.
+    pub fn from_json(raw: &str) -> Result<Self, String> {
+        serde_json::from_str(raw).map_err(|e| e.to_string())
     }
 
     pub fn stats(&self) -> KnowledgeGraphStats {
@@ -512,16 +537,19 @@ impl CodeKnowledgeGraph {
             *deg.entry(e.to.as_str()).or_insert(0) += 1;
         }
         let mut nodes: Vec<&KnowledgeGraphNode> = self.nodes.iter().collect();
+        // Hubs carry the structure; what is left of the budget goes to the best connected
+        // entities rather than to whichever kind happens to sort first.
+        let degree = |n: &KnowledgeGraphNode| deg.get(n.id.as_str()).copied().unwrap_or(0);
+        let tier = |n: &KnowledgeGraphNode| match n.kind {
+            KgNodeKind::Module => 0,
+            KgNodeKind::Concept => 1,
+            _ => 2,
+        };
         nodes.sort_by(|a, b| {
-            a.kind
-                .rank()
-                .cmp(&b.kind.rank())
-                .then_with(|| {
-                    deg.get(b.id.as_str())
-                        .copied()
-                        .unwrap_or(0)
-                        .cmp(&deg.get(a.id.as_str()).copied().unwrap_or(0))
-                })
+            tier(a)
+                .cmp(&tier(b))
+                .then_with(|| degree(b).cmp(&degree(a)))
+                .then_with(|| a.kind.rank().cmp(&b.kind.rank()))
                 .then_with(|| a.id.cmp(&b.id))
         });
         nodes.truncate(max_nodes.max(1));
@@ -585,25 +613,40 @@ impl CodeKnowledgeGraph {
         out
     }
 
-    pub fn to_whiteboard(&self, doc_id: u64, max_nodes: usize) -> WhiteboardDoc {
+    /// The `max_nodes` most telling nodes and the edges between them.
+    fn subset(&self, max_nodes: usize) -> Self {
         let (nodes, edges) = self.select_render_subset(max_nodes);
-        let mut lanes: BTreeMap<usize, Vec<&KnowledgeGraphNode>> = BTreeMap::new();
-        for n in &nodes {
-            let lane = match n.kind {
-                KgNodeKind::Concept => 0,
-                KgNodeKind::Module => 1,
-                KgNodeKind::Symbol => 2,
-                KgNodeKind::Route | KgNodeKind::CliCommand | KgNodeKind::McpTool => 3,
-                KgNodeKind::Table | KgNodeKind::EnvVar => 4,
-                KgNodeKind::WikiPage | KgNodeKind::File => 5,
-            };
-            lanes.entry(lane).or_default().push(*n);
+        Self {
+            name: self.name.clone(),
+            repo_root: self.repo_root.clone(),
+            nodes: nodes.into_iter().cloned().collect(),
+            edges: edges.into_iter().cloned().collect(),
         }
+    }
+
+    pub fn to_whiteboard(&self, doc_id: u64, max_nodes: usize) -> WhiteboardDoc {
+        let subset = self.subset(max_nodes);
+        let implied = crate::graph_layout::implied_dependencies(&subset);
+        const ROW: f32 = 84.0;
+        const MAX_ROWS: usize = 14;
+        // A long column becomes several short ones, so the board stays readable at one zoom.
+        let columns: Vec<Vec<usize>> = crate::graph_layout::layered_columns(&subset)
+            .iter()
+            .flat_map(|c| {
+                let parts = c.len().div_ceil(MAX_ROWS).max(1);
+                c.chunks(c.len().div_ceil(parts).max(1))
+                    .map(<[usize]>::to_vec)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let tallest = columns.iter().map(Vec::len).max().unwrap_or(0);
         let mut board_nodes = Vec::new();
         let mut id_map: HashMap<&str, String> = HashMap::new();
-        for (col_idx, (_, lane_nodes)) in lanes.into_iter().enumerate() {
-            for (row_idx, n) in lane_nodes.into_iter().enumerate() {
-                let bid = format!("kg_{}_{}", col_idx, row_idx);
+        for (col, members) in columns.iter().enumerate() {
+            let top = 48.0 + (tallest - members.len()) as f32 * ROW / 2.0;
+            for (row, &i) in members.iter().enumerate() {
+                let n = &subset.nodes[i];
+                let bid = format!("kg_{col}_{row}");
                 id_map.insert(n.id.as_str(), bid.clone());
                 let short_label = if n.label.chars().count() > 26 {
                     let s: String = n.label.chars().take(24).collect();
@@ -614,22 +657,31 @@ impl CodeKnowledgeGraph {
                 board_nodes.push(BoardNode {
                     id: bid,
                     label: short_label,
-                    x: 48.0 + (col_idx as f32) * 250.0,
-                    y: 48.0 + (row_idx as f32) * 88.0,
+                    x: 48.0 + (col as f32) * 280.0,
+                    y: top + (row as f32) * ROW,
                     w: 196.0,
-                    h: 56.0,
-                    color_hex: n.kind.color_hex().to_string(),
+                    h: 52.0,
+                    color_hex: board_tint(n.kind.color_hex()),
                     kind: n.kind.board_kind().to_string(),
                 });
             }
         }
         let mut board_edges = Vec::new();
-        for e in edges {
+        for (i, e) in subset.edges.iter().enumerate() {
+            if implied.contains(&i) {
+                continue;
+            }
             if let (Some(from_id), Some(to_id)) = (id_map.get(e.from.as_str()), id_map.get(e.to.as_str())) {
+                // Shape and color already tell what a node is, so only the relations they
+                // cannot tell apart are spelled out.
+                let label = match e.relation {
+                    KgRelation::References => e.relation.as_str(),
+                    _ => "",
+                };
                 board_edges.push(BoardEdge {
                     from: from_id.clone(),
                     to: to_id.clone(),
-                    label: e.relation.as_str().to_string(),
+                    label: label.to_string(),
                 });
             }
         }
@@ -643,8 +695,7 @@ impl CodeKnowledgeGraph {
     }
 
     pub fn to_svg(&self, max_nodes: usize) -> String {
-        let wb = self.to_whiteboard(0, max_nodes);
-        BoardSdk::from_whiteboard(wb).render_svg()
+        crate::graph_svg::render(&self.subset(max_nodes))
     }
 }
 
@@ -838,7 +889,23 @@ pub fn extract_wikilinks(markdown: &str) -> Vec<String> {
     links
 }
 
-fn infer_language(rel_path: &str) -> &'static str {
+/// Board labels are dark, so a node gets a light tint of its kind color.
+fn board_tint(hex: &str) -> String {
+    let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0x80) as f32;
+    let mix = |c: f32| (255.0 - (255.0 - c) * 0.28).round() as u8;
+    format!("#{:02X}{:02X}{:02X}", mix(channel(1)), mix(channel(3)), mix(channel(5)))
+}
+
+/// Ids in `/doc/42` style links.
+fn linked_doc_ids(markdown: &str) -> Vec<u64> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"/docs?/(\d+)\b").expect("valid doc link regex"))
+        .captures_iter(markdown)
+        .filter_map(|c| c[1].parse().ok())
+        .collect()
+}
+
+pub fn infer_language(rel_path: &str) -> &'static str {
     let file_name = rel_path.rsplit('/').next().unwrap_or(rel_path);
     if file_name.eq_ignore_ascii_case("Dockerfile") {
         return "Dockerfile";
@@ -868,7 +935,8 @@ fn infer_language(rel_path: &str) -> &'static str {
         Some("html" | "htm") => "HTML",
         Some("css" | "scss") => "CSS",
         Some("java") => "Java",
-        Some("kt") => "Kotlin",
+        Some("kt" | "kts") => "Kotlin",
+        Some("ets") => "ArkTS",
         Some("swift") => "Swift",
         Some("c" | "h") => "C",
         Some("cpp" | "cc" | "hpp") => "C++",
@@ -1554,6 +1622,33 @@ impl LlmWiki {
             });
         }
 
+        // `[[title]]` / `[[modules/core]]` / `/doc/42` in a document link it to another one.
+        let mut by_slug: HashMap<String, u64> = HashMap::new();
+        for d in &active_docs {
+            by_slug.entry(normalize_slug(&d.title)).or_insert(d.id);
+        }
+        let page_ids: HashMap<u64, String> = active_docs
+            .iter()
+            .map(|d| (d.id, format!("page:sources/{}-{}", d.id, normalize_slug(&d.title))))
+            .collect();
+        for content in doc_contents {
+            let Some(from) = page_ids.get(&content.doc_id) else {
+                continue;
+            };
+            let wikilinks = extract_wikilinks(&content.markdown).into_iter().filter_map(|link| {
+                let last = link.rsplit('/').next().unwrap_or(&link).to_string();
+                [link.clone(), link.replace("modules/", "module-"), last]
+                    .iter()
+                    .find_map(|s| by_slug.get(s).copied())
+            });
+            for target in wikilinks.chain(linked_doc_ids(&content.markdown)) {
+                if let Some(to) = page_ids.get(&target).filter(|to| *to != from) {
+                    wiki.knowledge_graph
+                        .add_edge(from.clone(), to.clone(), KgRelation::References, "links");
+                }
+            }
+        }
+
         for mem in noema.active_memories() {
             for ent in &mem.entities {
                 let ent_slug = normalize_slug(ent);
@@ -1593,1266 +1688,5 @@ impl LlmWiki {
             updated_at: "live".to_string(),
         });
         wiki
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Local Codebase Reverse-Engineering Compiler
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Default)]
-struct ExtractedModule {
-    slug: String,
-    title: String,
-    crate_or_pkg_name: Option<String>,
-    root_prefix: String,
-    sources: Vec<LlmWikiSourceRef>,
-    languages: BTreeMap<String, usize>,
-    total_lines: usize,
-    purpose_hints: Vec<String>,
-    symbols: Vec<String>,
-    http_routes: Vec<String>,
-    cli_commands: Vec<String>,
-    mcp_tools: Vec<String>,
-    db_tables: Vec<String>,
-    env_vars: Vec<String>,
-    raw_imports: BTreeSet<String>,
-    manifest_deps: BTreeSet<String>,
-    concepts: BTreeSet<String>,
-    resolved_deps: Vec<String>,
-    exported_sym_names: Vec<(String, String, String)>,
-}
-
-#[derive(Debug, Default)]
-struct RootMetadata {
-    project_name: Option<String>,
-    description: Option<String>,
-    readme_headings: Vec<String>,
-    readme_bullets: Vec<String>,
-    stack_deps: Vec<String>,
-    has_dockerfile: bool,
-}
-
-fn classify_module_key(rel_path: &str) -> (String, String, String) {
-    let parts: Vec<&str> = rel_path.split('/').collect();
-    if parts.len() >= 2 && matches!(parts[0], "crates" | "packages" | "apps" | "services") {
-        let name = parts[1].to_string();
-        return (
-            normalize_slug(&name),
-            name.clone(),
-            format!("{}/{}/", parts[0], parts[1]),
-        );
-    }
-    if parts.len() >= 3 && parts[0] == "src" {
-        let name = parts[1].to_string();
-        return (normalize_slug(&name), name.clone(), format!("src/{}/", parts[1]));
-    }
-    if parts.len() >= 2 {
-        let name = parts[0].to_string();
-        return (normalize_slug(&name), name.clone(), format!("{}/", parts[0]));
-    }
-    ("root".to_string(), "root".to_string(), "./".to_string())
-}
-
-fn extract_package_name_from_cargo(toml: &str) -> Option<String> {
-    let mut in_package = false;
-    for raw in toml.lines() {
-        let line = raw.trim();
-        if line.starts_with('[') {
-            in_package = line == "[package]";
-            continue;
-        }
-        if in_package && line.starts_with("name") {
-            if let Some((_, val)) = line.split_once('=') {
-                let clean = val.trim().trim_matches('"').trim_matches('\'');
-                if !clean.is_empty() {
-                    return Some(clean.to_string());
-                }
-            }
-        }
-    }
-    None
-}
-
-fn extract_dep_names_from_cargo(toml: &str) -> Vec<String> {
-    let mut deps = Vec::new();
-    let mut in_deps = false;
-    for raw in toml.lines() {
-        let line = raw.trim();
-        if line.starts_with('[') {
-            in_deps = line.contains("dependencies");
-            continue;
-        }
-        if !in_deps || line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some((key, _)) = line.split_once('=') {
-            let k = key.trim().split('.').next().unwrap_or("").trim();
-            if !k.is_empty() {
-                deps.push(k.to_string());
-            }
-        }
-    }
-    deps
-}
-
-fn extract_package_json_meta(json_str: &str) -> (Option<String>, Option<String>, Vec<String>) {
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) else {
-        return (None, None, Vec::new());
-    };
-    let name = val.get("name").and_then(|v| v.as_str()).map(str::to_string);
-    let desc = val
-        .get("description")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-    let mut deps = Vec::new();
-    for key in ["dependencies", "devDependencies"] {
-        if let Some(obj) = val.get(key).and_then(|v| v.as_object()) {
-            for k in obj.keys() {
-                deps.push(k.clone());
-            }
-        }
-    }
-    (name, desc, deps)
-}
-
-fn detect_concepts_in_text(rel_path: &str, content: &str) -> Vec<&'static str> {
-    let hay = format!("{rel_path} {content}").to_ascii_lowercase();
-    let rules: &[(&str, &[&str])] = &[
-        ("authentication-security", &["auth", "jwt", "session", "mfa", "passkey", "dlp", "secret", "password", "bearer"]),
-        ("storage-persistence", &["sqlite", "rusqlite", "postgres", "migration", "create table", "persist", "backup", "restore"]),
-        ("http-rest-api", &["axum", "router", ".route(", "statuscode", "json(", "http", "endpoint"]),
-        ("realtime-collaboration", &["websocket", "crdt", "yrs", "presence", "collab", "broadcast"]),
-        ("ai-rag-memory", &["noema", "rag", "recall", "distill", "hippocampus", "cortex", "llm", "pageindex", "rrf"]),
-        ("mcp-agent-protocol", &["jsonrpc", "tools/list", "tools/call", "mcp", "tool"]),
-        ("cli-tooling", &["clap", "subcommand", "parser", "command::", "stdin", "stdout"]),
-        ("ui-rendering", &["wgpu", "shader", "layout", "theme", "window", "render_", "viewport"]),
-        ("document-codecs", &["docx", "xlsx", "pptx", "ooxml", "markdown", "html", "svg", "mermaid"]),
-    ];
-    let mut hits = Vec::new();
-    for (concept, keywords) in rules {
-        if keywords.iter().any(|kw| hay.contains(kw)) {
-            hits.push(*concept);
-        }
-    }
-    hits
-}
-
-fn scan_code_patterns(rel_path: &str, lang: &str, content: &str, module: &mut ExtractedModule) {
-    static RE_RUST_SYM: OnceLock<Regex> = OnceLock::new();
-    static RE_TS_SYM: OnceLock<Regex> = OnceLock::new();
-    static RE_PY_SYM: OnceLock<Regex> = OnceLock::new();
-    static RE_GO_SYM: OnceLock<Regex> = OnceLock::new();
-    static RE_RUST_USE: OnceLock<Regex> = OnceLock::new();
-    static RE_ROUTE: OnceLock<Regex> = OnceLock::new();
-    static RE_MCP: OnceLock<Regex> = OnceLock::new();
-    static RE_SQL: OnceLock<Regex> = OnceLock::new();
-    static RE_ENV: OnceLock<Regex> = OnceLock::new();
-    static RE_CLAP: OnceLock<Regex> = OnceLock::new();
-
-    let re_rust_sym = RE_RUST_SYM.get_or_init(|| {
-        Regex::new(r"(?m)^\s*pub(?:\(crate\))?\s+(?:async\s+)?(struct|enum|trait|fn|mod)\s+([A-Za-z_][A-Za-z0-9_]*)")
-            .unwrap()
-    });
-    let re_ts_sym = RE_TS_SYM.get_or_init(|| {
-        Regex::new(r"(?m)^\s*export\s+(?:default\s+)?(?:async\s+)?(function|class|interface|type|const)\s+([A-Za-z_][A-Za-z0-9_]*)")
-            .unwrap()
-    });
-    let re_py_sym = RE_PY_SYM.get_or_init(|| {
-        Regex::new(r"(?m)^(?:async\s+)?(def|class)\s+([A-Za-z_][A-Za-z0-9_]*)").unwrap()
-    });
-    let re_go_sym = RE_GO_SYM.get_or_init(|| {
-        Regex::new(r"(?m)^(?:func|type)\s+(?:\([^)]+\)\s*)?([A-Z][A-Za-z0-9_]*)").unwrap()
-    });
-    let re_rust_use = RE_RUST_USE.get_or_init(|| {
-        Regex::new(r"(?m)^\s*(?:pub\s+)?use\s+([a-zA-Z_][a-zA-Z0-9_]*)::").unwrap()
-    });
-    let re_route = RE_ROUTE.get_or_init(|| {
-        Regex::new(r#"(?i)(?:\.route|app\.(?:get|post|put|patch|delete)|router\.(?:get|post|put|patch|delete)|@(?:app|router)\.(?:get|post|put|delete)|HandleFunc)\s*\(\s*["'](/[^"']+)["']"#)
-            .unwrap()
-    });
-    let re_mcp = RE_MCP.get_or_init(|| {
-        Regex::new(r#""name"\s*:\s*"([a-z][a-z0-9_]{2,})""#).unwrap()
-    });
-    let re_sql = RE_SQL.get_or_init(|| {
-        Regex::new(r"(?i)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z_][a-zA-Z0-9_]*)")
-            .unwrap()
-    });
-    let re_env = RE_ENV.get_or_init(|| {
-        Regex::new(r#"(?:env::var|var_os|getenv|process\.env\.|env\s*=\s*)[\("']*([A-Z][A-Z0-9_]{2,})"#)
-            .unwrap()
-    });
-    let re_clap = RE_CLAP.get_or_init(|| {
-        Regex::new(r"(?s)#\[derive\([^\]]*Subcommand[^\]]*\)\]\s*pub\s+enum\s+([A-Za-z0-9_]+)\s*\{([^}]*)\}")
-            .unwrap()
-    });
-
-    let push_unique = |target: &mut Vec<String>, item: String, max_len: usize| {
-        if target.len() < max_len && !target.contains(&item) {
-            target.push(item);
-        }
-    };
-
-    // Module-level doc comment hints
-    for line in content.lines().take(12) {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed
-            .strip_prefix("//!")
-            .or_else(|| trimmed.strip_prefix("///"))
-            .or_else(|| trimmed.strip_prefix('#').filter(|_| lang == "Python"))
-        {
-            let clean = rest.trim();
-            if clean.len() > 12 && !clean.starts_with('[') && module.purpose_hints.len() < 4 {
-                module.purpose_hints.push(format!("`{rel_path}`: {clean}"));
-            }
-        }
-    }
-
-    match lang {
-        "Rust" => {
-            for cap in re_rust_sym.captures_iter(content) {
-                let sym = format!("{} `{}` (`{rel_path}`)", &cap[1], &cap[2]);
-                push_unique(&mut module.symbols, sym, 48);
-                if module.exported_sym_names.len() < 32 {
-                    module.exported_sym_names.push((
-                        cap[2].to_string(),
-                        cap[1].to_string(),
-                        rel_path.to_string(),
-                    ));
-                }
-            }
-            for cap in re_rust_use.captures_iter(content) {
-                let ident = cap[1].replace('_', "-");
-                if !matches!(ident.as_str(), "std" | "core" | "alloc" | "crate" | "self" | "super") {
-                    module.raw_imports.insert(ident);
-                }
-            }
-            for cap in re_clap.captures_iter(content) {
-                let enum_name = &cap[1];
-                let body = &cap[2];
-                for line in body.lines() {
-                    let t = line.trim();
-                    if t.starts_with(|c: char| c.is_ascii_uppercase()) {
-                        let var = t
-                            .split(['(', '{', ',', ' '])
-                            .next()
-                            .unwrap_or("")
-                            .trim();
-                        if !var.is_empty() {
-                            push_unique(
-                                &mut module.cli_commands,
-                                format!("{enum_name}::{var}"),
-                                40,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        "TypeScript" | "TSX" | "JavaScript" | "JSX" => {
-            for cap in re_ts_sym.captures_iter(content) {
-                let sym = format!("{} `{}` (`{rel_path}`)", &cap[1], &cap[2]);
-                push_unique(&mut module.symbols, sym, 48);
-                if module.exported_sym_names.len() < 32 {
-                    module.exported_sym_names.push((
-                        cap[2].to_string(),
-                        cap[1].to_string(),
-                        rel_path.to_string(),
-                    ));
-                }
-            }
-        }
-        "Python" => {
-            for cap in re_py_sym.captures_iter(content) {
-                let name = &cap[2];
-                if !name.starts_with('_') {
-                    let sym = format!("{} `{name}` (`{rel_path}`)", &cap[1]);
-                    push_unique(&mut module.symbols, sym, 48);
-                    if module.exported_sym_names.len() < 32 {
-                        module.exported_sym_names.push((
-                            name.to_string(),
-                            cap[1].to_string(),
-                            rel_path.to_string(),
-                        ));
-                    }
-                }
-            }
-        }
-        "Go" => {
-            for cap in re_go_sym.captures_iter(content) {
-                let sym = format!("`{}` (`{rel_path}`)", &cap[1]);
-                push_unique(&mut module.symbols, sym, 48);
-                if module.exported_sym_names.len() < 32 {
-                    module.exported_sym_names.push((
-                        cap[1].to_string(),
-                        "export".to_string(),
-                        rel_path.to_string(),
-                    ));
-                }
-            }
-        }
-        _ => {}
-    }
-
-    for cap in re_route.captures_iter(content) {
-        push_unique(&mut module.http_routes, cap[1].to_string(), 64);
-    }
-    if rel_path.contains("mcp") {
-        for cap in re_mcp.captures_iter(content) {
-            let name = cap[1].to_string();
-            if name.contains('_') {
-                push_unique(&mut module.mcp_tools, name, 48);
-            }
-        }
-    }
-    for cap in re_sql.captures_iter(content) {
-        push_unique(&mut module.db_tables, cap[1].to_string(), 32);
-    }
-    for cap in re_env.captures_iter(content) {
-        push_unique(&mut module.env_vars, cap[1].to_string(), 32);
-    }
-
-    for c in detect_concepts_in_text(rel_path, content) {
-        module.concepts.insert(c.to_string());
-    }
-}
-
-fn parse_root_readme(content: &str, meta: &mut RootMetadata) {
-    for raw in content.lines() {
-        let line = raw.trim();
-        if let Some(h1) = line.strip_prefix("# ") {
-            if meta.project_name.is_none() {
-                meta.project_name = Some(h1.trim().to_string());
-            }
-        } else if let Some(h2) = line.strip_prefix("## ") {
-            if meta.readme_headings.len() < 8 {
-                meta.readme_headings.push(h2.trim().to_string());
-            }
-        } else if (line.starts_with("- ") || line.starts_with("* "))
-            && meta.readme_bullets.len() < 8
-            && line.len() > 14
-            && !contains_secret_material(line)
-        {
-            meta.readme_bullets.push(line.trim_start_matches(['-', '*', ' ']).to_string());
-        } else if meta.description.is_none()
-            && line.len() > 20
-            && !line.starts_with('#')
-            && !line.starts_with("![")
-            && !line.starts_with('[')
-            && !line.starts_with("```")
-        {
-            meta.description = Some(line.to_string());
-        }
-    }
-}
-
-/// Compile a local repository's source files into a complete three-layer [`LlmWiki`]
-/// (`overview`, `architecture`, `apis/surfaces`, `modules/*`, `concepts/*`, `index.md`,
-/// `SCHEMA.md`, `log.md`) and distill key facts/decisions into [`NoemaMemoryState`].
-pub fn reverse_engineer_codebase(
-    files: &[CodebaseFileInput],
-    opts: ReverseCodebaseOptions,
-    noema: &mut NoemaMemoryState,
-) -> ReverseCodebaseOutcome {
-    let mut root_meta = RootMetadata::default();
-    let mut modules: BTreeMap<String, ExtractedModule> = BTreeMap::new();
-    let mut all_source_refs = Vec::new();
-    let mut language_counts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut total_lines = 0usize;
-
-    let mut sorted_files: Vec<&CodebaseFileInput> = files.iter().collect();
-    sorted_files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
-
-    for file in &sorted_files {
-        let rel = file.rel_path.trim_start_matches("./").replace('\\', "/");
-        if rel.is_empty() {
-            continue;
-        }
-        let lang = infer_language(&rel).to_string();
-        let line_count = file.content.lines().count();
-        total_lines += line_count;
-        *language_counts.entry(lang.clone()).or_insert(0) += 1;
-
-        let src_ref = LlmWikiSourceRef {
-            path: rel.clone(),
-            fingerprint: fingerprint_str(&file.content),
-            language: lang.clone(),
-            line_count,
-            ingested_at: opts.now_label.clone(),
-        };
-        all_source_refs.push(src_ref.clone());
-
-        if rel.eq_ignore_ascii_case("README.md") {
-            parse_root_readme(&file.content, &mut root_meta);
-        } else if rel == "Cargo.toml" {
-            if let Some(pkg) = extract_package_name_from_cargo(&file.content) {
-                root_meta.project_name.get_or_insert(pkg);
-            }
-            for dep in extract_dep_names_from_cargo(&file.content) {
-                if root_meta.stack_deps.len() < 16 && !root_meta.stack_deps.contains(&dep) {
-                    root_meta.stack_deps.push(dep);
-                }
-            }
-        } else if rel == "package.json" {
-            let (pkg, desc, deps) = extract_package_json_meta(&file.content);
-            if root_meta.project_name.is_none() {
-                root_meta.project_name = pkg;
-            }
-            if root_meta.description.is_none() {
-                root_meta.description = desc;
-            }
-            for d in deps {
-                if root_meta.stack_deps.len() < 16 && !root_meta.stack_deps.contains(&d) {
-                    root_meta.stack_deps.push(d);
-                }
-            }
-        } else if rel.ends_with("Dockerfile") {
-            root_meta.has_dockerfile = true;
-        }
-
-        let (mod_slug, mod_title, mod_prefix) = classify_module_key(&rel);
-        let entry = modules
-            .entry(mod_slug.clone())
-            .or_insert_with(|| ExtractedModule {
-                slug: mod_slug.clone(),
-                title: mod_title.clone(),
-                root_prefix: mod_prefix,
-                ..Default::default()
-            });
-
-        *entry.languages.entry(lang.clone()).or_insert(0) += 1;
-        entry.total_lines += line_count;
-        entry.sources.push(src_ref);
-
-        if rel.ends_with("/Cargo.toml") {
-            if let Some(name) = extract_package_name_from_cargo(&file.content) {
-                entry.crate_or_pkg_name = Some(name);
-            }
-            for dep in extract_dep_names_from_cargo(&file.content) {
-                entry.manifest_deps.insert(normalize_slug(&dep));
-            }
-        } else if rel.ends_with("/package.json") {
-            let (name, _, deps) = extract_package_json_meta(&file.content);
-            if let Some(n) = name {
-                entry.crate_or_pkg_name = Some(n);
-            }
-            for dep in deps {
-                entry.manifest_deps.insert(normalize_slug(&dep));
-            }
-        }
-
-        scan_code_patterns(&rel, &lang, &file.content, entry);
-    }
-
-    // Build lookup from package/slug aliases -> canonical module slug for dependency edge resolution.
-    let mut alias_to_slug: HashMap<String, String> = HashMap::new();
-    for (slug, m) in &modules {
-        alias_to_slug.insert(slug.clone(), slug.clone());
-        alias_to_slug.insert(slug.replace('_', "-"), slug.clone());
-        if let Some(pkg) = &m.crate_or_pkg_name {
-            alias_to_slug.insert(normalize_slug(pkg), slug.clone());
-        }
-    }
-
-    let mut concept_to_modules: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut total_symbols = 0usize;
-    let mut total_routes = 0usize;
-
-    let module_keys: Vec<String> = modules.keys().cloned().collect();
-    for key in &module_keys {
-        if let Some(m) = modules.get_mut(key) {
-            total_symbols += m.symbols.len();
-            total_routes += m.http_routes.len();
-            let mut deps = BTreeSet::new();
-            for raw in m.manifest_deps.iter().chain(m.raw_imports.iter()) {
-                if let Some(target_slug) = alias_to_slug.get(raw) {
-                    if target_slug != &m.slug {
-                        deps.insert(target_slug.clone());
-                    }
-                }
-            }
-            m.resolved_deps = deps.into_iter().collect();
-            for c in &m.concepts {
-                concept_to_modules
-                    .entry(c.clone())
-                    .or_default()
-                    .push(m.slug.clone());
-            }
-        }
-    }
-
-    // Retain concepts shared across >= 2 modules (or all if only 1 module exists).
-    let active_concepts: BTreeMap<String, Vec<String>> = concept_to_modules
-        .into_iter()
-        .filter(|(_, mods)| mods.len() >= 2 || modules.len() <= 1)
-        .collect();
-
-    let wiki_title = if opts.name.trim().is_empty() {
-        root_meta
-            .project_name
-            .clone()
-            .unwrap_or_else(|| "Codebase Knowledge Wiki".to_string())
-    } else {
-        opts.name.clone()
-    };
-    let wiki_desc = root_meta.description.clone().unwrap_or_else(|| {
-        format!(
-            "Reverse-engineered LLM-Wiki covering {} source files and {} modules.",
-            all_source_refs.len(),
-            modules.len()
-        )
-    });
-
-    let mut wiki = LlmWiki::new(wiki_title.clone(), wiki_desc.clone(), opts.repo_root.clone());
-    for src in all_source_refs {
-        wiki.upsert_source_ref(src);
-    }
-
-    // Build `apis/surfaces` page if HTTP routes, MCP tools, DB tables, CLI commands, or env vars exist.
-    let mut all_routes: Vec<(String, String)> = Vec::new();
-    let mut all_mcp: Vec<(String, String)> = Vec::new();
-    let mut all_cli: Vec<(String, String)> = Vec::new();
-    let mut all_tables: Vec<(String, String)> = Vec::new();
-    let mut all_env: Vec<(String, String)> = Vec::new();
-
-    for m in modules.values() {
-        for r in &m.http_routes {
-            all_routes.push((r.clone(), m.slug.clone()));
-        }
-        for t in &m.mcp_tools {
-            all_mcp.push((t.clone(), m.slug.clone()));
-        }
-        for c in &m.cli_commands {
-            all_cli.push((c.clone(), m.slug.clone()));
-        }
-        for tb in &m.db_tables {
-            all_tables.push((tb.clone(), m.slug.clone()));
-        }
-        for e in &m.env_vars {
-            all_env.push((e.clone(), m.slug.clone()));
-        }
-    }
-
-    let has_surfaces = !all_routes.is_empty()
-        || !all_mcp.is_empty()
-        || !all_cli.is_empty()
-        || !all_tables.is_empty()
-        || !all_env.is_empty();
-
-    if has_surfaces {
-        let mut s_body = String::from("# APIs, CLI & Persistence Surfaces\n\nCross-module runtime interfaces discovered automatically from source files.\n\n");
-        let mut s_links = vec!["overview".to_string(), "architecture".to_string()];
-
-        if !all_routes.is_empty() {
-            s_body.push_str("## HTTP / REST Routes\n\n");
-            for (r, mslug) in all_routes.iter().take(80) {
-                s_body.push_str(&format!("- `{r}` — [[modules/{mslug}]]\n"));
-                let ml = format!("modules/{mslug}");
-                if !s_links.contains(&ml) {
-                    s_links.push(ml);
-                }
-            }
-            s_body.push('\n');
-        }
-        if !all_cli.is_empty() {
-            s_body.push_str("## CLI Subcommands\n\n");
-            for (c, mslug) in all_cli.iter().take(60) {
-                s_body.push_str(&format!("- `{c}` — [[modules/{mslug}]]\n"));
-                let ml = format!("modules/{mslug}");
-                if !s_links.contains(&ml) {
-                    s_links.push(ml);
-                }
-            }
-            s_body.push('\n');
-        }
-        if !all_mcp.is_empty() {
-            s_body.push_str("## MCP Tools\n\n");
-            for (t, mslug) in all_mcp.iter().take(60) {
-                s_body.push_str(&format!("- `{t}` — [[modules/{mslug}]]\n"));
-                let ml = format!("modules/{mslug}");
-                if !s_links.contains(&ml) {
-                    s_links.push(ml);
-                }
-            }
-            s_body.push('\n');
-        }
-        if !all_tables.is_empty() {
-            s_body.push_str("## Database Tables\n\n");
-            for (tb, mslug) in all_tables.iter().take(40) {
-                s_body.push_str(&format!("- `{tb}` — [[modules/{mslug}]]\n"));
-            }
-            s_body.push('\n');
-        }
-        if !all_env.is_empty() {
-            s_body.push_str("## Environment Variables\n\n");
-            for (ev, mslug) in all_env.iter().take(40) {
-                s_body.push_str(&format!("- `{ev}` — [[modules/{mslug}]]\n"));
-            }
-            s_body.push('\n');
-        }
-
-        wiki.upsert_page(LlmWikiPage {
-            slug: "apis/surfaces".to_string(),
-            title: "APIs, CLI & Data Surfaces".to_string(),
-            kind: LlmWikiPageKind::Api,
-            summary: format!(
-                "{} HTTP routes, {} CLI commands, {} MCP tools, {} SQL tables.",
-                all_routes.len(),
-                all_cli.len(),
-                all_mcp.len(),
-                all_tables.len()
-            ),
-            body_markdown: s_body,
-            links: s_links,
-            tags: vec!["api".to_string(), "cli".to_string(), "mcp".to_string()],
-            sources: Vec::new(),
-            updated_at: opts.now_label.clone(),
-        });
-    }
-
-    // Build `concepts/<c>` pages
-    for (concept, mod_slugs) in &active_concepts {
-        let title = concept
-            .split('-')
-            .map(|w| {
-                let mut ch = w.chars();
-                match ch.next() {
-                    Some(first) => format!("{}{}", first.to_ascii_uppercase(), ch.as_str()),
-                    None => String::new(),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        let mut links = vec!["architecture".to_string()];
-        let mut c_body = format!(
-            "# Concept: {title}\n\nCross-cutting concern spanning {} module(s).\n\n## Participating Modules\n\n",
-            mod_slugs.len()
-        );
-        for ms in mod_slugs {
-            c_body.push_str(&format!("- [[modules/{ms}]]\n"));
-            links.push(format!("modules/{ms}"));
-        }
-        wiki.upsert_page(LlmWikiPage {
-            slug: format!("concepts/{concept}"),
-            title,
-            kind: LlmWikiPageKind::Concept,
-            summary: format!("Cross-module concern shared across {} module(s).", mod_slugs.len()),
-            body_markdown: c_body,
-            links,
-            tags: vec!["concept".to_string(), concept.clone()],
-            sources: Vec::new(),
-            updated_at: opts.now_label.clone(),
-        });
-    }
-
-    // Build `modules/<slug>` pages
-    for m in modules.values() {
-        let mut m_links = vec!["overview".to_string(), "architecture".to_string()];
-        let primary_lang = m
-            .languages
-            .iter()
-            .max_by_key(|(_, cnt)| *cnt)
-            .map(|(l, _)| l.clone())
-            .unwrap_or_else(|| "Mixed".to_string());
-        let mut m_body = format!(
-            "# Module: `{}`\n\n- **Directory**: `{}`\n- **Primary Language**: {} ({} files, {} lines)\n",
-            m.title,
-            m.root_prefix,
-            primary_lang,
-            m.sources.len(),
-            m.total_lines
-        );
-        if let Some(pkg) = &m.crate_or_pkg_name {
-            m_body.push_str(&format!("- **Package / Crate**: `{pkg}`\n"));
-        }
-
-        if !m.purpose_hints.is_empty() {
-            m_body.push_str("\n## Module Purpose & Doc Hints\n\n");
-            for hint in &m.purpose_hints {
-                m_body.push_str(&format!("- {hint}\n"));
-            }
-        }
-
-        if !m.resolved_deps.is_empty() {
-            m_body.push_str("\n## Internal Dependencies\n\n");
-            for dep in &m.resolved_deps {
-                m_body.push_str(&format!("- [[modules/{dep}]]\n"));
-                m_links.push(format!("modules/{dep}"));
-            }
-        }
-
-        let mod_concepts: Vec<String> = m
-            .concepts
-            .iter()
-            .filter(|c| active_concepts.contains_key(*c))
-            .cloned()
-            .collect();
-        if !mod_concepts.is_empty() {
-            m_body.push_str("\n## Cross-Cutting Concepts\n\n");
-            for c in mod_concepts {
-                m_body.push_str(&format!("- [[concepts/{c}]]\n"));
-                m_links.push(format!("concepts/{c}"));
-            }
-        }
-
-        if !m.symbols.is_empty() {
-            m_body.push_str("\n## Public API & Key Symbols\n\n");
-            for sym in &m.symbols {
-                m_body.push_str(&format!("- {sym}\n"));
-            }
-        }
-
-        if !m.http_routes.is_empty() || !m.cli_commands.is_empty() || !m.mcp_tools.is_empty() {
-            m_body.push_str("\n## Exposed Surfaces\n\nSee [[apis/surfaces]] for full cross-repo catalog:\n\n");
-            if has_surfaces {
-                m_links.push("apis/surfaces".to_string());
-            }
-            for r in m.http_routes.iter().take(20) {
-                m_body.push_str(&format!("- Route: `{r}`\n"));
-            }
-            for c in m.cli_commands.iter().take(20) {
-                m_body.push_str(&format!("- CLI: `{c}`\n"));
-            }
-            for t in m.mcp_tools.iter().take(20) {
-                m_body.push_str(&format!("- MCP: `{t}`\n"));
-            }
-        }
-
-        m_body.push_str("\n## Source Inventory\n\n");
-        for src in &m.sources {
-            m_body.push_str(&format!(
-                "- `{}` ({}, {} lines)\n",
-                src.path, src.language, src.line_count
-            ));
-        }
-
-        wiki.upsert_page(LlmWikiPage {
-            slug: format!("modules/{}", m.slug),
-            title: format!("Module: {}", m.title),
-            kind: LlmWikiPageKind::Module,
-            summary: format!(
-                "{} files ({primary_lang}, {} lines), {} symbols, {} deps.",
-                m.sources.len(),
-                m.total_lines,
-                m.symbols.len(),
-                m.resolved_deps.len()
-            ),
-            body_markdown: m_body,
-            links: m_links,
-            tags: vec![
-                "module".to_string(),
-                primary_lang.to_ascii_lowercase(),
-                m.slug.clone(),
-            ],
-            sources: m.sources.clone(),
-            updated_at: opts.now_label.clone(),
-        });
-    }
-
-    // Build `architecture` page with Mermaid dependency flowchart
-    let mut arch_body = format!(
-        "# {wiki_title} — Architecture\n\nGenerated structural map across {} module(s).\n\n## Module Dependency Graph\n\n```mermaid\nflowchart LR\n",
-        modules.len()
-    );
-    let mut arch_links = vec!["overview".to_string(), "graph/knowledge-graph".to_string()];
-    if has_surfaces {
-        arch_links.push("apis/surfaces".to_string());
-    }
-    let mut has_edges = false;
-    for m in modules.values() {
-        let safe_id = m.slug.replace('-', "_");
-        arch_body.push_str(&format!("  {safe_id}[\"{}\"]\n", m.title));
-        arch_links.push(format!("modules/{}", m.slug));
-        for dep in &m.resolved_deps {
-            let safe_dep = dep.replace('-', "_");
-            arch_body.push_str(&format!("  {safe_id} --> {safe_dep}\n"));
-            has_edges = true;
-        }
-    }
-    if !has_edges && modules.len() > 1 {
-        arch_body.push_str("  %% No explicit inter-module imports detected in scanned subset\n");
-    }
-    arch_body.push_str("```\n\n## Module Breakdown\n\n");
-    for m in modules.values() {
-        arch_body.push_str(&format!(
-            "- [[modules/{}]] — {} files, {} symbols, deps: [{}]\n",
-            m.slug,
-            m.sources.len(),
-            m.symbols.len(),
-            m.resolved_deps
-                .iter()
-                .map(|d| format!("[[modules/{d}]]"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    if !active_concepts.is_empty() {
-        arch_body.push_str("\n## Cross-Cutting Architectural Concerns\n\n");
-        for c in active_concepts.keys() {
-            arch_body.push_str(&format!("- [[concepts/{c}]]\n"));
-            arch_links.push(format!("concepts/{c}"));
-        }
-    }
-    if has_surfaces {
-        arch_body.push_str("\n## Runtime Surfaces\n\n- [[apis/surfaces]]\n");
-    }
-    arch_body.push_str("\n## Knowledge Graph\n\n- [[graph/knowledge-graph]] — Full entity-relation graph across modules, symbols, routes, tables & concepts\n");
-    wiki.upsert_page(LlmWikiPage {
-        slug: "architecture".to_string(),
-        title: format!("{wiki_title} Architecture"),
-        kind: LlmWikiPageKind::Architecture,
-        summary: format!(
-            "Dependency graph and structural breakdown across {} modules.",
-            modules.len()
-        ),
-        body_markdown: arch_body,
-        links: arch_links,
-        tags: vec!["architecture".to_string(), "mermaid".to_string()],
-        sources: Vec::new(),
-        updated_at: opts.now_label.clone(),
-    });
-
-    // Build `overview` page
-    let mut ov_links = vec!["architecture".to_string(), "graph/knowledge-graph".to_string()];
-    if has_surfaces {
-        ov_links.push("apis/surfaces".to_string());
-    }
-    for slug in modules.keys() {
-        ov_links.push(format!("modules/{slug}"));
-    }
-    for c in active_concepts.keys() {
-        ov_links.push(format!("concepts/{c}"));
-    }
-
-    let lang_summary = language_counts
-        .iter()
-        .map(|(l, n)| format!("{l}: {n}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut ov_body = format!(
-        "# {wiki_title} — Overview\n\n{wiki_desc}\n\n## Repository Snapshot\n\n- **Files analyzed**: {} ({total_lines} lines)\n- **Languages**: {lang_summary}\n- **Modules**: {} · **Extracted public symbols**: {total_symbols} · **HTTP routes**: {total_routes}\n- **Container build**: {}\n\n## Core Navigation\n\n- [[architecture]] — Crate/module dependency graph & invariants\n- [[graph/knowledge-graph]] — Entity-relation Knowledge Graph (modules, symbols, routes, tables, concepts)\n",
-        files.len(),
-        modules.len(),
-        if root_meta.has_dockerfile { "Dockerfile detected" } else { "No root Dockerfile" }
-    );
-    if has_surfaces {
-        ov_body.push_str("- [[apis/surfaces]] — HTTP endpoints, CLI commands, MCP tools, DB tables & env config\n");
-    }
-    if !root_meta.stack_deps.is_empty() {
-        ov_body.push_str(&format!(
-            "\n## Declared Dependencies Sample\n\n{}\n",
-            root_meta
-                .stack_deps
-                .iter()
-                .map(|d| format!("- `{d}`"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        ));
-    }
-    if !root_meta.readme_bullets.is_empty() {
-        ov_body.push_str("\n## Key README Highlights\n\n");
-        for b in &root_meta.readme_bullets {
-            ov_body.push_str(&format!("- {b}\n"));
-        }
-    }
-    ov_body.push_str("\n## Modules\n\n");
-    for m in modules.values() {
-        ov_body.push_str(&format!(
-            "- [[modules/{}]] — {} files, {} lines, {} symbols\n",
-            m.slug,
-            m.sources.len(),
-            m.total_lines,
-            m.symbols.len()
-        ));
-    }
-    if !active_concepts.is_empty() {
-        ov_body.push_str("\n## Concepts\n\n");
-        for c in active_concepts.keys() {
-            ov_body.push_str(&format!("- [[concepts/{c}]]\n"));
-        }
-    }
-
-    wiki.upsert_page(LlmWikiPage {
-        slug: "overview".to_string(),
-        title: format!("{wiki_title} Overview"),
-        kind: LlmWikiPageKind::Overview,
-        summary: format!(
-            "High-level knowledge map of {wiki_title} ({} files, {} modules).",
-            files.len(),
-            modules.len()
-        ),
-        body_markdown: ov_body,
-        links: ov_links,
-        tags: vec!["overview".to_string()],
-        sources: Vec::new(),
-        updated_at: opts.now_label.clone(),
-    });
-
-    // Distill reverse-engineered codebase facts into Noema memory (with secret-gate enforcement).
-    let mut mem_requests: Vec<NoemaRememberRequest> = Vec::new();
-    mem_requests.push(NoemaRememberRequest {
-        text: format!(
-            "Codebase `{wiki_title}` comprises {} modules ({} files, {} lines) with languages [{}].",
-            modules.len(),
-            files.len(),
-            total_lines,
-            lang_summary
-        ),
-        scope: NoemaScope::Project,
-        kind: NoemaMemoryKind::Fact,
-        sensitivity: NoemaSensitivity::Internal,
-        tags: vec!["codebase".to_string(), "architecture".to_string()],
-        entities: vec![wiki_title.clone()],
-        source_doc_id: None,
-        source_doc_title: Some("overview".to_string()),
-        wiki_space_id: None,
-        confidence: 0.94,
-        importance: 0.85,
-    });
-
-    for m in modules.values().take(16) {
-        let mut detail = format!(
-            "Module `{}` (`{}`) has {} source files ({} lines)",
-            m.title,
-            m.root_prefix,
-            m.sources.len(),
-            m.total_lines
-        );
-        if !m.resolved_deps.is_empty() {
-            detail.push_str(&format!(" and depends on [{}]", m.resolved_deps.join(", ")));
-        }
-        if !m.http_routes.is_empty() {
-            detail.push_str(&format!(
-                "; exposes {} HTTP routes (e.g. {})",
-                m.http_routes.len(),
-                m.http_routes
-                    .iter()
-                    .take(3)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-        detail.push('.');
-        mem_requests.push(NoemaRememberRequest {
-            text: detail,
-            scope: NoemaScope::Project,
-            kind: NoemaMemoryKind::Decision,
-            sensitivity: NoemaSensitivity::Internal,
-            tags: vec!["module".to_string(), m.slug.clone()],
-            entities: vec![m.title.clone()],
-            source_doc_id: None,
-            source_doc_title: Some(format!("modules/{}", m.slug)),
-            wiki_space_id: None,
-            confidence: 0.90,
-            importance: 0.78,
-        });
-    }
-
-    // Surface suspicious secret lines through the Noema secret gate so credentials are blocked & audited.
-    for file in &sorted_files {
-        for line in file.content.lines() {
-            let t = line.trim();
-            if t.len() > 8 && t.len() <= 220 && contains_secret_material(t) {
-                mem_requests.push(NoemaRememberRequest {
-                    text: t.to_string(),
-                    scope: NoemaScope::Project,
-                    kind: NoemaMemoryKind::Constraint,
-                    sensitivity: NoemaSensitivity::Secret,
-                    tags: vec!["secret-scan".to_string()],
-                    entities: Vec::new(),
-                    source_doc_id: None,
-                    source_doc_title: Some(file.rel_path.clone()),
-                    wiki_space_id: None,
-                    confidence: 1.0,
-                    importance: 0.9,
-                });
-                break;
-            }
-        }
-    }
-
-    let mut memories_queued = 0usize;
-    let mut memories_auto_accepted = 0usize;
-    let mut secrets_rejected = 0usize;
-
-    for req in mem_requests {
-        let outcome = submit_candidate(noema, req, "llm-wiki-reverse", &opts.now_label);
-        match outcome {
-            NoemaSubmitOutcome::Queued { candidate_id } => {
-                if opts.auto_accept_memories {
-                    if review_decide(
-                        noema,
-                        &candidate_id,
-                        NoemaReviewAction::Accept,
-                        "llm-wiki-reverse",
-                        &opts.now_label,
-                    )
-                    .is_ok()
-                    {
-                        memories_auto_accepted += 1;
-                    } else {
-                        memories_queued += 1;
-                    }
-                } else {
-                    memories_queued += 1;
-                }
-            }
-            NoemaSubmitOutcome::AutoAccepted { .. } => memories_auto_accepted += 1,
-            NoemaSubmitOutcome::RejectedSecret => secrets_rejected += 1,
-            NoemaSubmitOutcome::DuplicatePending { .. }
-            | NoemaSubmitOutcome::PolicyDenied { .. } => {}
-        }
-    }
-
-    // Build Code Knowledge Graph (`wiki.knowledge_graph`) + `graph/knowledge-graph` compiled page
-    let mut kg = CodeKnowledgeGraph::new(wiki_title.clone(), opts.repo_root.clone());
-    let mut sym_index: HashMap<String, (String, String)> = HashMap::new();
-
-    for c in active_concepts.keys() {
-        kg.upsert_node(KnowledgeGraphNode {
-            id: format!("concept:{c}"),
-            label: c.clone(),
-            kind: KgNodeKind::Concept,
-            module: None,
-            path: None,
-            wiki_slug: Some(format!("concepts/{c}")),
-            metadata: BTreeMap::new(),
-        });
-    }
-
-    for m in modules.values() {
-        let mod_id = format!("mod:{}", m.slug);
-        let mut meta = BTreeMap::new();
-        meta.insert("files".to_string(), m.sources.len().to_string());
-        meta.insert("lines".to_string(), m.total_lines.to_string());
-        kg.upsert_node(KnowledgeGraphNode {
-            id: mod_id.clone(),
-            label: m.title.clone(),
-            kind: KgNodeKind::Module,
-            module: Some(m.slug.clone()),
-            path: Some(m.root_prefix.clone()),
-            wiki_slug: Some(format!("modules/{}", m.slug)),
-            metadata: meta,
-        });
-
-        for dep in &m.resolved_deps {
-            kg.add_edge(
-                mod_id.clone(),
-                format!("mod:{dep}"),
-                KgRelation::DependsOn,
-                "depends_on",
-            );
-        }
-        for c in &m.concepts {
-            if active_concepts.contains_key(c) {
-                kg.add_edge(
-                    mod_id.clone(),
-                    format!("concept:{c}"),
-                    KgRelation::Implements,
-                    "implements",
-                );
-            }
-        }
-        for (sym_name, sym_kind, sym_path) in m.exported_sym_names.iter().take(10) {
-            let sym_id = format!("sym:{}:{sym_name}", m.slug);
-            let mut smeta = BTreeMap::new();
-            smeta.insert("symKind".to_string(), sym_kind.clone());
-            kg.upsert_node(KnowledgeGraphNode {
-                id: sym_id.clone(),
-                label: sym_name.clone(),
-                kind: KgNodeKind::Symbol,
-                module: Some(m.slug.clone()),
-                path: Some(sym_path.clone()),
-                wiki_slug: Some(format!("modules/{}", m.slug)),
-                metadata: smeta,
-            });
-            kg.add_edge(mod_id.clone(), sym_id.clone(), KgRelation::Contains, "exports");
-            if sym_name.len() >= 4 && !sym_index.contains_key(sym_name) {
-                sym_index.insert(sym_name.clone(), (m.slug.clone(), sym_id));
-            }
-        }
-        for route in m.http_routes.iter().take(24) {
-            let rid = format!("route:{route}");
-            kg.upsert_node(KnowledgeGraphNode {
-                id: rid.clone(),
-                label: route.clone(),
-                kind: KgNodeKind::Route,
-                module: Some(m.slug.clone()),
-                path: None,
-                wiki_slug: Some("apis/surfaces".to_string()),
-                metadata: BTreeMap::new(),
-            });
-            kg.add_edge(mod_id.clone(), rid, KgRelation::ExposesRoute, "exposes_route");
-        }
-        for cmd in m.cli_commands.iter().take(20) {
-            let cid = format!("cli:{cmd}");
-            kg.upsert_node(KnowledgeGraphNode {
-                id: cid.clone(),
-                label: cmd.clone(),
-                kind: KgNodeKind::CliCommand,
-                module: Some(m.slug.clone()),
-                path: None,
-                wiki_slug: Some("apis/surfaces".to_string()),
-                metadata: BTreeMap::new(),
-            });
-            kg.add_edge(mod_id.clone(), cid, KgRelation::ExposesCli, "exposes_cli");
-        }
-        for tool in m.mcp_tools.iter().take(20) {
-            let tid = format!("mcp:{tool}");
-            kg.upsert_node(KnowledgeGraphNode {
-                id: tid.clone(),
-                label: tool.clone(),
-                kind: KgNodeKind::McpTool,
-                module: Some(m.slug.clone()),
-                path: None,
-                wiki_slug: Some("apis/surfaces".to_string()),
-                metadata: BTreeMap::new(),
-            });
-            kg.add_edge(mod_id.clone(), tid, KgRelation::ExposesMcp, "exposes_mcp");
-        }
-        for table in m.db_tables.iter().take(16) {
-            let tbid = format!("table:{table}");
-            kg.upsert_node(KnowledgeGraphNode {
-                id: tbid.clone(),
-                label: table.clone(),
-                kind: KgNodeKind::Table,
-                module: Some(m.slug.clone()),
-                path: None,
-                wiki_slug: Some("apis/surfaces".to_string()),
-                metadata: BTreeMap::new(),
-            });
-            kg.add_edge(
-                mod_id.clone(),
-                tbid,
-                KgRelation::PersistsTable,
-                "persists_table",
-            );
-        }
-        for env_name in m.env_vars.iter().take(16) {
-            let eid = format!("env:{env_name}");
-            kg.upsert_node(KnowledgeGraphNode {
-                id: eid.clone(),
-                label: env_name.clone(),
-                kind: KgNodeKind::EnvVar,
-                module: Some(m.slug.clone()),
-                path: None,
-                wiki_slug: Some("apis/surfaces".to_string()),
-                metadata: BTreeMap::new(),
-            });
-            kg.add_edge(mod_id.clone(), eid, KgRelation::ReadsEnv, "reads_env");
-        }
-    }
-
-    // Cross-module symbol reference edges
-    if !sym_index.is_empty() {
-        static RE_IDENT: OnceLock<Regex> = OnceLock::new();
-        let re_ident =
-            RE_IDENT.get_or_init(|| Regex::new(r"\b[A-Za-z_][A-Za-z0-9_]{3,}\b").unwrap());
-        let mut ref_counts: HashMap<String, usize> = HashMap::new();
-        for file in &sorted_files {
-            let rel = file.rel_path.trim_start_matches("./").replace('\\', "/");
-            if rel.is_empty() {
-                continue;
-            }
-            let (caller_slug, _, _) = classify_module_key(&rel);
-            let count = ref_counts.entry(caller_slug.clone()).or_insert(0);
-            if *count >= 24 {
-                continue;
-            }
-            let mut seen_in_file = HashSet::new();
-            for m in re_ident.find_iter(&file.content) {
-                let ident = m.as_str();
-                if let Some((owner_slug, sym_id)) = sym_index.get(ident) {
-                    if owner_slug != &caller_slug && seen_in_file.insert(sym_id.clone()) {
-                        kg.add_edge(
-                            format!("mod:{caller_slug}"),
-                            sym_id.clone(),
-                            KgRelation::References,
-                            "references",
-                        );
-                        *count += 1;
-                        if *count >= 24 {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let kg_stats = kg.stats();
-    let mut kg_body = format!(
-        "# {wiki_title} — Code Knowledge Graph\n\nStructured entity-relation graph extracted from `{}` ({} nodes, {} edges).\n\n## Top Architectural Hubs\n\n",
-        files.len(),
-        kg_stats.total_nodes,
-        kg_stats.total_edges
-    );
-    for hub in &kg_stats.top_hubs {
-        kg_body.push_str(&format!(
-            "- **{}** (`{}`, `{}`) — degree {} (in: {}, out: {})\n",
-            hub.label,
-            hub.kind.as_str(),
-            hub.id,
-            hub.degree,
-            hub.in_degree,
-            hub.out_degree
-        ));
-    }
-    kg_body.push_str("\n## Clustered Entity-Relation Diagram\n\n```mermaid\n");
-    kg_body.push_str(&kg.to_mermaid(60));
-    kg_body.push_str("```\n");
-
-    let mut kg_links = vec!["overview".to_string(), "architecture".to_string()];
-    for slug in modules.keys() {
-        kg_links.push(format!("modules/{slug}"));
-    }
-    wiki.upsert_page(LlmWikiPage {
-        slug: "graph/knowledge-graph".to_string(),
-        title: format!("{wiki_title} Knowledge Graph"),
-        kind: LlmWikiPageKind::Architecture,
-        summary: format!(
-            "Code Knowledge Graph: {} entities and {} relations across modules, symbols, and surfaces.",
-            kg_stats.total_nodes, kg_stats.total_edges
-        ),
-        body_markdown: kg_body,
-        links: kg_links,
-        tags: vec!["knowledge-graph".to_string(), "mermaid".to_string()],
-        sources: Vec::new(),
-        updated_at: opts.now_label.clone(),
-    });
-    let graph_nodes = kg.nodes.len();
-    let graph_edges = kg.edges.len();
-    wiki.knowledge_graph = kg;
-
-    let page_list: Vec<String> = wiki.pages.iter().map(|p| p.slug.clone()).collect();
-    wiki.append_log(
-        "reverse-codebase",
-        format!(
-            "Reverse-engineered {} files into {} modules, {} wiki pages & Knowledge Graph ({} nodes, {} edges) (queued={}, auto={}, secrets_rejected={})",
-            files.len(),
-            modules.len(),
-            wiki.pages.len(),
-            graph_nodes,
-            graph_edges,
-            memories_queued,
-            memories_auto_accepted,
-            secrets_rejected
-        ),
-        page_list,
-        opts.now_label,
-    );
-
-    ReverseCodebaseOutcome {
-        wiki,
-        files_analyzed: files.len(),
-        modules_detected: modules.len(),
-        symbols_extracted: total_symbols,
-        routes_detected: total_routes,
-        graph_nodes,
-        graph_edges,
-        memories_queued,
-        memories_auto_accepted,
-        secrets_rejected,
     }
 }

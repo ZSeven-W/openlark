@@ -10,9 +10,13 @@ native-http = ["openlark-core/native-http", "dep:reqwest", "dep:tokio"]
 wasm-http = ["openlark-core/wasm-http", "dep:reqwest", "dep:wasm-bindgen-futures"]
 
 [dependencies]
+base64.workspace = true
 jian-a11y.workspace = true
+jian-core.workspace = true
 jian-kit.workspace = true
+jian-ops-schema.workspace = true
 jian-platform.workspace = true
+jian-text.workspace = true
 jian-ui.workspace = true
 jian-widgets.workspace = true
 openlark-collab.workspace = true

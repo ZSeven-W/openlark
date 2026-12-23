@@ -3,8 +3,12 @@
 //! native HTTP client, and live WebSocket collaboration engine.
 
 pub mod base_engine;
+pub mod code_analysis;
 pub mod formula;
+pub mod graph_layout;
+mod graph_svg;
 pub mod llm_wiki;
+mod llm_wiki_reverse;
 pub mod model;
 pub mod noema;
 pub mod openpencil;

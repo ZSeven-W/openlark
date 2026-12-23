@@ -32,7 +32,16 @@ struct CliArgs {
     doc_slash: bool,
     /// Screenshot aid: insert an OpenPencil block (`blank`, `card`, `mobile`, ...) into the doc.
     op_block: Option<String>,
+    /// Screenshot aid: prefill (and optionally execute) an OpenPencil AI prompt.
+    op_prompt: Option<String>,
+    op_prompt_run: bool,
+    /// Screenshot aid: load a local .op file into OpenPencil Studio.
+    op_file: Option<PathBuf>,
+    /// Screenshot aid: ask OpenLark AI Q&A a question (e.g. .op DSL query).
+    ai_ask: Option<String>,
     wiki_tab: Option<WikiTab>,
+    graph_file: Option<PathBuf>,
+    graph_node: Option<String>,
     wiki_space: Option<u64>,
     doc_id: Option<u64>,
     screenshot: Option<PathBuf>,
@@ -52,7 +61,13 @@ fn parse_args() -> CliArgs {
         doc_cover: false,
         doc_slash: false,
         op_block: None,
+        op_prompt: None,
+        op_prompt_run: false,
+        op_file: None,
+        ai_ask: None,
         wiki_tab: None,
+        graph_file: None,
+        graph_node: None,
         wiki_space: None,
         doc_id: None,
         screenshot: None,
@@ -81,6 +96,24 @@ fn parse_args() -> CliArgs {
             "--op-block" => {
                 out.op_block = args.next();
             }
+            "--op-prompt" => {
+                out.op_prompt = args.next();
+            }
+            "--op-prompt-run" => {
+                out.op_prompt_run = true;
+            }
+            "--op-file" => {
+                out.op_file = args.next().map(PathBuf::from);
+            }
+            "--ai-ask" => {
+                out.ai_ask = args.next();
+            }
+            "--graph-file" => {
+                out.graph_file = args.next().map(PathBuf::from);
+            }
+            "--graph-node" => {
+                out.graph_node = args.next();
+            }
             "--wiki-tab" => {
                 if let Some(t) = args.next() {
                     out.wiki_tab = match t.trim().to_ascii_lowercase().as_str() {
@@ -88,6 +121,7 @@ fn parse_args() -> CliArgs {
                         "cortex" => Some(WikiTab::Cortex),
                         "hippocampus" => Some(WikiTab::Hippocampus),
                         "pageindex" | "page_index" | "page-index" => Some(WikiTab::PageIndex),
+                        "graph" => Some(WikiTab::Graph),
                         "recall" | "audit" | "recall_audit" | "recall-audit" => {
                             Some(WikiTab::RecallAudit)
                         }
@@ -274,6 +308,63 @@ fn main() {
                     v.active_block_id = Some(bid);
                     v.slash_menu_block_id = Some(bid);
                 }
+            }
+            if let Some(path) = &cli.graph_file {
+                let raw = std::fs::read_to_string(path)
+                    .unwrap_or_else(|e| panic!("failed to read --graph-file {}: {e}", path.display()));
+                let graph = openlark_core::llm_wiki::CodeKnowledgeGraph::from_json(&raw)
+                    .unwrap_or_else(|e| panic!("failed to parse --graph-file {}: {e}", path.display()));
+                v.knowledge_graph.load_code_graph(graph);
+                v.active_module = NavModule::Wiki;
+                v.wiki_tab = WikiTab::Graph;
+            }
+            if cli.graph_node.is_some() {
+                v.knowledge_graph.select(cli.graph_node.clone());
+            }
+            if let Some(op_path) = &cli.op_file {
+                let raw = std::fs::read_to_string(op_path)
+                    .unwrap_or_else(|e| panic!("failed to read --op-file {}: {e}", op_path.display()));
+                let doc = openlark_core::openpencil::OpDocument::from_op_json(&raw)
+                    .unwrap_or_else(|e| panic!("failed to parse --op-file {}: {e}", op_path.display()));
+                v.openpencil.doc = doc;
+                v.openpencil.active_page_idx = 0;
+                v.openpencil.selected_node_id = None;
+                v.openpencil.collapsed_layers.clear();
+                if let Some(page) = v.openpencil.doc.pages.first() {
+                    if page.children.len() > 2 {
+                        for top in &page.children {
+                            if top.name.as_deref() == Some("App · Doc") {
+                                for child in &top.children {
+                                    v.openpencil.collapsed_layers.insert((0, child.id.clone()));
+                                }
+                            } else {
+                                v.openpencil.collapsed_layers.insert((0, top.id.clone()));
+                            }
+                        }
+                    }
+                }
+                v.openpencil.loaded_file_name = op_path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string());
+                if cli.op_prompt.is_none() {
+                    v.openpencil.assistant_open = Some(false);
+                }
+                v.studio_fit_canvas();
+            }
+            if let Some(prompt) = cli.op_prompt.as_deref() {
+                v.openpencil.assistant_open = Some(true);
+                let inp = v.openpencil.harness_prompt_input.clone();
+                vcx.update_entity(&inp, |st, icx| {
+                    st.set_value(prompt);
+                    icx.notify();
+                });
+                if cli.op_prompt_run {
+                    v.studio_generate_with_builtin_harness(prompt, vcx);
+                }
+            }
+            if let Some(question) = cli.ai_ask.as_deref() {
+                v.snapshot.ai_turns.clear();
+                v.ask_ai(question, vcx);
             }
             vcx.notify();
         });

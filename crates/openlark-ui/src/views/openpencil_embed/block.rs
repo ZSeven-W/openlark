@@ -29,7 +29,7 @@ pub fn render_openpencil_block(
         .unwrap_or(&default_state);
     let op_doc = parse_block_op_doc(&block.text);
     let page_idx = st.page_idx.min(op_doc.pages.len().saturating_sub(1));
-    let resolved_nodes = compute_scene_rects(&op_doc, page_idx);
+    let resolved_nodes = resolved_scene(&op_doc, page_idx);
     let narrow = content_w < 480.0;
     let canvas_h = (content_w * 0.52).clamp(220.0, 340.0);
     let selected = st

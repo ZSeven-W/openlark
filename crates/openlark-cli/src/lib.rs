@@ -1,5 +1,6 @@
 pub mod bench;
 pub mod cli;
+pub mod codebase_scan;
 pub mod design;
 pub mod error;
 pub mod llm_wiki_cmd;

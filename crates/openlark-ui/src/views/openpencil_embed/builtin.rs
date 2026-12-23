@@ -46,7 +46,7 @@ pub fn generate_op_doc_with_builtin_harness(
         txt.font_weight = Some(600);
         badge.children.push(txt);
         let p = page_idx.min(updated.pages.len().saturating_sub(1));
-        let _ = updated.add_node(p, None, badge);
+        let _ = updated.add_node_in_front(p, badge);
         return (updated, t(locale, "op.harness_added").to_owned());
     }
 

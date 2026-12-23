@@ -5,12 +5,15 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::theme::OpenLarkTheme;
 use jian_ui::prelude::*;
 use jian_ui::{LayoutId, Length, Painter, Style};
 use jian_widgets::TextLayout;
-use openlark_core::openpencil::{OpNodeKind, ResolvedOpNode};
+use openlark_core::openpencil::{OpColor, OpNodeKind, ResolvedOpNode};
+
+use super::op_scene::ScenePainter;
 
 /// Viewport transform mapping OpenPencil document coordinates to canvas-local pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -132,33 +135,11 @@ pub fn hit_test_resize_handle(node: &ResolvedOpNode, doc_pt: Point2D, zoom: f32)
     best.map(|(idx, _)| idx)
 }
 
-/// Parses `#RGB`, `#RRGGBB`, or `#RRGGBBAA` with an additional opacity multiplier.
+/// Parses a CSS colour with an additional opacity multiplier.
 pub fn parse_op_color(raw: &str, opacity: f32) -> Option<Color> {
-    let hex = raw.trim().strip_prefix('#')?;
-    let (r, g, b, a_base) = match hex.len() {
-        3 => {
-            let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
-            let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
-            let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
-            (r, g, b, 255u8)
-        }
-        6 => {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            (r, g, b, 255u8)
-        }
-        8 => {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            let a = u8::from_str_radix(&hex[6..8], 16).ok()?;
-            (r, g, b, a)
-        }
-        _ => return None,
-    };
-    let a = ((a_base as f32) / 255.0) * opacity.clamp(0.0, 1.0);
-    Some(Color::rgba_u8(r, g, b, a))
+    let color = OpColor::parse(raw)?;
+    let alpha = color.a * opacity.clamp(0.0, 1.0);
+    Some(Color::rgba_u8(color.r, color.g, color.b, alpha))
 }
 
 /// The editor shows the grid and frame names. Embedded previews show just the artwork.
@@ -197,40 +178,19 @@ pub fn paint_op_scene(
     let zoom = transform.zoom.max(0.001);
     let accent = studio.map_or(Color::rgb_u8(0x33, 0x70, 0xFF), |(_, accent)| accent);
     let hover_stroke = Color::rgba_u8(0x33, 0x70, 0xFF, 0.5);
-    let default_text_color = if dark {
-        Color::rgb_u8(0xE8, 0xEA, 0xED)
-    } else {
-        Color::rgb_u8(0x1F, 0x23, 0x29)
-    };
 
+    let mut scene = ScenePainter::new(bounds, transform);
     for node in nodes {
         if !node.visible {
             continue;
         }
+        scene.leave_to(painter, node.depth);
         let tl = transform.doc_to_screen(bounds.origin, Point2D::new(node.x, node.y));
         let sw = (node.width * zoom).max(1.0);
         let sh = (node.height * zoom).max(1.0);
         let rect = Rect::xywh(tl.x, tl.y, sw, sh);
 
-        // Quick frustum cull
-        if rect.origin.x + rect.size.x < bounds.origin.x - 40.0
-            || rect.origin.y + rect.size.y < bounds.origin.y - 40.0
-            || rect.origin.x > bounds.origin.x + bounds.size.x + 40.0
-            || rect.origin.y > bounds.origin.y + bounds.size.y + 40.0
-        {
-            continue;
-        }
-
         let radius = (node.corner_radius * zoom).min(sw * 0.5).min(sh * 0.5);
-        let fill_color = node
-            .fill_hex
-            .as_deref()
-            .and_then(|h| parse_op_color(h, node.opacity));
-        let stroke_color = node
-            .stroke_hex
-            .as_deref()
-            .and_then(|h| parse_op_color(h, node.opacity));
-        let stroke_w = (node.stroke_width * zoom).clamp(0.75, 8.0);
 
         // Top-level frame title + soft elevation shadow
         if node.depth == 0 && node.kind == OpNodeKind::Frame {
@@ -288,95 +248,9 @@ pub fn paint_op_scene(
             }
         }
 
-        match &node.kind {
-            OpNodeKind::Ellipse => {
-                if let Some(fc) = fill_color {
-                    painter.fill_oval(rect, fc);
-                }
-                if let Some(sc) = stroke_color {
-                    painter.stroke_oval(rect, sc, stroke_w);
-                }
-            }
-            OpNodeKind::Line => {
-                let lc = stroke_color
-                    .or(fill_color)
-                    .unwrap_or(Color::rgb_u8(0x8F, 0x95, 0x9E));
-                let from = Point2D::new(rect.origin.x, rect.origin.y + rect.size.y * 0.5);
-                let to = Point2D::new(
-                    rect.origin.x + rect.size.x,
-                    if node.height.abs() > 2.0 {
-                        rect.origin.y + rect.size.y
-                    } else {
-                        rect.origin.y + rect.size.y * 0.5
-                    },
-                );
-                painter.stroke_line(from, to, lc, stroke_w.max(1.2));
-            }
-            OpNodeKind::Path => {
-                if let Some(d) = node.path_d.as_deref().filter(|s| !s.trim().is_empty()) {
-                    if let Some(fc) = fill_color {
-                        painter.fill_svg_path_in_rect(d, rect, fc);
-                    }
-                    if let Some(sc) = stroke_color {
-                        painter.stroke_svg_path_in_rect(d, rect, sc, stroke_w);
-                    }
-                } else {
-                    if let Some(fc) = fill_color {
-                        painter.fill_round_rect(rect, radius, fc);
-                    }
-                    if let Some(sc) = stroke_color {
-                        painter.stroke_round_rect(rect, radius, sc, stroke_w);
-                    }
-                }
-            }
-            OpNodeKind::Text | OpNodeKind::IconFont => {
-                let content = node.text.as_deref().unwrap_or("");
-                if !content.is_empty() {
-                    let tc = fill_color.unwrap_or(default_text_color);
-                    let font_px = (node.font_size * zoom).clamp(1.0, 72.0);
-                    let line_h = font_px * 1.32;
-                    painter.save();
-                    painter.clip_rect(Rect::xywh(
-                        rect.origin.x - 2.0,
-                        rect.origin.y - 2.0,
-                        rect.size.x + 12.0,
-                        rect.size.y + line_h,
-                    ));
-                    for (li, line) in content.split('\n').enumerate() {
-                        let layout = TextLayout::single_run(
-                            line,
-                            "sans-serif",
-                            font_px,
-                            tc.to_jian(),
-                            Point2D::ZERO,
-                        )
-                        .with_font_weight(node.font_weight);
-                        painter.draw_text(
-                            &layout,
-                            Point2D::new(rect.origin.x, rect.origin.y + (li as f32) * line_h),
-                        );
-                    }
-                    painter.restore();
-                }
-            }
-            _ => {
-                if let Some(fc) = fill_color {
-                    if radius > 0.25 {
-                        painter.fill_round_rect(rect, radius, fc);
-                    } else {
-                        painter.fill_rect(rect, fc);
-                    }
-                }
-                if let Some(sc) = stroke_color {
-                    if radius > 0.25 {
-                        painter.stroke_round_rect(rect, radius, sc, stroke_w);
-                    } else {
-                        painter.stroke_rect(rect, sc, stroke_w);
-                    }
-                }
-            }
-        }
+        scene.node(painter, node);
     }
+    scene.finish(painter);
 
     // Hover outline
     if let Some(hid) = hovered_id {
@@ -525,7 +399,7 @@ pub struct OpSceneCanvas {
     id: ElementId,
     canvas_key: String,
     fixed_height: Option<f32>,
-    nodes: Vec<ResolvedOpNode>,
+    nodes: Rc<Vec<ResolvedOpNode>>,
     transform: Option<OpCanvasTransform>,
     manual_view: Option<(Point2D, OpCanvasTransform)>,
     fit_zoom_scale: f32,
@@ -541,7 +415,7 @@ impl OpSceneCanvas {
     pub fn new(
         id: impl Into<ElementId>,
         canvas_key: impl Into<String>,
-        nodes: Vec<ResolvedOpNode>,
+        nodes: Rc<Vec<ResolvedOpNode>>,
     ) -> Self {
         Self {
             id: id.into(),

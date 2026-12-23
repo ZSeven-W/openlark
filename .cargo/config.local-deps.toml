@@ -1,9 +1,9 @@
 # Copy to .cargo/config.toml (git-ignored) to build against sibling checkouts
-# of ZSeven-W/jian and ZSeven-W/noema instead of the commits pinned in Cargo.toml.
+# of ZSeven-W/jian and ZSeven-W/noema instead of the versions pinned in Cargo.toml.
 # The patch rewrites Cargo.lock to local paths: do not commit Cargo.lock while it
 # is active (restore it with `git checkout Cargo.lock`).
 
-[patch."https://github.com/ZSeven-W/jian"]
+[patch.crates-io]
 jian-ui = { path = "../jian/crates/jian-ui" }
 jian-kit = { path = "../jian/crates/jian-kit" }
 jian-platform = { path = "../jian/crates/jian-platform" }
@@ -11,6 +11,8 @@ jian-gpu = { path = "../jian/crates/jian-gpu" }
 jian-render = { path = "../jian/crates/jian-render" }
 jian-widgets = { path = "../jian/crates/jian-widgets" }
 jian-core = { path = "../jian/crates/jian-core" }
+jian-ops-schema = { path = "../jian/crates/jian-ops-schema" }
+jian-text = { path = "../jian/crates/jian-text" }
 jian-a11y = { path = "../jian/crates/jian-a11y" }
 
 [patch."https://github.com/ZSeven-W/noema"]

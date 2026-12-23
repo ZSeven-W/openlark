@@ -20,6 +20,7 @@ pub fn render_wiki_view(
     theme: OpenLarkTheme,
     entity: Entity<OpenLarkAppView>,
     window: &Window,
+    cx: &mut Context<OpenLarkAppView>,
 ) -> Div {
     let locale = view.admin_extras.locale;
     let compact = profile.mode == LayoutMode::Compact;
@@ -256,6 +257,7 @@ pub fn render_wiki_view(
             t(locale, "wiki.tab.pageindex"),
             Some(page_index.pages.len()),
         ),
+        (WikiTab::Graph, "wiki-tab-graph", t(locale, "wiki.tab.graph"), None),
         (
             WikiTab::RecallAudit,
             "wiki-tab-recall",
@@ -336,6 +338,28 @@ pub fn render_wiki_view(
                     ))
                 }),
         );
+    }
+
+    if view.wiki_tab == WikiTab::Graph {
+        // The map wants the whole window, and scrolling moves it instead of the page.
+        let map = super::knowledge_graph::render(view, profile, theme, entity.clone(), cx);
+        return v_flex()
+            .id("wiki-view")
+            .size_full()
+            .bg(theme.canvas_bg)
+            .overflow_hidden()
+            .child(header)
+            .child(
+                v_flex()
+                    .w_full()
+                    .flex_1()
+                    .min_h(0.0)
+                    .px(pad)
+                    .py(14.0)
+                    .gap(12.0)
+                    .child(tab_bar)
+                    .child(div().w_full().flex_1().min_h(0.0).child(map)),
+            );
     }
 
     let mut body = v_flex()
@@ -419,6 +443,7 @@ pub fn render_wiki_view(
         WikiTab::PageIndex => {
             render_pageindex_tab(view, profile, compact, theme, entity.clone(), &page_index)
         }
+        WikiTab::Graph => div(), // rendered above
         WikiTab::RecallAudit => render_recall_audit_tab(view, profile, locale, theme, entity.clone()),
     });
 

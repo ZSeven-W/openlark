@@ -764,7 +764,7 @@ fn create_temp_sample_repo(root: &std::path::Path) {
     .unwrap();
     std::fs::write(
         root.join("crates/server/src/routes.rs"),
-        "use orbit_core::build_graph;\npub fn routes() {\n    // .route(\"/api/graph\", get(build_graph))\n}\n",
+        "use orbit_core::build_graph;\npub fn routes() -> Router {\n    Router::new().route(\"/api/graph\", get(build_graph))\n}\n",
     )
     .unwrap();
 }

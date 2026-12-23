@@ -3,168 +3,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use openlark_core::llm_wiki::{
-    fingerprint_str, reverse_engineer_codebase, CodebaseFileInput, LlmWiki,
-    ReverseCodebaseOptions,
+    fingerprint_str, reverse_engineer_codebase, LlmWiki, ReverseCodebaseOptions,
 };
 use openlark_core::noema::{NoemaMemoryState, NoemaRememberRequest};
 use serde_json::{json, Value};
 
 use crate::cli::RemoteConnArgs;
+use crate::codebase_scan::{scan_local_codebase, DEFAULT_MAX_FILES};
 use crate::error::{CliError, CliResult};
 use crate::local::CommandOutput;
 use crate::workspace_cmd::connect;
 
 const DEFAULT_WIKI_DIR: &str = ".openlark-wiki";
-const MAX_SCAN_FILE_BYTES: u64 = 256 * 1024;
-const DEFAULT_MAX_FILES: usize = 400;
-
-fn should_skip_dir(name: &str) -> bool {
-    matches!(
-        name,
-        ".git"
-            | "target"
-            | "node_modules"
-            | ".openlark-wiki"
-            | "dist"
-            | "build"
-            | ".next"
-            | ".nuxt"
-            | ".venv"
-            | "venv"
-            | "__pycache__"
-            | "vendor"
-            | ".idea"
-            | ".vscode"
-            | ".turbo"
-            | "coverage"
-    )
-}
-
-fn should_skip_file(name: &str) -> bool {
-    if matches!(
-        name,
-        "Cargo.lock" | "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock" | ".DS_Store"
-    ) {
-        return true;
-    }
-    matches!(
-        Path::new(name)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|s| s.to_ascii_lowercase())
-            .as_deref(),
-        Some(
-            "png"
-                | "jpg"
-                | "jpeg"
-                | "gif"
-                | "webp"
-                | "ico"
-                | "pdf"
-                | "wasm"
-                | "zip"
-                | "tar"
-                | "gz"
-                | "7z"
-                | "o"
-                | "a"
-                | "so"
-                | "dylib"
-                | "dll"
-                | "exe"
-                | "bin"
-                | "ttf"
-                | "otf"
-                | "woff"
-                | "woff2"
-                | "mp3"
-                | "mp4"
-                | "mov"
-                | "sqlite"
-                | "db"
-        )
-    )
-}
-
-fn walk_repo_files(
-    root: &Path,
-    cur: &Path,
-    max_files: usize,
-    out: &mut Vec<CodebaseFileInput>,
-) -> CliResult<()> {
-    if out.len() >= max_files {
-        return Ok(());
-    }
-    let mut entries: Vec<fs::DirEntry> = fs::read_dir(cur)?.filter_map(Result::ok).collect();
-    entries.sort_by_key(|e| e.file_name());
-
-    for entry in entries {
-        if out.len() >= max_files {
-            break;
-        }
-        let path = entry.path();
-        let file_type = match entry.file_type() {
-            Ok(ft) => ft,
-            Err(_) => continue,
-        };
-        if file_type.is_symlink() {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if file_type.is_dir() {
-            if should_skip_dir(&name) {
-                continue;
-            }
-            walk_repo_files(root, &path, max_files, out)?;
-        } else if file_type.is_file() {
-            if should_skip_file(&name) {
-                continue;
-            }
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            if meta.len() > MAX_SCAN_FILE_BYTES {
-                continue;
-            }
-            let Ok(bytes) = fs::read(&path) else {
-                continue;
-            };
-            let Ok(text) = String::from_utf8(bytes) else {
-                continue;
-            };
-            let rel = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            out.push(CodebaseFileInput {
-                rel_path: rel,
-                content: text,
-            });
-        }
-    }
-    Ok(())
-}
-
-/// Deterministically scan UTF-8 source/config/doc files in `root` up to `max_files`.
-pub fn scan_local_codebase(root: &Path, max_files: usize) -> CliResult<Vec<CodebaseFileInput>> {
-    if !root.exists() {
-        return Err(CliError::Message(format!(
-            "repository path does not exist: {}",
-            root.display()
-        )));
-    }
-    if !root.is_dir() {
-        return Err(CliError::Message(format!(
-            "repository path is not a directory: {}",
-            root.display()
-        )));
-    }
-    let cap = max_files.max(1);
-    let mut files = Vec::new();
-    walk_repo_files(root, root, cap, &mut files)?;
-    Ok(files)
-}
 
 fn resolve_wiki_dir(out_or_dir: Option<&Path>, repo: Option<&Path>) -> PathBuf {
     if let Some(d) = out_or_dir {
@@ -241,7 +91,7 @@ fn write_wiki_dir(
     )?;
     fs::write(
         wiki_dir.join("graph/knowledge-graph.svg"),
-        wiki.knowledge_graph.to_svg(60),
+        wiki.knowledge_graph.to_svg(2000),
     )?;
 
     for page in &wiki.pages {
@@ -386,7 +236,7 @@ pub fn run_wiki_reverse(
     let noema_path = resolve_noema_path(&wiki_dir, state_file);
     let mut noema = load_noema_state(&noema_path)?;
 
-    let files = scan_local_codebase(&abs_repo, max_files)?;
+    let scan = scan_local_codebase(&abs_repo, max_files)?;
     let derived_name = name
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -400,7 +250,7 @@ pub fn run_wiki_reverse(
         .unwrap_or_else(|| "Codebase Knowledge Wiki".to_string());
 
     let mut outcome = reverse_engineer_codebase(
-        &files,
+        &scan.files,
         ReverseCodebaseOptions {
             name: derived_name,
             repo_root: Some(abs_repo.display().to_string()),
@@ -436,6 +286,8 @@ pub fn run_wiki_reverse(
         "logMd": wiki_dir.join("log.md"),
         "knowledgeGraphJson": wiki_dir.join("graph/knowledge-graph.json"),
         "filesAnalyzed": outcome.files_analyzed,
+        "filesOverLimit": scan.over_limit,
+        "filesTooLarge": scan.too_large,
         "modulesDetected": outcome.modules_detected,
         "symbolsExtracted": outcome.symbols_extracted,
         "routesDetected": outcome.routes_detected,
@@ -498,7 +350,7 @@ pub fn run_wiki_lint(
     let noema = load_noema_state(&noema_path)?;
 
     let fingerprints = if let Some(repo_path) = repo {
-        let files = scan_local_codebase(repo_path, DEFAULT_MAX_FILES * 2)?;
+        let files = scan_local_codebase(repo_path, usize::MAX)?.files;
         let map: HashMap<String, String> = files
             .into_iter()
             .map(|f| (f.rel_path, fingerprint_str(&f.content)))
@@ -552,7 +404,7 @@ pub fn run_wiki_graph(
 ) -> CliResult<CommandOutput> {
     let base_graph = if let Some(repo_path) = repo {
         let abs = fs::canonicalize(repo_path).unwrap_or_else(|_| repo_path.to_path_buf());
-        let files = scan_local_codebase(&abs, DEFAULT_MAX_FILES)?;
+        let files = scan_local_codebase(&abs, DEFAULT_MAX_FILES)?.files;
         let mut scratch_noema = NoemaMemoryState::default();
         let name = abs
             .file_name()

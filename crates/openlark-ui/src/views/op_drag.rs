@@ -6,6 +6,7 @@ use jian_ui::{HitboxBehavior, MouseButton};
 use openlark_core::model::NavModule;
 use openlark_core::openpencil::{OpDocument, OpLayout, OpNode, OpNodeKind, ResolvedOpNode};
 
+use super::op_scene::resolved_scene;
 use super::op_canvas::{get_canvas_geometry, hit_test_resize_handle, OpCanvasTransform};
 use super::openpencil_embed::parse_block_op_doc;
 use super::openpencil_studio::{OpStudioTool, STUDIO_CANVAS_KEY};
@@ -159,7 +160,7 @@ fn pick(
     zoom: f32,
     guides: bool,
 ) -> Gesture {
-    let nodes = doc.compute_scene_rects(page);
+    let nodes = resolved_scene(doc, page);
     if let Some((sel, corner)) = resize_corner(&nodes, selected, p, zoom) {
         return Gesture::Resize {
             id: sel.id.clone(),

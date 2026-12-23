@@ -537,6 +537,7 @@ pub fn file_kind(kind: &str, size: f32) -> SvgIcon {
         "base" => base_color(size),
         "slides" => slides_color(size),
         "board" | "whiteboard" => whiteboard_color(size),
+        "design" | "openpencil" => design_color(size),
         "folder" => folder_color(size),
         _ => doc_color(size),
     }

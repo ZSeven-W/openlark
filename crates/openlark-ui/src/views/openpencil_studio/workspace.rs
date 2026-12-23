@@ -17,7 +17,7 @@ pub fn render_openpencil_studio_view(
     let locale = view.admin_extras.locale;
     let st = &view.openpencil;
     let page_idx = st.active_page();
-    let resolved_nodes = compute_scene_rects(&st.doc, page_idx);
+    let resolved_nodes = resolved_scene(&st.doc, page_idx);
 
     let keys = entity.clone();
     let mut root = v_flex()

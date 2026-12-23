@@ -1235,7 +1235,7 @@ impl OpenLarkAppView {
                     .map(|s| s.page_idx)
                     .unwrap_or(0)
                     .min(op_doc.pages.len().saturating_sub(1));
-                let svg = openlark_core::openpencil::render_op_to_svg(&op_doc, page_idx);
+                let svg = crate::views::op_scene::scene_svg(&op_doc, page_idx);
                 let cap = if op_doc.name.trim().is_empty() {
                     "OpenPencil 设计稿"
                 } else {

@@ -7,8 +7,10 @@ pub mod drive;
 pub(crate) mod editor_header;
 pub(crate) mod editor_menu;
 pub mod home;
+pub mod knowledge_graph;
 pub mod op_canvas;
 mod op_drag;
+pub mod op_scene;
 pub mod op_harness;
 pub mod openpencil_embed;
 pub mod openpencil_studio;
@@ -86,7 +88,7 @@ pub fn render_active_module(
             home::render_home_view(view, profile, theme, entity, window, cx)
         }
         NavModule::Drive => drive::render_drive_view(view, profile, theme, entity, window, cx),
-        NavModule::Wiki => wiki::render_wiki_view(view, profile, theme, entity, window),
+        NavModule::Wiki => wiki::render_wiki_view(view, profile, theme, entity, window, cx),
         NavModule::Org => org::render_org_view(view, profile, theme, entity, window, cx),
         NavModule::Trash => trash::render_trash_view(view, profile, theme, entity, window, cx),
         NavModule::Doc => doc::render_doc_view(view, profile, theme, entity, window, cx),

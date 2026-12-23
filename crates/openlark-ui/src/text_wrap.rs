@@ -18,8 +18,23 @@ pub fn wrap_text_lines(input: &str, max_units: usize) -> Vec<String> {
         for ch in raw_line.chars() {
             let w = if ch.is_ascii() { 1 } else { 2 };
             if units + w > limit && !buf.is_empty() {
-                lines.push(std::mem::take(&mut buf));
-                units = 0;
+                let line = std::mem::take(&mut buf);
+                // Keep a word whole unless it takes up most of the line on its own.
+                let word = line.rfind(' ').map(|at| at + 1).filter(|&at| {
+                    let tail = &line[at..];
+                    !tail.is_empty() && tail.is_ascii() && ch.is_ascii_graphic() && at * 3 > line.len()
+                });
+                match word {
+                    Some(at) => {
+                        buf.push_str(&line[at..]);
+                        lines.push(line[..at].trim_end().to_string());
+                    }
+                    None => lines.push(line),
+                }
+                units = buf.len();
+            }
+            if ch == ' ' && buf.is_empty() && !lines.is_empty() && units == 0 {
+                continue;
             }
             buf.push(ch);
             units += w;

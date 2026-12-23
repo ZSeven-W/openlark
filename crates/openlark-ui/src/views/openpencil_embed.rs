@@ -10,8 +10,8 @@ use jian_kit::prelude::*;
 use jian_ui::prelude::*;
 use openlark_core::model::NavModule;
 use openlark_core::openpencil::{
-    compute_scene_rects, create_starter_op_doc, export_op_code, lint_op_document,
-    render_op_to_svg, OpCodeTarget, OpCornerRadius, OpDocument, OpFill, OpLayout, OpLintIssue,
+    create_starter_op_doc, export_op_code, lint_op_document,
+    OpCodeTarget, OpCornerRadius, OpDocument, OpFill, OpLayout, OpLintIssue,
     OpLintSeverity, OpNode, OpPadding, OpSize, OpStroke, OpTemplateKind, OpVariable,
 };
 
@@ -22,6 +22,7 @@ use crate::icons;
 use crate::theme::OpenLarkTheme;
 use crate::views::editor_menu::EditorMenu;
 use crate::views::op_canvas::{parse_op_color, OpCanvasTransform, OpSceneCanvas};
+use crate::views::op_scene::{resolved_scene, scene_svg};
 pub use crate::views::op_drag::CanvasDrag as EmbedNodeDrag;
 use crate::views::op_drag::Surface;
 

@@ -53,17 +53,20 @@ wasm-bindgen-futures = "0.4"
 web-sys = "0.3"
 js-sys = "0.3"
 
-# UI toolkit and memory engine are pinned to exact commits of the public
-# ZSeven-W repos so GitHub builds need no sibling checkouts. For local work on
-# them, copy .cargo/config.local-deps.toml to .cargo/config.toml.
-jian-ui = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
-jian-kit = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
-jian-platform = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
-jian-gpu = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
-jian-render = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
-jian-widgets = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
-jian-core = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
-jian-a11y = { git = "https://github.com/ZSeven-W/jian", rev = "59fb07297b0e23c0692aaefd026d9a733a68715d" }
+# The jian UI toolkit comes from crates.io and the noema memory engine from a
+# pinned commit of its public repo, so GitHub builds need no sibling checkouts.
+# For local work on them, copy .cargo/config.local-deps.toml to
+# .cargo/config.toml.
+jian-ui = "0.2.0"
+jian-kit = "0.2.0"
+jian-platform = "0.2.0"
+jian-gpu = "0.2.0"
+jian-render = "0.2.0"
+jian-widgets = "0.2.0"
+jian-core = "0.2.0"
+jian-ops-schema = "0.2.0"
+jian-text = "0.2.0"
+jian-a11y = "0.2.0"
 
 openlark-collab = { path = "crates/openlark-collab" }
 openlark-ooxml = { path = "crates/openlark-ooxml" }

@@ -18,7 +18,7 @@ fn sample_codebase() -> Vec<CodebaseFileInput> {
         },
         CodebaseFileInput {
             rel_path: "crates/auth/src/lib.rs".to_string(),
-            content: "//! Authentication, JWT signing, and SQLite session store.\npub struct SessionToken {\n    pub user_id: u64,\n}\npub fn verify_jwt(token: &str) -> bool {\n    let _ = std::env::var(\"ACME_JWT_SECRET\");\n    !token.is_empty()\n}\n// CREATE TABLE IF NOT EXISTS user_sessions (id INTEGER PRIMARY KEY);\n// Do not embed key: sk-live-secret-999999999\n".to_string(),
+            content: "//! Authentication, JWT signing, and SQLite session store.\npub struct SessionToken {\n    pub user_id: u64,\n}\npub fn verify_jwt(token: &str) -> bool {\n    let _ = std::env::var(\"ACME_JWT_SECRET\");\n    !token.is_empty()\n}\npub const SCHEMA: &str = \"CREATE TABLE IF NOT EXISTS user_sessions (id INTEGER PRIMARY KEY)\";\n// CREATE TABLE commented_out (id INTEGER);\n// Do not embed key: sk-live-secret-999999999\n".to_string(),
         },
         CodebaseFileInput {
             rel_path: "crates/api/Cargo.toml".to_string(),
@@ -26,7 +26,7 @@ fn sample_codebase() -> Vec<CodebaseFileInput> {
         },
         CodebaseFileInput {
             rel_path: "crates/api/src/routes.rs".to_string(),
-            content: "use acme_auth::verify_jwt;\npub fn build_routes() {\n    // .route(\"/api/v1/sessions\", post(login))\n    // .route(\"/api/v1/knowledge\", get(list_knowledge))\n}\n".to_string(),
+            content: "use acme_auth::verify_jwt;\npub fn build_routes() -> Router {\n    Router::new()\n        .route(\"/api/v1/sessions\", post(login))\n        .route(\"/api/v1/knowledge\", get(list_knowledge).put(save_knowledge))\n        // .route(\"/api/v1/retired\", get(retired))\n}\n".to_string(),
         },
         CodebaseFileInput {
             rel_path: "packages/web/src/client.ts".to_string(),
@@ -53,7 +53,7 @@ fn reverse_engineer_codebase_builds_interlinked_wiki_and_respects_secret_gate() 
     assert_eq!(outcome.files_analyzed, files.len());
     assert_eq!(outcome.modules_detected, 4); // root, auth, api, web
     assert!(outcome.symbols_extracted >= 3);
-    assert!(outcome.routes_detected >= 2);
+    assert_eq!(outcome.routes_detected, 2);
     assert!(outcome.secrets_rejected >= 1);
     assert!(outcome.memories_auto_accepted >= 2);
 
@@ -65,6 +65,9 @@ fn reverse_engineer_codebase_builds_interlinked_wiki_and_respects_secret_gate() 
     assert!(apis.body_markdown.contains("/api/v1/sessions"));
     assert!(apis.body_markdown.contains("user_sessions"));
     assert!(apis.body_markdown.contains("ACME_JWT_SECRET"));
+    assert!(apis.body_markdown.contains("`/api/v1/knowledge` (GET, PUT)"));
+    assert!(!apis.body_markdown.contains("retired"), "commented-out routes are not surfaces");
+    assert!(!apis.body_markdown.contains("commented_out"), "commented-out SQL is not a table");
 
     let index_md = outcome.wiki.render_index_md();
     assert!(index_md.contains("[[overview]]"));
@@ -88,7 +91,7 @@ fn reverse_engineer_codebase_builds_interlinked_wiki_and_respects_secret_gate() 
     assert!(kg
         .edges
         .iter()
-        .any(|e| e.from == "mod:api" && e.to == "sym:auth:verify_jwt" && e.relation == KgRelation::References));
+        .any(|e| e.from == "mod:api" && e.to == "sym:auth:verify_jwt" && e.relation == KgRelation::References && e.weight == 1));
 
     let stats = kg.stats();
     assert_eq!(stats.total_nodes, kg.nodes.len());

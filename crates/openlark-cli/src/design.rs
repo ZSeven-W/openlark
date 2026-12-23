@@ -8,9 +8,9 @@ use std::path::Path;
 
 use openlark_core::client::OpenLarkHttpClient;
 use openlark_core::openpencil::{
-    create_starter_op_doc, export_op_code, format_openpencil_markdown_block,
-    generate_op_design_offline, lint_op_document, render_op_to_svg, DesignAiGenerateRequest,
-    OpCodeTarget, OpDocument, OpTemplateKind,
+    analyze_op_dsl, answer_op_dsl_question, create_starter_op_doc, export_op_code,
+    format_openpencil_markdown_block, generate_op_design_offline, lint_op_document,
+    render_op_to_svg, DesignAiGenerateRequest, OpCodeTarget, OpDocument, OpTemplateKind,
 };
 use serde_json::{json, Value};
 
@@ -240,6 +240,27 @@ pub fn run_design(cmd: DesignCommand) -> CliResult<CommandOutput> {
                 })))
             } else {
                 Ok(CommandOutput::Json(serde_json::to_value(rec)?))
+            }
+        }
+        DesignCommand::Ask {
+            file,
+            question,
+            json,
+        } => {
+            let doc = read_op_file(&file)?;
+            let source_label = file
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| doc.name.clone());
+            if json {
+                let analysis = analyze_op_dsl(&doc, &source_label);
+                Ok(CommandOutput::Json(serde_json::to_value(&analysis)?))
+            } else {
+                Ok(CommandOutput::Raw(answer_op_dsl_question(
+                    &doc,
+                    &source_label,
+                    &question,
+                )))
             }
         }
     }

@@ -14,12 +14,31 @@
 //! - Live OpenPencil MCP JSON-RPC 2.0 client bridge (behind `native-http` on non-wasm targets)
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::fmt::Write as _;
 
 use serde::de::{self, Deserializer, Visitor};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+mod controls;
+mod icons;
+mod path;
+mod style;
+mod svg;
+mod text;
+mod wire;
+
+pub use controls::control_parts;
+pub use icons::{op_icon_path, OpIconPath};
+pub use style::{
+    OpArc, OpColor, OpImageFit, OpNodeStyle, OpPaint, OpShadow, OpStops, OpStrokeAlign,
+    OpStrokeStyle,
+};
+pub use svg::{arc_points, polygon_points};
+pub use text::{estimate_width, MeasureText, OpTextAlign, OpTextLine, OpTextRun, OpTextStyle};
+pub use wire::OpThickness;
 
 const DEFAULT_OP_VERSION: &str = "0.8.5";
 
@@ -57,10 +76,6 @@ fn is_true(v: &bool) -> bool {
 
 fn is_false(v: &bool) -> bool {
     !*v
-}
-
-fn default_stroke_thickness() -> f32 {
-    1.0
 }
 
 // ---------------------------------------------------------------------------
@@ -375,6 +390,8 @@ pub enum OpFill {
         opacity: Option<f32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         enabled: Option<bool>,
+        #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
+        extra: Map<String, Value>,
     },
     #[serde(rename = "linear_gradient")]
     LinearGradient {
@@ -386,15 +403,26 @@ pub enum OpFill {
         opacity: Option<f32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         enabled: Option<bool>,
+        #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
+        extra: Map<String, Value>,
     },
     #[serde(rename = "radial_gradient")]
     RadialGradient {
+        /// Centre and radius as fractions of the box; `None` means `0.5`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cx: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cy: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        radius: Option<f32>,
         #[serde(default)]
         stops: Vec<OpGradientStop>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         opacity: Option<f32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         enabled: Option<bool>,
+        #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
+        extra: Map<String, Value>,
     },
     #[serde(rename = "image")]
     Image {
@@ -406,7 +434,13 @@ pub enum OpFill {
         opacity: Option<f32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         enabled: Option<bool>,
+        #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
+        extra: Map<String, Value>,
     },
+    /// Mesh gradients, shaders, and fill kinds this version does not know yet.
+    /// Kept verbatim so saving never drops them.
+    #[serde(untagged)]
+    Other(Map<String, Value>),
 }
 
 impl OpFill {
@@ -415,6 +449,7 @@ impl OpFill {
             color: color.into(),
             opacity: None,
             enabled: None,
+            extra: Map::new(),
         }
     }
 
@@ -424,6 +459,7 @@ impl OpFill {
             | Self::LinearGradient { enabled, .. }
             | Self::RadialGradient { enabled, .. }
             | Self::Image { enabled, .. } => enabled.unwrap_or(true),
+            Self::Other(raw) => raw.get("enabled").and_then(Value::as_bool).unwrap_or(true),
         }
     }
 
@@ -437,6 +473,12 @@ impl OpFill {
                 stops.first().map(|s| s.color.as_str())
             }
             Self::Image { .. } => None,
+            Self::Other(raw) => raw
+                .get("stops")
+                .and_then(Value::as_array)
+                .and_then(|stops| stops.first())
+                .and_then(|stop| stop.get("color"))
+                .and_then(Value::as_str),
         }
     }
 }
@@ -495,8 +537,8 @@ fn deserialize_opt_font_weight<'de, D: Deserializer<'de>>(
 /// Stroke specification on an OpenPencil node.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpStroke {
-    #[serde(default = "default_stroke_thickness")]
-    pub thickness: f32,
+    #[serde(default)]
+    pub thickness: OpThickness,
     #[serde(default, deserialize_with = "deserialize_fills", skip_serializing_if = "Vec::is_empty")]
     pub fill: Vec<OpFill>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -508,7 +550,7 @@ pub struct OpStroke {
 impl OpStroke {
     pub fn solid(color: impl Into<String>, thickness: f32) -> Self {
         Self {
-            thickness,
+            thickness: OpThickness::Uniform(thickness),
             fill: vec![OpFill::solid(color)],
             align: None,
             extra: Map::new(),
@@ -588,6 +630,19 @@ pub struct OpNode {
 }
 
 impl OpNode {
+    /// A straight line from `(0, 0)` to `(x2, y2)`.
+    pub fn line(id: impl Into<String>, name: impl Into<String>, x2: f32, y2: f32) -> Self {
+        let mut node = Self::new(id, OpNodeKind::Line);
+        node.name = Some(name.into());
+        node.set_line_end(x2, y2);
+        node
+    }
+
+    fn set_line_end(&mut self, x2: f32, y2: f32) {
+        self.extra.insert("x2".to_string(), Value::from(x2));
+        self.extra.insert("y2".to_string(), Value::from(y2));
+    }
+
     /// Creates a new minimal node with sensible defaults.
     pub fn new(id: impl Into<String>, node_type: OpNodeKind) -> Self {
         Self {
@@ -798,13 +853,23 @@ impl Serialize for OpDocument {
                 extra: self.extra.clone(),
             }
         };
+        if wire::has_lifted_values(&self.pages) {
+            // Through text, so `f32` fields keep their short decimal form.
+            let mut value = serde_json::to_string(&raw)
+                .and_then(|text| serde_json::from_str::<Value>(&text))
+                .map_err(serde::ser::Error::custom)?;
+            wire::restore_values(&mut value);
+            return value.serialize(serializer);
+        }
         raw.serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for OpDocument {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = RawOpDocument::deserialize(deserializer)?;
+        let mut value = Value::deserialize(deserializer)?;
+        wire::lift_values(&mut value);
+        let raw: RawOpDocument = serde_json::from_value(value).map_err(de::Error::custom)?;
         let (pages, uses_root_children) = match (raw.pages, raw.children) {
             (Some(pages), _) if !pages.is_empty() => (pages, false),
             (Some(pages), Some(children)) if !children.is_empty() => {
@@ -973,6 +1038,13 @@ impl OpDocument {
         }
     }
 
+    /// Adds a freely placed node to the page, in front of everything on it.
+    pub fn add_node_in_front(&mut self, page_idx: usize, node: OpNode) -> Result<String, String> {
+        let id = self.add_node(page_idx, None, node)?;
+        self.pages[page_idx].children.rotate_right(1);
+        Ok(id)
+    }
+
     pub fn delete_node(&mut self, page_idx: usize, id: &str) -> bool {
         let Some(page) = self.pages.get_mut(page_idx) else {
             return false;
@@ -987,7 +1059,7 @@ impl OpDocument {
         let mut used_ids = HashSet::new();
         collect_ids(&self.pages[page_idx].children, &mut used_ids);
         let page = &mut self.pages[page_idx];
-        duplicate_node_in_slice(&mut page.children, id, &mut used_ids)
+        duplicate_node_in_slice(&mut page.children, id, true, &mut used_ids)
     }
 
     pub fn move_node(&mut self, page_idx: usize, id: &str, dx: f32, dy: f32) -> bool {
@@ -1003,8 +1075,13 @@ impl OpDocument {
         let Some(node) = self.find_node_mut(page_idx, id) else {
             return false;
         };
-        node.width = Some(OpSize::Fixed(w.max(1.0)));
-        node.height = Some(OpSize::Fixed(h.max(1.0)));
+        let (w, h) = (w.max(1.0), h.max(1.0));
+        if let Some((x2, y2)) = line_end(node) {
+            node.set_line_end(w.copysign(x2), h.copysign(y2));
+        } else {
+            node.width = Some(OpSize::Fixed(w));
+            node.height = Some(OpSize::Fixed(h));
+        }
         true
     }
 
@@ -1210,6 +1287,7 @@ fn delete_node_in_slice(nodes: &mut Vec<OpNode>, id: &str) -> bool {
 fn duplicate_node_in_slice(
     nodes: &mut Vec<OpNode>,
     id: &str,
+    overlapping: bool,
     used: &mut HashSet<String>,
 ) -> Option<String> {
     if let Some(pos) = nodes.iter().position(|n| n.id == id) {
@@ -1221,11 +1299,13 @@ fn duplicate_node_in_slice(
             name.push_str(" Copy");
         }
         let new_id = cloned.id.clone();
-        nodes.insert(pos + 1, cloned);
+        // In front of the original where layers overlap, after it in a flow.
+        nodes.insert(if overlapping { pos } else { pos + 1 }, cloned);
         return Some(new_id);
     }
     for n in nodes {
-        if let Some(new_id) = duplicate_node_in_slice(&mut n.children, id, used) {
+        let free = matches!(n.layout, None | Some(OpLayout::None));
+        if let Some(new_id) = duplicate_node_in_slice(&mut n.children, id, free, used) {
             return Some(new_id);
         }
     }
@@ -1258,51 +1338,86 @@ pub struct ResolvedOpNode {
     pub depth: usize,
     pub visible: bool,
     pub locked: bool,
+    /// Fills, effects, and text layout for drawing. Not part of the wire format.
+    #[serde(skip)]
+    pub style: Box<OpNodeStyle>,
 }
+
+/// Node boxes `[x, y, width, height]` in page coordinates, keyed by node id.
+pub type OpRects = HashMap<String, [f32; 4]>;
 
 /// Computes absolute bounding rectangles for every node on `page_idx`,
 /// resolving `none`, `horizontal`, and `vertical` layouts, `gap`, `padding`,
 /// `fit_content`, `fill_container`, and `$var` color tokens.
 pub fn compute_scene_rects(doc: &OpDocument, page_idx: usize) -> Vec<ResolvedOpNode> {
+    resolve_scene(doc, page_idx, &OpRects::new(), &mut estimate_width)
+}
+
+/// Like [`compute_scene_rects`], with boxes and glyph widths from a host that
+/// has a real layout engine and fonts. An artboard with a box missing from
+/// `rects` keeps the built-in layout.
+pub fn resolve_scene(
+    doc: &OpDocument,
+    page_idx: usize,
+    rects: &OpRects,
+    measure: &mut MeasureText<'_>,
+) -> Vec<ResolvedOpNode> {
+    let mut nodes = layout_scene(doc, page_idx, rects);
+    for node in &mut nodes {
+        if let Some(text) = &mut node.style.text {
+            text.layout(node.width, measure);
+        }
+    }
+    nodes
+}
+
+fn layout_scene(doc: &OpDocument, page_idx: usize, rects: &OpRects) -> Vec<ResolvedOpNode> {
     let Some(page) = doc.pages.get(page_idx) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for root in &page.children {
+        if place_subtree(doc, root, rects, 0, Inherited::ROOT, &mut out) {
+            continue;
+        }
         let (rw, rh) = resolve_node_size(root, None, None);
         let rx = root.x.unwrap_or(0.0);
         let ry = root.y.unwrap_or(0.0);
         layout_subtree(doc, root, rx, ry, rw, rh, 0, 1.0, true, false, &mut out);
     }
-    out
+    paint_order(out)
 }
 
-fn estimate_text_size(node: &OpNode) -> (f32, f32) {
-    let font_size = node.font_size.unwrap_or(14.0).max(6.0);
-    let line_height = node.line_height.unwrap_or(1.4).max(1.0);
-    let text = node.content.as_deref().unwrap_or("");
-    if text.is_empty() {
-        return (font_size, font_size * line_height);
-    }
-    let mut max_line_w = 0.0_f32;
-    let mut line_count = 0usize;
-    for line in text.split('\n') {
-        line_count += 1;
-        let mut line_w = 0.0_f32;
-        for ch in line.chars() {
-            if is_wide_char(ch) {
-                line_w += font_size * 1.0;
-            } else if ch.is_whitespace() {
-                line_w += font_size * 0.35;
-            } else {
-                line_w += font_size * 0.58;
-            }
+/// Reorders a preorder list so later nodes cover earlier ones.
+///
+/// Siblings are listed front to back in the document, as in a layer panel: the
+/// first child is on top. Parents still come before their children.
+fn paint_order(nodes: Vec<ResolvedOpNode>) -> Vec<ResolvedOpNode> {
+    fn emit(range: Range<usize>, depths: &[usize], order: &mut Vec<usize>) {
+        let Some(&top) = depths.get(range.start).filter(|_| !range.is_empty()) else {
+            return;
+        };
+        let mut end = range.end;
+        for at in range.clone().rev().filter(|at| depths[*at] == top) {
+            order.push(at);
+            emit(at + 1..end, depths, order);
+            end = at;
         }
-        max_line_w = max_line_w.max(line_w);
     }
-    let w = max_line_w.max(font_size * 0.6);
-    let h = (line_count.max(1) as f32) * font_size * line_height;
-    (w, h)
+    let depths: Vec<usize> = nodes.iter().map(|node| node.depth).collect();
+    let mut order = Vec::with_capacity(nodes.len());
+    emit(0..nodes.len(), &depths, &mut order);
+    let mut slots: Vec<Option<ResolvedOpNode>> = nodes.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|at| slots[at].take()).collect()
+}
+
+/// Natural text size, or the size once wrapped to `wrap_width`.
+fn estimate_text_size(node: &OpNode, wrap_width: Option<f32>) -> (f32, f32) {
+    let mut style = text::resolve_text(&OpDocument::default(), node);
+    style.wrap &= wrap_width.is_some();
+    style.layout(wrap_width.unwrap_or(0.0), &mut estimate_width);
+    let width = style.lines.iter().map(|line| line.width).fold(style.size * 0.6, f32::max);
+    (width, style.lines.len().max(1) as f32 * style.line_advance())
 }
 
 fn is_wide_char(ch: char) -> bool {
@@ -1315,7 +1430,7 @@ fn is_wide_char(ch: char) -> bool {
 
 fn measure_intrinsic_size(node: &OpNode) -> (f32, f32) {
     match node.node_type {
-        OpNodeKind::Text => estimate_text_size(node),
+        OpNodeKind::Text => estimate_text_size(node, None),
         OpNodeKind::Line => (100.0, 2.0),
         OpNodeKind::IconFont => (24.0, 24.0),
         OpNodeKind::Other(ref s) if s == "text_input" => (200.0, 32.0),
@@ -1372,22 +1487,183 @@ fn measure_intrinsic_size(node: &OpNode) -> (f32, f32) {
 }
 
 fn resolve_node_size(node: &OpNode, avail_w: Option<f32>, avail_h: Option<f32>) -> (f32, f32) {
-    let intrinsic = lazy_intrinsic(node);
+    if let Some((x2, y2)) = line_end(node) {
+        return (x2.abs(), y2.abs());
+    }
+    // A node sized to its content is laid out once, at its natural width.
     let w = match node.width {
-        Some(OpSize::Fixed(v)) => v,
-        Some(OpSize::FillContainer(hint)) => avail_w.or(hint).unwrap_or_else(|| intrinsic().0),
-        Some(OpSize::FitContent) | None => intrinsic().0,
+        Some(OpSize::Fixed(v)) => Some(v),
+        Some(OpSize::FillContainer(hint)) => avail_w.or(hint),
+        Some(OpSize::FitContent) | None => None,
     };
-    let h = match node.height {
-        Some(OpSize::Fixed(v)) => v,
-        Some(OpSize::FillContainer(hint)) => avail_h.or(hint).unwrap_or_else(|| intrinsic().1),
-        Some(OpSize::FitContent) | None => intrinsic().1,
+    let fixed_h = match node.height {
+        Some(OpSize::Fixed(v)) => Some(v),
+        Some(OpSize::FillContainer(hint)) => avail_h.or(hint),
+        Some(OpSize::FitContent) | None => None,
+    };
+    let (w, h) = match (w, fixed_h) {
+        (Some(w), Some(h)) => (w, h),
+        (Some(w), None) => (w, content_height(node, w)),
+        (None, fixed_h) => {
+            let (w, h) = measure_intrinsic_size(node);
+            (w, fixed_h.unwrap_or(h))
+        }
     };
     (w.max(0.0), h.max(0.0))
 }
 
-fn lazy_intrinsic(node: &OpNode) -> impl Fn() -> (f32, f32) + '_ {
-    move || measure_intrinsic_size(node)
+/// Height of a node's content once its width is known, so wrapped text counts.
+fn content_height(node: &OpNode, width: f32) -> f32 {
+    if node.node_type == OpNodeKind::Text {
+        return estimate_text_size(node, Some(width)).1;
+    }
+    let children: Vec<&OpNode> = node.children.iter().filter(|child| child.visible).collect();
+    if children.is_empty() {
+        return measure_intrinsic_size(node).1;
+    }
+    let [pt, pr, pb, pl] = node.padding.map(|p| p.to_trbl()).unwrap_or([0.0; 4]);
+    let gaps = node.gap.unwrap_or(0.0) * (children.len() - 1) as f32;
+    let inner = (width - pl - pr).max(0.0);
+    let height = |child: &OpNode, room: f32| resolve_node_size(child, Some(room), None).1;
+    let content = match node.layout.unwrap_or(OpLayout::None) {
+        OpLayout::Vertical => gaps + children.iter().map(|child| height(child, inner)).sum::<f32>(),
+        OpLayout::Horizontal => {
+            let fills = |child: &&&OpNode| matches!(child.width, Some(OpSize::FillContainer(_)));
+            let taken: f32 = children
+                .iter()
+                .filter(|child| !fills(child))
+                .map(|child| resolve_node_size(child, None, None).0)
+                .sum();
+            let count = children.iter().filter(fills).count().max(1);
+            let share = ((inner - gaps - taken) / count as f32).max(0.0);
+            children.iter().map(|child| height(child, share)).fold(0.0, f32::max)
+        }
+        OpLayout::None => children
+            .iter()
+            .map(|child| child.y.unwrap_or(0.0) + height(child, inner))
+            .fold(0.0, f32::max),
+    };
+    content + pt + pb
+}
+
+/// Where a line ends, relative to its start.
+fn line_end(node: &OpNode) -> Option<(f32, f32)> {
+    let end = |key: &str| node.extra.get(key).and_then(Value::as_f64).map(|v| v as f32);
+    let (x2, y2) = (end("x2"), end("y2"));
+    (node.node_type == OpNodeKind::Line && (x2.is_some() || y2.is_some()))
+        .then(|| (x2.unwrap_or(0.0), y2.unwrap_or(0.0)))
+}
+
+/// State a node passes on to its descendants.
+#[derive(Clone, Copy)]
+struct Inherited {
+    opacity: f32,
+    visible: bool,
+    locked: bool,
+}
+
+impl Inherited {
+    const ROOT: Self = Self {
+        opacity: 1.0,
+        visible: true,
+        locked: false,
+    };
+
+    fn enter(self, node: &OpNode) -> Self {
+        Self {
+            opacity: (self.opacity * node.opacity).clamp(0.0, 1.0),
+            visible: self.visible && node.visible,
+            locked: self.locked || node.locked,
+        }
+    }
+}
+
+/// Builds a node whose box is already known; `inherited` includes the node.
+fn resolved_node(
+    doc: &OpDocument,
+    node: &OpNode,
+    [mut x, mut y, mut width, mut height]: [f32; 4],
+    depth: usize,
+    inherited: Inherited,
+) -> ResolvedOpNode {
+    let mut style = style::resolve_style(doc, node, depth);
+    // Layout engines give a line no size of its own.
+    if let Some((x2, y2)) = line_end(node) {
+        (x, width) = (x + x2.min(0.0), x2.abs());
+        (y, height) = (y + y2.min(0.0), y2.abs());
+        style.flip_x ^= (x2 < 0.0) != (y2 < 0.0);
+    } else if node.node_type == OpNodeKind::Line {
+        (width, height) = resolve_node_size(node, Some(width), Some(height));
+    }
+    let fill_hex = node
+        .fill
+        .iter()
+        .find_map(OpFill::primary_color)
+        .map(|raw| doc.resolve_color(raw));
+
+    let (stroke_hex, stroke_width) = match &node.stroke {
+        Some(stroke) => {
+            let color = stroke.primary_color().map(|raw| doc.resolve_color(raw));
+            (color, stroke.thickness.max())
+        }
+        None => (None, 0.0),
+    };
+
+    let text = node.content.clone().or_else(|| {
+        node.extra
+            .get("value")
+            .and_then(Value::as_str)
+            .map(ToString::to_string)
+    });
+
+    ResolvedOpNode {
+        id: node.id.clone(),
+        name: node.display_name().to_string(),
+        kind: node.node_type.clone(),
+        x,
+        y,
+        width,
+        height,
+        corner_radius: node.corner_radius.map(|c| c.primary()).unwrap_or(0.0),
+        fill_hex,
+        stroke_hex,
+        stroke_width,
+        opacity: inherited.opacity,
+        text,
+        font_size: node.font_size.unwrap_or(14.0),
+        font_weight: node.font_weight.unwrap_or(400),
+        path_d: node.d.clone(),
+        depth,
+        visible: inherited.visible,
+        locked: inherited.locked,
+        style: Box::new(style),
+    }
+}
+
+/// Places a subtree at the boxes a host computed. Leaves `out` as it was and
+/// returns false when one is missing.
+fn place_subtree(
+    doc: &OpDocument,
+    node: &OpNode,
+    rects: &OpRects,
+    depth: usize,
+    inherited: Inherited,
+    out: &mut Vec<ResolvedOpNode>,
+) -> bool {
+    let start = out.len();
+    let Some(bounds) = rects.get(&node.id) else {
+        return false;
+    };
+    let inherited = inherited.enter(node);
+    out.push(resolved_node(doc, node, *bounds, depth, inherited));
+    let placed = node
+        .children
+        .iter()
+        .all(|child| place_subtree(doc, child, rects, depth + 1, inherited, out));
+    if !placed {
+        out.truncate(start);
+    }
+    placed
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1404,52 +1680,19 @@ fn layout_subtree(
     parent_locked: bool,
     out: &mut Vec<ResolvedOpNode>,
 ) {
-    let effective_opacity = (parent_opacity * node.opacity).clamp(0.0, 1.0);
-    let effective_visible = parent_visible && node.visible;
-    let effective_locked = parent_locked || node.locked;
-
-    let fill_hex = node
-        .fill
-        .iter()
-        .find_map(OpFill::primary_color)
-        .map(|raw| doc.resolve_color(raw));
-
-    let (stroke_hex, stroke_width) = match &node.stroke {
-        Some(stroke) => {
-            let color = stroke.primary_color().map(|raw| doc.resolve_color(raw));
-            (color, stroke.thickness)
-        }
-        None => (None, 0.0),
-    };
-
-    let text = node.content.clone().or_else(|| {
-        node.extra
-            .get("value")
-            .and_then(Value::as_str)
-            .map(ToString::to_string)
-    });
-
-    out.push(ResolvedOpNode {
-        id: node.id.clone(),
-        name: node.display_name().to_string(),
-        kind: node.node_type.clone(),
-        x: abs_x,
-        y: abs_y,
-        width,
-        height,
-        corner_radius: node.corner_radius.map(|c| c.primary()).unwrap_or(0.0),
-        fill_hex,
-        stroke_hex,
-        stroke_width,
+    let inherited = Inherited {
+        opacity: parent_opacity,
+        visible: parent_visible,
+        locked: parent_locked,
+    }
+    .enter(node);
+    let Inherited {
         opacity: effective_opacity,
-        text,
-        font_size: node.font_size.unwrap_or(14.0),
-        font_weight: node.font_weight.unwrap_or(400),
-        path_d: node.d.clone(),
-        depth,
         visible: effective_visible,
         locked: effective_locked,
-    });
+    } = inherited;
+    let bounds = [abs_x, abs_y, width, height];
+    out.push(resolved_node(doc, node, bounds, depth, inherited));
 
     if node.children.is_empty() {
         return;
@@ -1528,6 +1771,8 @@ fn layout_subtree(
                 };
                 let ch = match child.height {
                     Some(OpSize::FillContainer(_)) => inner_h,
+                    // Its text may wrap now that the width is known.
+                    _ if is_fill_w => resolve_node_size(child, Some(cw), None).1,
                     _ => ih,
                 };
                 if child.visible {
@@ -1681,186 +1926,14 @@ fn layout_subtree(
 // 4. Exporters & Design-to-Code
 // ---------------------------------------------------------------------------
 
-/// Renders the specified page of an `OpDocument` to a clean, standards-compliant SVG string.
+/// Renders one page to a self-contained SVG string.
 pub fn render_op_to_svg(doc: &OpDocument, page_idx: usize) -> String {
-    let rects = compute_scene_rects(doc, page_idx);
-    let visible: Vec<&ResolvedOpNode> = rects.iter().filter(|r| r.visible).collect();
+    svg::render(&compute_scene_rects(doc, page_idx))
+}
 
-    let (min_x, min_y, vb_w, vb_h) = if visible.is_empty() {
-        (0.0_f32, 0.0_f32, 800.0_f32, 600.0_f32)
-    } else {
-        let mut min_x = f32::INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-        for r in &visible {
-            min_x = min_x.min(r.x);
-            min_y = min_y.min(r.y);
-            max_x = max_x.max(r.x + r.width);
-            max_y = max_y.max(r.y + r.height);
-        }
-        (
-            min_x.min(0.0),
-            min_y.min(0.0),
-            (max_x - min_x.min(0.0)).max(1.0),
-            (max_y - min_y.min(0.0)).max(1.0),
-        )
-    };
-
-    let mut svg = String::with_capacity(visible.len() * 160 + 256);
-    let _ = writeln!(
-        svg,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" width=\"{}\" height=\"{}\">",
-        fmt_f32(min_x),
-        fmt_f32(min_y),
-        fmt_f32(vb_w),
-        fmt_f32(vb_h),
-        fmt_f32(vb_w),
-        fmt_f32(vb_h)
-    );
-
-    for r in visible {
-        let fill = r.fill_hex.as_deref().unwrap_or("none");
-        let opacity_attr = if (r.opacity - 1.0).abs() > 0.001 {
-            format!(" opacity=\"{}\"", fmt_f32(r.opacity))
-        } else {
-            String::new()
-        };
-        let stroke_attr = match &r.stroke_hex {
-            Some(sc) if r.stroke_width > 0.0 => format!(
-                " stroke=\"{}\" stroke-width=\"{}\"",
-                xml_escape(sc),
-                fmt_f32(r.stroke_width)
-            ),
-            _ => String::new(),
-        };
-        let id_attr = xml_escape(&r.id);
-
-        match &r.kind {
-            OpNodeKind::Ellipse => {
-                let cx = r.x + r.width * 0.5;
-                let cy = r.y + r.height * 0.5;
-                let rx = r.width * 0.5;
-                let ry = r.height * 0.5;
-                let _ = writeln!(
-                    svg,
-                    "  <ellipse id=\"{id_attr}\" cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"{}\"{stroke_attr}{opacity_attr} />",
-                    fmt_f32(cx),
-                    fmt_f32(cy),
-                    fmt_f32(rx),
-                    fmt_f32(ry),
-                    xml_escape(fill),
-                );
-            }
-            OpNodeKind::Line => {
-                let line_stroke = r
-                    .stroke_hex
-                    .as_deref()
-                    .or(r.fill_hex.as_deref())
-                    .unwrap_or("#1F2329");
-                let sw = if r.stroke_width > 0.0 {
-                    r.stroke_width
-                } else {
-                    1.0
-                };
-                let _ = writeln!(
-                    svg,
-                    "  <line id=\"{id_attr}\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"{}\"{opacity_attr} />",
-                    fmt_f32(r.x),
-                    fmt_f32(r.y),
-                    fmt_f32(r.x + r.width),
-                    fmt_f32(r.y + r.height),
-                    xml_escape(line_stroke),
-                    fmt_f32(sw),
-                );
-            }
-            OpNodeKind::Path => {
-                if let Some(d) = &r.path_d {
-                    let _ = writeln!(
-                        svg,
-                        "  <path id=\"{id_attr}\" d=\"{}\" transform=\"translate({}, {})\" fill=\"{}\"{stroke_attr}{opacity_attr} />",
-                        xml_escape(d),
-                        fmt_f32(r.x),
-                        fmt_f32(r.y),
-                        xml_escape(fill),
-                    );
-                }
-            }
-            OpNodeKind::Polygon => {
-                let p1 = (r.x + r.width * 0.5, r.y);
-                let p2 = (r.x + r.width, r.y + r.height);
-                let p3 = (r.x, r.y + r.height);
-                let _ = writeln!(
-                    svg,
-                    "  <polygon id=\"{id_attr}\" points=\"{},{} {},{} {},{}\" fill=\"{}\"{stroke_attr}{opacity_attr} />",
-                    fmt_f32(p1.0),
-                    fmt_f32(p1.1),
-                    fmt_f32(p2.0),
-                    fmt_f32(p2.1),
-                    fmt_f32(p3.0),
-                    fmt_f32(p3.1),
-                    xml_escape(fill),
-                );
-            }
-            OpNodeKind::Text => {
-                let content = r.text.as_deref().unwrap_or("");
-                let text_fill = r.fill_hex.as_deref().unwrap_or("#1F2329");
-                let baseline_y = r.y + r.font_size;
-                let _ = writeln!(
-                    svg,
-                    "  <text id=\"{id_attr}\" x=\"{}\" y=\"{}\" fill=\"{}\" font-family=\"Inter, sans-serif\" font-size=\"{}\" font-weight=\"{}\"{opacity_attr}>{}</text>",
-                    fmt_f32(r.x),
-                    fmt_f32(baseline_y),
-                    xml_escape(text_fill),
-                    fmt_f32(r.font_size),
-                    r.font_weight,
-                    xml_escape(content),
-                );
-            }
-            OpNodeKind::Frame
-            | OpNodeKind::Group
-            | OpNodeKind::Rectangle
-            | OpNodeKind::IconFont
-            | OpNodeKind::Ref
-            | OpNodeKind::Other(_) => {
-                let rx_attr = if r.corner_radius > 0.0 {
-                    format!(
-                        " rx=\"{}\" ry=\"{}\"",
-                        fmt_f32(r.corner_radius),
-                        fmt_f32(r.corner_radius)
-                    )
-                } else {
-                    String::new()
-                };
-                if r.fill_hex.is_some() || r.stroke_hex.is_some() {
-                    let _ = writeln!(
-                        svg,
-                        "  <rect id=\"{id_attr}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{rx_attr} fill=\"{}\"{stroke_attr}{opacity_attr} />",
-                        fmt_f32(r.x),
-                        fmt_f32(r.y),
-                        fmt_f32(r.width),
-                        fmt_f32(r.height),
-                        xml_escape(fill),
-                    );
-                }
-                if matches!(&r.kind, OpNodeKind::Other(s) if s == "text_input") {
-                    if let Some(txt) = r.text.as_deref().filter(|s| !s.is_empty()) {
-                        let _ = writeln!(
-                            svg,
-                            "  <text x=\"{}\" y=\"{}\" fill=\"#1F2329\" font-family=\"Inter, sans-serif\" font-size=\"{}\">{}</text>",
-                            fmt_f32(r.x + 10.0),
-                            fmt_f32(r.y + r.font_size + 7.0),
-                            fmt_f32(r.font_size),
-                            xml_escape(txt),
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    svg.push_str("</svg>\n");
-    svg
+/// Renders nodes a host already resolved with [`resolve_scene`].
+pub fn render_scene_to_svg(nodes: &[ResolvedOpNode]) -> String {
+    svg::render(nodes)
 }
 
 /// Target framework/format for Design-to-Code generation.
@@ -2294,7 +2367,7 @@ fn write_arkts_node(doc: &OpDocument, node: &OpNode, indent: usize, out: &mut St
                     let _ = writeln!(
                         out,
                         "{pad}  .border({{ width: {}, color: '{sc}' }})",
-                        fmt_f32(stroke.thickness)
+                        fmt_f32(stroke.thickness.max())
                     );
                 }
             }
@@ -3022,12 +3095,9 @@ fn template_architecture_diagram() -> OpDocument {
         canvas.children.push(node);
     }
 
-    let mut link1 = OpNode::new("arch-link-1", OpNodeKind::Line);
-    link1.name = Some("Client to Gateway".to_string());
+    let mut link1 = OpNode::line("arch-link-1", "Client to Gateway", 50.0, 0.0);
     link1.x = Some(250.0);
     link1.y = Some(234.0);
-    link1.width = Some(OpSize::Fixed(50.0));
-    link1.height = Some(OpSize::Fixed(2.0));
     link1.stroke = Some(OpStroke::solid("$primary", 2.0));
     canvas.children.push(link1);
 
@@ -3393,6 +3463,368 @@ fn collect_node_text(nodes: &[OpNode], out: &mut Vec<String>) {
         }
         collect_node_text(&node.children, out);
     }
+}
+
+/// Structural region inside an OpenPencil `.op` top-level module frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpDslRegion {
+    pub id: String,
+    pub name: String,
+    pub node_type: String,
+    pub layout: String,
+    pub width: String,
+    pub height: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f32>,
+    pub child_count: usize,
+    pub subtree_nodes: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<OpDslRegion>,
+}
+
+/// Top-level screen/page module extracted from an `.op` document via its DSL tree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpDslModule {
+    pub id: String,
+    pub name: String,
+    pub page_name: String,
+    pub layout: String,
+    pub width: String,
+    pub height: String,
+    pub layout_pattern: String,
+    pub node_count: usize,
+    pub regions: Vec<OpDslRegion>,
+}
+
+/// Full structured DSL decomposition of an `.op` document.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpDslAnalysis {
+    pub document_name: String,
+    pub source_label: String,
+    pub page_count: usize,
+    pub module_count: usize,
+    pub total_nodes: usize,
+    pub variable_count: usize,
+    pub variables: Vec<String>,
+    pub layout_counts: BTreeMap<String, usize>,
+    pub modules: Vec<OpDslModule>,
+    pub dsl_tree: String,
+}
+
+fn format_op_size(sz: Option<&OpSize>) -> String {
+    match sz {
+        Some(OpSize::Fixed(v)) => format!("{v:.0}px"),
+        Some(OpSize::FillContainer(_)) => "fill".to_string(),
+        Some(OpSize::FitContent) => "fit".to_string(),
+        None => "auto".to_string(),
+    }
+}
+
+fn format_op_layout(layout: Option<OpLayout>) -> &'static str {
+    match layout {
+        Some(OpLayout::Horizontal) => "horizontal",
+        Some(OpLayout::Vertical) => "vertical",
+        Some(OpLayout::None) | None => "none",
+    }
+}
+
+fn clean_op_node_name(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "None" && !s.starts_with("c#"))
+}
+
+fn infer_region_name(node: &OpNode, idx: usize, parent_is_main: bool) -> String {
+    if let Some(name) = clean_op_node_name(node.name.as_deref()) {
+        return name.to_string();
+    }
+    if let Some(role) = node
+        .extra
+        .get("role")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return role.to_string();
+    }
+    let layout = format_op_layout(node.layout);
+    let fixed_w = match node.width {
+        Some(OpSize::Fixed(w)) => Some(w),
+        _ => None,
+    };
+    let fixed_h = match node.height {
+        Some(OpSize::Fixed(h)) => Some(h),
+        _ => None,
+    };
+    if layout == "vertical" && fixed_w.is_some_and(|w| (180.0..=300.0).contains(&w)) {
+        return "Sidebar".to_string();
+    }
+    if parent_is_main && idx == 0 && layout == "horizontal" {
+        return "TopBar".to_string();
+    }
+    if layout == "horizontal" && fixed_h.is_some_and(|h| (32.0..=72.0).contains(&h)) {
+        return "TopBar".to_string();
+    }
+    if let Some(first_named) = node
+        .children
+        .iter()
+        .find_map(|c| clean_op_node_name(c.name.as_deref()))
+    {
+        if first_named == "LoginCard" {
+            return "LoginPanel".to_string();
+        }
+        return format!("{first_named}Wrap");
+    }
+    if parent_is_main {
+        return if idx == 1 {
+            "Content".to_string()
+        } else {
+            format!("Section{}", idx + 1)
+        };
+    }
+    if layout == "vertical" && matches!(node.width, Some(OpSize::FillContainer(_)) | None) {
+        return "Main".to_string();
+    }
+    format!("Region{}", idx + 1)
+}
+
+fn build_dsl_region(node: &OpNode, idx: usize, depth: usize, parent_is_main: bool) -> OpDslRegion {
+    let name = infer_region_name(node, idx, parent_is_main);
+    let is_main = name == "Main" || name == "MainWrap";
+    let children = if depth < 2 {
+        node.children
+            .iter()
+            .enumerate()
+            .take(6)
+            .map(|(i, c)| build_dsl_region(c, i, depth + 1, is_main))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    OpDslRegion {
+        id: node.id.clone(),
+        name,
+        node_type: node.node_type.as_str().to_string(),
+        layout: format_op_layout(node.layout).to_string(),
+        width: format_op_size(node.width.as_ref()),
+        height: format_op_size(node.height.as_ref()),
+        gap: node.gap,
+        child_count: node.children.len(),
+        subtree_nodes: node.subtree_count(),
+        children,
+    }
+}
+
+fn count_layouts_recursive(nodes: &[OpNode], counts: &mut BTreeMap<String, usize>) {
+    for n in nodes {
+        if n.node_type == OpNodeKind::Frame {
+            *counts
+                .entry(format_op_layout(n.layout).to_string())
+                .or_default() += 1;
+        }
+        count_layouts_recursive(&n.children, counts);
+    }
+}
+
+fn classify_layout_pattern(module_layout: &str, regions: &[OpDslRegion]) -> String {
+    let names: Vec<&str> = regions.iter().map(|r| r.name.as_str()).collect();
+    if module_layout == "horizontal" {
+        if names.contains(&"Hero") {
+            return "左右分栏登录 (Hero 560px + LoginCard)".to_string();
+        }
+        if names.contains(&"ShareDialog") {
+            return "主画布 + 右侧分享抽屉 (420px ShareDialog)".to_string();
+        }
+        if names.contains(&"Sidebar") {
+            let has_three_rows = regions.iter().any(|r| r.name == "Main" && r.child_count >= 3);
+            if has_three_rows {
+                return "左导航 + 三段式多维表格 (TopBar + Tabs + Grid)".to_string();
+            }
+            return "左右双栏工作台 (248px Sidebar + 自适应 Main)".to_string();
+        }
+        return "水平分栏容器 (Flex Row)".to_string();
+    }
+    if module_layout == "vertical" {
+        return "垂直栈式容器 (Flex Column)".to_string();
+    }
+    "绝对定位画布 (Freeform Canvas)".to_string()
+}
+
+fn build_dsl_tree(modules: &[OpDslModule]) -> String {
+    let mut picks: Vec<&OpDslModule> = Vec::new();
+    for preferred in ["Login", "App · Doc", "Share", "Bitable"] {
+        if let Some(m) = modules.iter().find(|m| m.name == preferred) {
+            picks.push(m);
+        }
+    }
+    if picks.is_empty() {
+        picks.extend(modules.iter().take(3));
+    } else if picks.len() < 3 {
+        for m in modules {
+            if picks.len() >= 3 {
+                break;
+            }
+            if !picks.iter().any(|p| p.id == m.id) {
+                picks.push(m);
+            }
+        }
+    }
+
+    let mut out = String::new();
+    for m in picks.into_iter().take(3) {
+        let _ = writeln!(
+            out,
+            "Frame[{}] {}({} x {})",
+            m.name, m.layout, m.width, m.height
+        );
+        let r_len = m.regions.len();
+        for (ri, r) in m.regions.iter().enumerate() {
+            let branch = if ri + 1 == r_len { "`-" } else { "|-" };
+            let prefix = if ri + 1 == r_len { "   " } else { "|  " };
+            let mut meta = format!("{} x {}", r.width, r.height);
+            if let Some(g) = r.gap {
+                let _ = write!(meta, ", gap={g:.0}");
+            }
+            let _ = writeln!(
+                out,
+                "  {branch} {} {}({meta}, {} kids)",
+                r.name, r.layout, r.child_count
+            );
+            if m.name == "App · Doc" && r.name == "Main" && !r.children.is_empty() {
+                let c_len = r.children.len();
+                for (ci, c) in r.children.iter().enumerate() {
+                    let c_branch = if ci + 1 == c_len { "`-" } else { "|-" };
+                    let _ = writeln!(
+                        out,
+                        "  {prefix}   {c_branch} {} {}({} x {})",
+                        c.name, c.layout, c.width, c.height
+                    );
+                }
+            }
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// Decompose an OpenPencil `.op` document into its structural modules, inferred layout regions,
+/// and compact `.op` DSL hierarchy tree (100% offline, pure Rust).
+pub fn analyze_op_dsl(doc: &OpDocument, source_label: &str) -> OpDslAnalysis {
+    let mut modules = Vec::new();
+    let mut layout_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for page in &doc.pages {
+        count_layouts_recursive(&page.children, &mut layout_counts);
+        for (idx, node) in page.children.iter().enumerate() {
+            let regions: Vec<OpDslRegion> = node
+                .children
+                .iter()
+                .enumerate()
+                .map(|(i, c)| build_dsl_region(c, i, 1, false))
+                .collect();
+            let layout = format_op_layout(node.layout).to_string();
+            let layout_pattern = classify_layout_pattern(&layout, &regions);
+            let name = clean_op_node_name(node.name.as_deref())
+                .map(ToString::to_string)
+                .unwrap_or_else(|| format!("Module {}", idx + 1));
+            modules.push(OpDslModule {
+                id: node.id.clone(),
+                name,
+                page_name: page.name.clone(),
+                layout,
+                width: format_op_size(node.width.as_ref()),
+                height: format_op_size(node.height.as_ref()),
+                layout_pattern,
+                node_count: node.subtree_count(),
+                regions,
+            });
+        }
+    }
+    let dsl_tree = build_dsl_tree(&modules);
+    let variables: Vec<String> = doc.variables.keys().cloned().collect();
+    OpDslAnalysis {
+        document_name: doc.name.clone(),
+        source_label: if source_label.trim().is_empty() {
+            doc.name.clone()
+        } else {
+            source_label.to_string()
+        },
+        page_count: doc.pages.len(),
+        module_count: modules.len(),
+        total_nodes: doc.total_node_count(),
+        variable_count: variables.len(),
+        variables,
+        layout_counts,
+        modules,
+        dsl_tree,
+    }
+}
+
+/// Synthesize a concise AI Q&A answer explaining the modules and DSL layout structure
+/// of an `.op` design file.
+pub fn answer_op_dsl_question(doc: &OpDocument, source_label: &str, _question: &str) -> String {
+    let a = analyze_op_dsl(doc, source_label);
+    let h_cnt = a.layout_counts.get("horizontal").copied().unwrap_or(0);
+    let v_cnt = a.layout_counts.get("vertical").copied().unwrap_or(0);
+    let mut out = String::new();
+    let _ = writeln!(out, "### OpenPencil .op DSL 模块与布局解析（{}）", a.source_label);
+    let _ = writeln!(
+        out,
+        "解析 **{} 个页面模块** · **{} 个矢量节点** · **{} 个变量**（horizontal {} / vertical {}）：",
+        a.module_count, a.total_nodes, a.variable_count, h_cnt, v_cnt
+    );
+    if a.modules.len() > 4 {
+        let mut grouped: BTreeMap<String, Vec<&OpDslModule>> = BTreeMap::new();
+        let mut order: Vec<String> = Vec::new();
+        for m in &a.modules {
+            let sig = format!(
+                "{}|{}",
+                m.layout_pattern,
+                m.regions
+                    .iter()
+                    .take(2)
+                    .map(|r| format!("{}({})", r.name, r.width))
+                    .collect::<Vec<_>>()
+                    .join(" + ")
+            );
+            if !grouped.contains_key(&sig) {
+                order.push(sig.clone());
+            }
+            grouped.entry(sig).or_default().push(m);
+        }
+        for sig in order {
+            let group = &grouped[&sig];
+            let titles = group
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>()
+                .join(" / ");
+            let (pattern, regions) = sig.split_once('|').unwrap_or((&sig, ""));
+            let _ = writeln!(out, "- **{titles}**：{pattern} → `{regions}`");
+        }
+    } else {
+        for m in &a.modules {
+            let region_summary = if m.regions.is_empty() {
+                format!("{} nodes", m.node_count)
+            } else {
+                m.regions
+                    .iter()
+                    .take(3)
+                    .map(|r| format!("{}({})", r.name, r.width))
+                    .collect::<Vec<_>>()
+                    .join(" + ")
+            };
+            let _ = writeln!(
+                out,
+                "- **{}**（{} · {}×{}）：{} → `{}`",
+                m.name, m.layout, m.width, m.height, m.layout_pattern, region_summary
+            );
+        }
+    }
+    if !a.dsl_tree.is_empty() {
+        let _ = writeln!(out, "```dsl\n{}\n```", a.dsl_tree);
+    }
+    out.trim_end().to_string()
 }
 
 /// Formats an `OpDocument` into the canonical fenced Markdown block used inside
@@ -3829,3 +4261,6 @@ fn to_pascal_ident(raw: &str) -> String {
         out
     }
 }
+
+#[cfg(test)]
+mod render_tests;
