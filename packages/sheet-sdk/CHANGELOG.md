@@ -1,5 +1,9 @@
 # Changelog — @zseven-w/sheet-sdk
 
+## [0.4.0] - 2026-12-23
+
+- XLSX import accepts the empty styled inline-string cells written by OpenPyXL.
+
 ## [0.2.0] - 2026-11-21
 
 ### Added & Changed

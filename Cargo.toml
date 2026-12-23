@@ -11,6 +11,7 @@ members = [
     "crates/openlark-desktop",
     "crates/openlark-hosts",
 ]
+exclude = ["crates/vendor"]
 
 [workspace.package]
 version = "0.4.0"
@@ -86,3 +87,7 @@ opt-level = 2
 
 [profile.dev.package.openlark-core]
 opt-level = 2
+
+# Fixes missing Chinese characters on Windows; see its README.
+[patch.crates-io]
+jian-text = { path = "crates/vendor/jian-text" }

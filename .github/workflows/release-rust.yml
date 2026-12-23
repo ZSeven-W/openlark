@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,4 +42,49 @@ jobs:
           path: |
             target/release/openlark
             target/release/openlark-server
+          if-no-files-found: error
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest # ARM
+          - macos-15-intel
+          - windows-latest
+          - windows-11-arm
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Link the C runtime in, so the app starts without the VC++ redistributable.
+      RUSTFLAGS: ${{ startsWith(matrix.os, 'windows') && '-C target-feature=+crt-static' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev libx11-dev libxkbcommon-dev \
+            libwayland-dev mesa-vulkan-drivers libvulkan1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-${{ matrix.os }}
+      - name: Build the desktop app
+        run: cargo build --release -p openlark-desktop
+      - name: Check that it starts and renders
+        run: |
+          target/release/openlark-desktop --screenshot home.png
+          test -s home.png
+      - name: Package
+        run: scripts/package-desktop.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openlark-desktop-${{ matrix.os }}
+          path: dist/*
           if-no-files-found: error
