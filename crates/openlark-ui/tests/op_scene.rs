@@ -1,7 +1,8 @@
 //! OpenPencil scenes: engine layout, caching, and export.
 
 use openlark_core::openpencil::{
-    compute_scene_rects, create_starter_op_doc, OpDocument, OpTemplateKind,
+    compute_scene_rects, create_starter_op_doc, OpDocument, OpNode, OpNodeKind, OpSize,
+    OpTemplateKind, ResolvedOpNode,
 };
 use openlark_ui::views::op_scene::{resolved_scene, scene_svg};
 use serde_json::json;
@@ -63,6 +64,18 @@ fn unchanged_pages_are_reused_and_moves_shift_everything() {
     );
 }
 
+/// Gives every text the size it has in `rects`, so the installed fonts don't matter.
+fn fix_text_sizes(nodes: &mut [OpNode], rects: &[ResolvedOpNode]) {
+    for node in nodes {
+        if node.node_type == OpNodeKind::Text {
+            let rect = rects.iter().find(|rect| rect.id == node.id).unwrap();
+            node.width = Some(OpSize::Fixed(rect.width));
+            node.height = Some(OpSize::Fixed(rect.height));
+        }
+        fix_text_sizes(&mut node.children, rects);
+    }
+}
+
 #[test]
 fn starter_templates_keep_their_layout() {
     use OpTemplateKind::*;
@@ -73,14 +86,17 @@ fn starter_templates_keep_their_layout() {
         ArchitectureDiagram,
         ComponentKit,
     ] {
-        let doc = create_starter_op_doc(kind);
+        let mut doc = create_starter_op_doc(kind);
+        let rects = compute_scene_rects(&doc, 0);
+        fix_text_sizes(&mut doc.pages[0].children, &rects);
         let nodes = resolved_scene(&doc, 0);
-        for (built_in, engine) in compute_scene_rects(&doc, 0).iter().zip(nodes.iter()) {
+        assert_eq!(rects.len(), nodes.len());
+        for (built_in, engine) in rects.iter().zip(nodes.iter()) {
             assert_eq!(built_in.id, engine.id);
             let moved = (built_in.x - engine.x)
                 .abs()
                 .max((built_in.y - engine.y).abs());
-            assert!(moved < 6.0, "{kind:?} {} moved {moved}", engine.name);
+            assert!(moved < 1.0, "{kind:?} {} moved {moved}", engine.name);
             assert!(engine.width > 0.0, "{kind:?} {} has no width", engine.name);
         }
         assert!(scene_svg(&doc, 0).ends_with("</svg>\n"));
