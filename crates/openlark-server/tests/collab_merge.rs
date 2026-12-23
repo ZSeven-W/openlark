@@ -111,6 +111,8 @@ struct Editor {
     socket: Socket,
     errors: Vec<String>,
     closed: bool,
+    /// The server said goodbye instead of just dropping the connection.
+    closed_cleanly: bool,
 }
 
 impl Editor {
@@ -120,6 +122,7 @@ impl Editor {
             socket: Self::connect(server).await,
             errors: Vec::new(),
             closed: false,
+            closed_cleanly: false,
         };
         editor.greet().await;
         editor
@@ -164,7 +167,11 @@ impl Editor {
                     }
                     self.sync.receive(&bytes).unwrap();
                 }
-                Ok(Some(Ok(Message::Close(_)) | Err(_)) | None) => self.closed = true,
+                Ok(Some(Ok(Message::Close(_)))) => {
+                    self.closed = true;
+                    self.closed_cleanly = true;
+                }
+                Ok(Some(Err(_)) | None) => self.closed = true,
                 Ok(Some(Ok(_))) => {}
             }
         }
@@ -456,7 +463,7 @@ async fn restoring_a_version_closes_old_connections() {
     alice.insert(block, 0, "stale ");
     alice.settle().await;
     assert!(alice.errors.contains(&"history_changed".to_string()));
-    assert!(alice.closed);
+    assert!(alice.closed_cleanly);
     assert_eq!(server.content(id).await.markdown.trim(), "version one");
     let mut bob = Editor::open(&server, id).await;
     assert_eq!(bob.texts(), ["version one"]);

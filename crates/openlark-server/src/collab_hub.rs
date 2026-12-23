@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
@@ -21,6 +22,8 @@ use crate::state::ServerStore;
 use crate::storage::{ClusterBusBackend, ClusterConfig};
 
 pub(crate) const SNAPSHOT_INTERVAL_OPS: u64 = 200;
+/// How long a closing document connection may take to hang up.
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
 const DEFAULT_GC_TOMBSTONE_THRESHOLD: u64 = 50;
 const MAX_AWARENESS_BYTES: usize = 4096;
 const PEER_COLORS: [&str; 6] = [
@@ -675,6 +678,15 @@ impl CollabHub {
 
         cleanup_doc_peer(&room_arc, conn_id, assigned_client_id).await;
         metrics.ws_active_connections.fetch_sub(1, Ordering::Relaxed);
+
+        // Say goodbye and let the client finish. Dropping the socket while it is still
+        // sending resets the connection, which can discard an error it hasn't read yet.
+        let _ = tokio::time::timeout(CLOSE_GRACE, async {
+            if sink.send(Message::Close(None)).await.is_ok() {
+                while let Some(Ok(_)) = stream.next().await {}
+            }
+        })
+        .await;
     }
 
     // -----------------------------------------------------------------------

@@ -177,7 +177,7 @@ jobs:
 
       # The desktop app runs openlark-server inside its own process.
       - name: Test the desktop app and its embedded server
-        run: cargo test -p openlark-desktop -p openlark-server
+        run: cargo test --no-fail-fast -p openlark-desktop -p openlark-server
 
       - name: Render a page
         run: cargo run -p openlark-desktop -- --screenshot shots/home.png
