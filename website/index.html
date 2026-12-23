@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenLark v0.3.0 — 纯 Rust AI 原生协同办公套件 · Noema · OpenPencil</title>
+    <meta
+      name="description"
+      content="OpenLark v0.3.0 是 100% 纯 Rust 打造的开源协同办公套件，融合实时协同文档、Noema 长期记忆与知识图谱、OpenPencil .op 设计代码引擎与 16 个 WASM TypeScript SDK。"
+    />
+    <link rel="icon" href="assets/brand/openlark-mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container-chrome">
+        <div class="nav-pill">
+          <a href="#top" class="brand-lockup">
+            <img src="assets/brand/openlark-mark.svg" alt="OpenLark" class="brand-icon-sm" />
+            <span>OpenLark</span>
+          </a>
+
+          <nav class="nav-links" aria-label="Main navigation">
+            <a href="#showcase" data-i18n="nav.showcase">案例</a>
+            <a href="#how-it-works" data-i18n="nav.workflow">工作方式</a>
+            <a href="#open-source" data-i18n="nav.opensource">开源社区</a>
+          </nav>
+
+          <div class="nav-actions">
+            <div class="lang-wrap">
+              <button
+                type="button"
+                id="lang-trigger"
+                class="lang-trigger"
+                aria-expanded="false"
+                aria-haspopup="listbox"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m5 8 6 6" />
+                  <path d="m4 14 6-6 2-3" />
+                  <path d="M2 5h12" />
+                  <path d="M7 2h1" />
+                  <path d="m22 22-5-10-5 10" />
+                  <path d="M14 18h6" />
+                </svg>
+                <span id="lang-label">简中</span>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+              <div id="lang-menu" class="lang-menu" role="listbox" aria-label="Language">
+                <button type="button" class="lang-option active" data-lang="zh">
+                  <span>简体中文</span>
+                  <span>✓</span>
+                </button>
+                <button type="button" class="lang-option" data-lang="en">
+                  <span>English</span>
+                  <span></span>
+                </button>
+              </div>
+            </div>
+
+            <a
+              href="https://github.com/ZSeven-W/openlark"
+              target="_blank"
+              rel="noreferrer"
+              class="nav-ghost-link"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.03c-3.34.73-4.04-1.61-4.04-1.61a3.18 3.18 0 0 0-1.33-1.76c-1.09-.75.08-.73.08-.73a2.52 2.52 0 0 1 1.84 1.24 2.56 2.56 0 0 0 3.5 1 2.56 2.56 0 0 1 .76-1.61c-2.66-.3-5.47-1.33-5.47-5.93a4.64 4.64 0 0 1 1.24-3.22 4.3 4.3 0 0 1 .12-3.17s1-.32 3.3 1.23a11.38 11.38 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23a4.3 4.3 0 0 1 .12 3.17 4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.63-5.48 5.92a2.86 2.86 0 0 1 .82 2.22v3.29c0 .32.22.7.83.58A12 12 0 0 0 12 .5Z" />
+              </svg>
+              <span>GitHub</span>
+            </a>
+
+            <a
+              href="https://op.zseven.cn"
+              target="_blank"
+              rel="noreferrer"
+              class="nav-ghost-link"
+              data-i18n="nav.openpencil"
+            >
+              OpenPencil
+            </a>
+
+            <a href="#open-source" class="nav-download-btn" data-i18n="nav.download">下载体验</a>
+
+            <button
+              type="button"
+              id="mobile-menu-btn"
+              class="mobile-menu-btn"
+              aria-label="Toggle Menu"
+              aria-expanded="false"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <nav id="mobile-drawer" class="mobile-drawer" aria-label="Mobile navigation">
+          <a href="#showcase" data-i18n="nav.showcase">案例</a>
+          <a href="#how-it-works" data-i18n="nav.workflow">工作方式</a>
+          <a href="#open-source" data-i18n="nav.opensource">开源社区</a>
+          <a href="https://github.com/ZSeven-W/openlark" target="_blank" rel="noreferrer">GitHub</a>
+          <a href="https://op.zseven.cn" target="_blank" rel="noreferrer">op.zseven.cn</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- ── Hero Section ───────────────────────────────────────────────── -->
+      <section class="hero-section">
+        <div class="hero-grid" aria-hidden="true"></div>
+        <div class="hero-glow" aria-hidden="true"></div>
+        <div class="hero-ring hero-ring-1" aria-hidden="true"></div>
+        <div class="hero-ring hero-ring-2" aria-hidden="true"></div>
+
+        <div class="hero-inner">
+          <div class="hero-eyebrow reveal is-visible">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            <span data-i18n="hero.eyebrow">开源 · 纯 RUST 全栈 · V0.3.0</span>
+          </div>
+
+          <h1 class="hero-title reveal is-visible">
+            <span class="hero-title-line" data-i18n="hero.title1">一行代码，</span>
+            <span class="hero-title-line hero-title-gradient" data-i18n="hero.title2">
+              长成记忆、图谱与设计。
+            </span>
+          </h1>
+
+          <p class="hero-subtitle reveal is-visible" data-i18n="hero.subtitle">
+            从协同云文档、Noema 长期记忆到 OpenPencil 可编辑设计稿，同一套纯 Rust GPU
+            界面贯通桌面、移动与 Web，并提供 16 个 WASM TypeScript SDK。
+          </p>
+
+          <div class="hero-ctas reveal is-visible">
+            <a href="#open-source" class="btn-pill-dark">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span data-i18n="hero.ctaPrimary">立即部署 v0.3.0</span>
+              <span aria-hidden="true">→</span>
+            </a>
+            <a
+              href="https://github.com/ZSeven-W/openlark"
+              target="_blank"
+              rel="noreferrer"
+              class="btn-pill-light"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.03c-3.34.73-4.04-1.61-4.04-1.61a3.18 3.18 0 0 0-1.33-1.76c-1.09-.75.08-.73.08-.73a2.52 2.52 0 0 1 1.84 1.24 2.56 2.56 0 0 0 3.5 1 2.56 2.56 0 0 1 .76-1.61c-2.66-.3-5.47-1.33-5.47-5.93a4.64 4.64 0 0 1 1.24-3.22 4.3 4.3 0 0 1 .12-3.17s1-.32 3.3 1.23a11.38 11.38 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23a4.3 4.3 0 0 1 .12 3.17 4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.63-5.48 5.92a2.86 2.86 0 0 1 .82 2.22v3.29c0 .32.22.7.83.58A12 12 0 0 0 12 .5Z" />
+              </svg>
+              <span data-i18n="hero.ctaSecondary">Star on GitHub</span>
+            </a>
+          </div>
+
+          <div class="hero-stage reveal is-visible">
+            <div class="hero-stage-bar">
+              <span id="hero-stage-label" class="hero-stage-title">OPENLARK · CLOUD DOCS</span>
+              <div class="hero-stage-tabs" role="tablist" aria-label="Workspace Preview Switcher">
+                <button type="button" class="stage-tab active" data-screen="doc" data-i18n="stage.doc">云文档</button>
+                <button type="button" class="stage-tab" data-screen="noema" data-i18n="stage.noema">Noema 记忆</button>
+                <button type="button" class="stage-tab" data-screen="kg" data-i18n="stage.kg">知识图谱</button>
+                <button type="button" class="stage-tab" data-screen="op" data-i18n="stage.op">OpenPencil</button>
+                <button type="button" class="stage-tab" data-screen="dsl" data-i18n="stage.dsl">.op DSL 问答</button>
+              </div>
+              <span id="hero-stage-badge" class="hero-stage-badge">01 · GPU</span>
+            </div>
+            <div class="hero-stage-viewport">
+              <img
+                id="hero-stage-img"
+                src="assets/screens/doc.png"
+                alt="OpenLark Cloud Docs & Embedded OpenPencil Architecture Canvas"
+                class="hero-stage-img"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── Dark Obsidian Product & Architecture Zone ──────────────────── -->
+      <div class="dark-zone">
+        <div class="dark-dots" aria-hidden="true"></div>
+
+        <!-- Showcase 2x2 -->
+        <section id="showcase" class="section-block">
+          <div class="container-mkt">
+            <div class="section-head reveal">
+              <p class="section-eyebrow eyebrow-sky" data-i18n="showcase.eyebrow">OPENLARK · V0.3.0</p>
+              <h2 class="section-h2" data-i18n="showcase.title">OpenLark 协同工作台</h2>
+              <p class="section-sub" data-i18n="showcase.sub">
+                真实桌面 GPU 渲染画面。文档、长期记忆、代码图谱与矢量设计在同一工作区内互通生长。
+              </p>
+            </div>
+
+            <div class="showcase-grid">
+              <article class="showcase-card theme-ocean reveal">
+                <div class="showcase-card-top">
+                  <div>
+                    <div class="card-index">.DOC · 01</div>
+                    <h3 data-i18n="card1.title">CLOUD DOCS</h3>
+                    <p data-i18n="card1.desc">
+                      二进制 CRDT 实时协同文档，修订建议、Noema 沉淀与可交互 OpenPencil 设计块直接同页编辑。
+                    </p>
+                  </div>
+                  <span class="card-badge">CRDT · .op</span>
+                </div>
+                <div class="showcase-media">
+                  <img src="assets/screens/doc.png" alt="OpenLark Cloud Docs with Embedded OpenPencil Block" />
+                </div>
+              </article>
+
+              <article class="showcase-card theme-sand reveal">
+                <div class="showcase-card-top">
+                  <div>
+                    <div class="card-index">NOEMA · 02</div>
+                    <h3 data-i18n="card2.title">MEMORY &amp; WIKI</h3>
+                    <p data-i18n="card2.desc">
+                      Cortex 皮层记忆、Hippocampus 审核队列与敏感凭据拦截门禁，自动沉淀组织知识空间。
+                    </p>
+                  </div>
+                  <span class="card-badge">3 Spaces</span>
+                </div>
+                <div class="showcase-media">
+                  <img src="assets/screens/noema_spaces.png" alt="Noema Memory Spaces and Security Gate" />
+                </div>
+              </article>
+
+              <article class="showcase-card theme-cream reveal">
+                <div class="showcase-card-top">
+                  <div>
+                    <div class="card-index">GRAPH · 03</div>
+                    <h3 data-i18n="card3.title">CODE KNOWLEDGE</h3>
+                    <p data-i18n="card3.desc">
+                      一键扫描本地代码库生成无限画布知识图谱白板，清晰映射模块依赖、符号关系与接口路径。
+                    </p>
+                  </div>
+                  <span class="card-badge">176 Nodes</span>
+                </div>
+                <div class="showcase-media">
+                  <img src="assets/screens/kg_board.png" alt="OpenLark Code Knowledge Graph Whiteboard" />
+                </div>
+              </article>
+
+              <article class="showcase-card theme-forest reveal">
+                <div class="showcase-card-top">
+                  <div>
+                    <div class="card-index">STUDIO · 04</div>
+                    <h3 data-i18n="card4.title">OPENPENCIL AI</h3>
+                    <p data-i18n="card4.desc">
+                      在亮/暗双色矢量画布内直接提问设计需求，离线本地秒出 21 图层可编辑组件与 Token 体系。
+                    </p>
+                  </div>
+                  <span class="card-badge">21 Layers</span>
+                </div>
+                <div class="showcase-media">
+                  <img src="assets/screens/op_prompt_dark.png" alt="OpenPencil Pro Studio Dark Mode AI Generation" />
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <!-- Core Features (3 Stacked Alternating Splits) -->
+        <section id="how-it-works" class="section-block">
+          <div class="container-mkt">
+            <div class="features-stack">
+              <article class="feature-split-card reveal">
+                <div class="feature-split-copy">
+                  <div class="section-eyebrow eyebrow-sky">01 · WIKI &amp; NOEMA</div>
+                  <h3 data-i18n="feat1.title">代码库直接倒推出记忆与主题图谱。</h3>
+                  <p data-i18n="feat1.desc">
+                    基于 LLM-Wiki 设计范式，CLI 一键读取源码并生成结构化知识页面、Mermaid 架构图与零向量 PageIndex 主题目录。
+                  </p>
+                  <ul class="feature-bullets">
+                    <li>
+                      <span class="bullet-dot dot-sky"></span>
+                      <span data-i18n="feat1.b1">openlark wiki reverse . --push 自动识别 120+ 文件拓扑</span>
+                    </li>
+                    <li>
+                      <span class="bullet-dot dot-sky"></span>
+                      <span data-i18n="feat1.b2">Noema DLP 安全门禁扫描拦截高危凭据，零密钥泄漏</span>
+                    </li>
+                    <li>
+                      <span class="bullet-dot dot-sky"></span>
+                      <span data-i18n="feat1.b3">BM25 + PageIndex + 图谱三路 RRF 融合召回</span>
+                    </li>
+                  </ul>
+                </div>
+                <div class="feature-split-media">
+                  <img src="assets/screens/noema_pageindex.png" alt="Noema Zero-Vector PageIndex Catalog" />
+                </div>
+              </article>
+
+              <article class="feature-split-card split-reversed reveal">
+                <div class="feature-split-copy">
+                  <div class="section-eyebrow eyebrow-violet">02 · .OP DSL AST</div>
+                  <h3 data-i18n="feat2.title">不止会画图，还能通过 DSL 反向读懂设计稿。</h3>
+                  <p data-i18n="feat2.desc">
+                    对任意设计好的 .op 文件直接向 OpenLark AI 提问，离线 AST 引擎立即拆解页面模块、布局方向、尺寸约束与可溯源路径。
+                  </p>
+                  <ul class="feature-bullets">
+                    <li>
+                      <span class="bullet-dot dot-violet"></span>
+                      <span data-i18n="feat2.b1">自动区分左右双栏工作台、分享抽屉、多维表格三段式等布局</span>
+                    </li>
+                    <li>
+                      <span class="bullet-dot dot-violet"></span>
+                      <span data-i18n="feat2.b2">输出 horizontal / vertical、fill、gap 与子节点 DSL 树</span>
+                    </li>
+                    <li>
+                      <span class="bullet-dot dot-violet"></span>
+                      <span data-i18n="feat2.b3">支持 openlark design ask 离线 CLI 与桌面端引用一键溯源</span>
+                    </li>
+                  </ul>
+                </div>
+                <div class="feature-split-media">
+                  <img src="assets/screens/op_dsl_qa.png" alt="OpenLark AI Q&A Decomposing .op DSL Modules and Layouts" />
+                </div>
+              </article>
+
+              <article class="feature-split-card reveal">
+                <div class="feature-split-copy">
+                  <div class="section-eyebrow eyebrow-sky">03 · CODEGEN &amp; SDK</div>
+                  <h3 data-i18n="feat3.title">画布直出四端代码，WASM 驱动全套 TS SDK。</h3>
+                  <p data-i18n="feat3.desc">
+                    OpenPencil 引擎与云文档、电子表格、白板、Wiki 一同编译至 Rust WASM，前端与 Node 零依赖同步调用并保持 100% v0.2.0 API 兼容。
+                  </p>
+                  <ul class="feature-bullets">
+                    <li>
+                      <span class="bullet-dot dot-emerald"></span>
+                      <span data-i18n="feat3.b1">一键导出 HTML+Tailwind、React JSX、CSS 变量与鸿蒙 ArkTS</span>
+                    </li>
+                    <li>
+                      <span class="bullet-dot dot-emerald"></span>
+                      <span data-i18n="feat3.b2">16 个 @zseven-w/* v0.3.0 TypeScript 包开箱即用</span>
+                    </li>
+                    <li>
+                      <span class="bullet-dot dot-emerald"></span>
+                      <span data-i18n="feat3.b3">单二进制 CLI 与 39+ 纯 Rust MCP 工具直连编程智能体</span>
+                    </li>
+                  </ul>
+                </div>
+                <div class="feature-split-media">
+                  <img src="assets/screens/op_mobile_code.png" alt="OpenPencil Multi-Target Code Export in Cloud Docs" />
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <!-- Bento Grid (2 x 3) -->
+        <section id="bento" class="section-block bento-block">
+          <div class="container-mkt">
+            <div class="bento-grid">
+              <article class="bento-card reveal">
+                <div class="bento-top">
+                  <div class="bento-icon icon-sky">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="18" cy="18" r="3" />
+                      <circle cx="6" cy="6" r="3" />
+                      <path d="M13 6h3a2 2 0 0 1 2 2v7" />
+                      <line x1="6" y1="9" x2="6" y2="21" />
+                    </svg>
+                  </div>
+                  <span class="bento-tag">01 · CRDT</span>
+                </div>
+                <div class="bento-bottom">
+                  <h3 data-i18n="bento1.title">二进制协同内核</h3>
+                  <p data-i18n="bento1.desc">
+                    自研 Fugue/RGA 文本与 Peritext 富文本 CRDT，支持离线草稿、断线水位线重连补发与零冲突合并。
+                  </p>
+                </div>
+              </article>
+
+              <article class="bento-card reveal">
+                <div class="bento-top">
+                  <div class="bento-icon icon-violet">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z" />
+                      <path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z" />
+                      <path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4" />
+                    </svg>
+                  </div>
+                  <span class="bento-tag">02 · NOEMA</span>
+                </div>
+                <div class="bento-bottom">
+                  <h3 data-i18n="bento2.title">Noema 记忆与 RAG 问答</h3>
+                  <p data-i18n="bento2.desc">
+                    内置 128 维语义检索、三路 RRF 召回与皮层/海马体记忆治理，文档与代码知识不随对话流失。
+                  </p>
+                </div>
+              </article>
+
+              <article class="bento-card reveal">
+                <div class="bento-top">
+                  <div class="bento-icon icon-emerald">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                    </svg>
+                  </div>
+                  <span class="bento-tag">03 · .OP</span>
+                </div>
+                <div class="bento-bottom">
+                  <h3 data-i18n="bento3.title">OpenPencil 双向引擎</h3>
+                  <p data-i18n="bento3.desc">
+                    云文档内嵌画布与独立 Studio 实时同步；自带无障碍 Contrast/Token Lint 检查与 SVG 渲染。
+                  </p>
+                </div>
+              </article>
+
+              <article class="bento-card reveal">
+                <div class="bento-top">
+                  <div class="bento-icon icon-orange">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3 3h18v18H3z" />
+                      <path d="M3 9h18" />
+                      <path d="M9 21V9" />
+                    </svg>
+                  </div>
+                  <span class="bento-tag">04 · DATA</span>
+                </div>
+                <div class="bento-bottom">
+                  <h3 data-i18n="bento4.title">表格 · 多维表 · 幻灯片</h3>
+                  <p data-i18n="bento4.desc">
+                    160+ 函数增量 DAG 公式引擎、23 种多维字段与 7 种视图，完整支持 XLSX / DOCX / PPTX。
+                  </p>
+                </div>
+              </article>
+
+              <article class="bento-card reveal">
+                <div class="bento-top">
+                  <div class="bento-icon icon-rose">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="4 17 10 11 4 5" />
+                      <line x1="12" y1="19" x2="20" y2="19" />
+                    </svg>
+                  </div>
+                  <span class="bento-tag">05 · MCP</span>
+                </div>
+                <div class="bento-bottom">
+                  <h3 data-i18n="bento5.title">CLI + MCP 编程接口</h3>
+                  <p data-i18n="bento5.desc">
+                    提供 39+ 纯 Rust MCP JSON-RPC 工具与离线 CLI，可接入 Claude Code、Codex 与任意 Agent 工作流。
+                  </p>
+                </div>
+              </article>
+
+              <article class="bento-card reveal">
+                <div class="bento-top">
+                  <div class="bento-icon icon-indigo">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 2 2 7l10 5 10-5-10-5Z" />
+                      <path d="m2 17 10 5 10-5" />
+                      <path d="m2 12 10 5 10-5" />
+                    </svg>
+                  </div>
+                  <span class="bento-tag">06 · WASM</span>
+                </div>
+                <div class="bento-bottom">
+                  <h3 data-i18n="bento6.title">16 个 WASM TS SDK</h3>
+                  <p data-i18n="bento6.desc">
+                    涵盖 ooxml、collab、doc/sheet/slides/whiteboard/base/openpencil/wiki 与 WebGPU/WebGL2 渲染套件。
+                  </p>
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <!-- Community & Quick Start -->
+        <section id="open-source" class="section-block community-block">
+          <div class="container-mkt">
+            <div class="section-head reveal">
+              <p class="section-eyebrow eyebrow-violet" data-i18n="comm.eyebrow">OPENLARK · V0.3.0</p>
+              <h2 class="section-h2" data-i18n="comm.title">一行命令，开启纯 Rust 协同与记忆。</h2>
+              <p class="section-sub" data-i18n="comm.sub">
+                自托管 Axum + SQLite / PostgreSQL 服务端、原生全平台客户端与开源 WASM SDK，全部触手可及。
+              </p>
+            </div>
+
+            <div class="community-grid">
+              <div class="reveal">
+                <div class="community-card">
+                  <div class="os-btn-row">
+                    <a
+                      href="https://github.com/ZSeven-W/openlark/releases"
+                      target="_blank"
+                      rel="noreferrer"
+                      class="os-btn"
+                    >
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43Zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45Z" />
+                      </svg>
+                      <span>macOS</span>
+                    </a>
+                    <a
+                      href="https://github.com/ZSeven-W/openlark/releases"
+                      target="_blank"
+                      rel="noreferrer"
+                      class="os-btn"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M3 5.5 10.5 4.4v7.1H3V5.5Zm8.5-1.25L21 2.9v8.6h-9.5V4.25ZM3 12.5h7.5v7.1L3 18.5v-6Zm8.5 0H21v8.6l-9.5-1.35V12.5Z" />
+                      </svg>
+                      <span>Windows</span>
+                    </a>
+                    <a
+                      href="https://github.com/ZSeven-W/openlark/releases"
+                      target="_blank"
+                      rel="noreferrer"
+                      class="os-btn"
+                    >
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="4 17 10 11 4 5" />
+                        <line x1="12" y1="19" x2="20" y2="19" />
+                      </svg>
+                      <span>Linux / Web</span>
+                    </a>
+                  </div>
+
+                  <div class="metrics-grid">
+                    <div>
+                      <div class="metric-val">100%</div>
+                      <div class="metric-lbl" data-i18n="stat.rust">纯 Rust 引擎与 GPU UI</div>
+                    </div>
+                    <div>
+                      <div class="metric-val">7</div>
+                      <div class="metric-lbl" data-i18n="stat.platforms">全平台覆盖（桌面 / 移动 / 鸿蒙 / Web）</div>
+                    </div>
+                    <div>
+                      <div class="metric-val">16</div>
+                      <div class="metric-lbl" data-i18n="stat.sdk">WASM TypeScript SDK 包</div>
+                    </div>
+                    <div>
+                      <div class="metric-val">v0.3.0</div>
+                      <div class="metric-lbl" data-i18n="stat.version">100% 兼容 v0.2.0 API</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="community-links-row">
+                  <a
+                    href="https://github.com/ZSeven-W/openlark"
+                    target="_blank"
+                    rel="noreferrer"
+                    class="dark-pill-link"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.03c-3.34.73-4.04-1.61-4.04-1.61a3.18 3.18 0 0 0-1.33-1.76c-1.09-.75.08-.73.08-.73a2.52 2.52 0 0 1 1.84 1.24 2.56 2.56 0 0 0 3.5 1 2.56 2.56 0 0 1 .76-1.61c-2.66-.3-5.47-1.33-5.47-5.93a4.64 4.64 0 0 1 1.24-3.22 4.3 4.3 0 0 1 .12-3.17s1-.32 3.3 1.23a11.38 11.38 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23a4.3 4.3 0 0 1 .12 3.17 4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.63-5.48 5.92a2.86 2.86 0 0 1 .82 2.22v3.29c0 .32.22.7.83.58A12 12 0 0 0 12 .5Z" />
+                    </svg>
+                    <span data-i18n="comm.star">Star on GitHub</span>
+                  </a>
+                  <a
+                    href="https://www.npmjs.com/org/zseven-w"
+                    target="_blank"
+                    rel="noreferrer"
+                    class="dark-pill-link"
+                  >
+                    <span data-i18n="comm.npm">npm @zseven-w SDKs</span>
+                    <span aria-hidden="true">↗</span>
+                  </a>
+                </div>
+              </div>
+
+              <div class="community-card reveal">
+                <div>
+                  <div class="cli-group">
+                    <div class="cli-label" data-i18n="cli.runLabel">运行桌面客户端、服务端或代码倒推知识</div>
+                    <div class="cli-tabs" data-group="runtime">
+                      <button type="button" class="cli-tab active" data-cmd="cargo">Cargo Desktop</button>
+                      <button type="button" class="cli-tab" data-cmd="docker">Docker Compose</button>
+                      <button type="button" class="cli-tab" data-cmd="reverse">LLM-Wiki CLI</button>
+                    </div>
+                    <div class="cmd-box">
+                      <div class="cmd-text">
+                        <span class="cmd-prefix">$</span>
+                        <span id="cmd-runtime">cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data</span>
+                      </div>
+                      <button type="button" class="copy-btn" data-copy="cmd-runtime" aria-label="Copy command">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="cli-group">
+                    <div class="cli-label" data-i18n="cli.sdkLabel">安装 WASM TS SDK 或对 .op 设计稿运行 DSL 提问</div>
+                    <div class="cli-tabs" data-group="sdk">
+                      <button type="button" class="cli-tab active" data-cmd="pnpm">pnpm SDK</button>
+                      <button type="button" class="cli-tab" data-cmd="npm">npm SDK</button>
+                      <button type="button" class="cli-tab" data-cmd="ask">.op DSL CLI</button>
+                    </div>
+                    <div class="cmd-box">
+                      <div class="cmd-text">
+                        <span class="cmd-prefix">$</span>
+                        <span id="cmd-sdk">pnpm add @zseven-w/openlark-wasm @zseven-w/doc-sdk @zseven-w/openpencil-sdk @zseven-w/wiki-sdk</span>
+                      </div>
+                      <button type="button" class="copy-btn" data-copy="cmd-sdk" aria-label="Copy command">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ── Crisp Light Editorial Footer ─────────────────────────────────── -->
+    <footer class="site-footer">
+      <div class="container-chrome">
+        <a href="#top" class="footer-lockup">
+          <img src="assets/brand/openlark-mark.svg" alt="OpenLark" class="brand-icon-lg" />
+          <span class="footer-wordmark">OpenLark</span>
+        </a>
+
+        <div class="footer-bottom">
+          <div class="footer-meta">
+            <span>© 2026 ZSeven-W · OpenLark v0.3.0</span>
+            <a href="https://op.zseven.cn" target="_blank" rel="noreferrer" data-i18n="footer.sibling">
+              协同生态：OpenPencil (op.zseven.cn) ↗
+            </a>
+          </div>
+
+          <div class="footer-right">
+            <a href="#showcase" data-i18n="nav.showcase">案例</a>
+            <a href="#how-it-works" data-i18n="nav.workflow">工作方式</a>
+            <a href="#open-source" data-i18n="nav.opensource">开源社区</a>
+            <span class="footer-sep" aria-hidden="true"></span>
+            <a
+              href="https://github.com/ZSeven-W/openlark"
+              target="_blank"
+              rel="noreferrer"
+              aria-label="OpenLark GitHub"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.03c-3.34.73-4.04-1.61-4.04-1.61a3.18 3.18 0 0 0-1.33-1.76c-1.09-.75.08-.73.08-.73a2.52 2.52 0 0 1 1.84 1.24 2.56 2.56 0 0 0 3.5 1 2.56 2.56 0 0 1 .76-1.61c-2.66-.3-5.47-1.33-5.47-5.93a4.64 4.64 0 0 1 1.24-3.22 4.3 4.3 0 0 1 .12-3.17s1-.32 3.3 1.23a11.38 11.38 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23a4.3 4.3 0 0 1 .12 3.17 4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.63-5.48 5.92a2.86 2.86 0 0 1 .82 2.22v3.29c0 .32.22.7.83.58A12 12 0 0 0 12 .5Z" />
+              </svg>
+            </a>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>

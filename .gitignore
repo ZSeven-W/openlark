@@ -15,4 +15,6 @@ packages/*/dist/
 packages/openlark-wasm/pkg/
 !docs/screenshots/*.png
 !assets/brand/*.png
+!website/assets/screens/*.png
 /.cargo/config.toml
+promo-video
