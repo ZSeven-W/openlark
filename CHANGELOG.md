@@ -3,8 +3,8 @@
 ## 0.4.0
 
 ### 桌面版
-- 发布流程新增桌面程序：macOS（ARM）、Windows（x86_64、ARM）、Linux（x86_64、ARM），CI 会在各系统的 ARM 机器和 Windows x86_64 上编译、测试并渲染页面
-- `openlark` CLI 与 `openlark-server` 新增 Linux ARM 构建
+- 发布流程新增桌面程序，macOS、Windows 与 Linux 均提供 x86_64 和 ARM 两种架构，发布前会在对应的机器上启动并渲染页面
+- `openlark` CLI 与 `openlark-server` 新增 Linux ARM 与 macOS Intel 构建
 
 ### Windows
 - 数据默认保存到用户目录下的 `.openlark`；此前 Windows 上找不到用户目录，关闭程序后数据会丢失
