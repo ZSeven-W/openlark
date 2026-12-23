@@ -42,6 +42,7 @@
 ### TypeScript SDK
 - 16 个 `@zseven-w/*` 包同步升级到 0.4.0，包含上面的代码分析、SVG 导出与长段落输入改进
 - `@zseven-w/sheet-sdk` 导入 XLSX 时接受 OpenPyXL 写出的空白带样式单元格
+- `@zseven-w/sheet-sdk` 读写 XLSX 的单元格上限从 5 万提高到 20 万
 
 ### 依赖
 - jian UI 工具链升级到 0.2.0，改为从 crates.io 获取

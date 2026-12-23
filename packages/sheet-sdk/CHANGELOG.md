@@ -3,6 +3,7 @@
 ## [0.4.0] - 2026-12-23
 
 - XLSX import accepts the empty styled inline-string cells written by OpenPyXL.
+- XLSX import and export support up to 200,000 cells, up from 50,000.
 
 ## [0.2.0] - 2026-11-21
 
