@@ -146,3 +146,44 @@ jobs:
 
       - name: Clippy full workspace (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-latest is ARM; x86_64 Linux is covered by the jobs above.
+        os: [macos-latest, windows-latest, windows-11-arm, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev libx11-dev libxkbcommon-dev \
+            libwayland-dev mesa-vulkan-drivers libvulkan1
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-${{ matrix.os }}
+
+      # The desktop app runs openlark-server inside its own process.
+      - name: Test the desktop app and its embedded server
+        run: cargo test -p openlark-desktop -p openlark-server
+
+      - name: Render a page
+        run: cargo run -p openlark-desktop -- --screenshot shots/home.png
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-screenshot-${{ matrix.os }}
+          path: shots/home.png
+          if-no-files-found: error

@@ -695,13 +695,21 @@ impl OpenLarkAppView {
             KeyBinding::new("cmd-t", ToggleTheme, Some("OpenLarkRoot")).unwrap(),
             KeyBinding::new("ctrl-t", ToggleTheme, Some("OpenLarkRoot")).unwrap(),
             KeyBinding::new("cmd-1", SwitchHome, Some("OpenLarkRoot")).unwrap(),
+            KeyBinding::new("ctrl-1", SwitchHome, Some("OpenLarkRoot")).unwrap(),
             KeyBinding::new("cmd-2", SwitchDrive, Some("OpenLarkRoot")).unwrap(),
+            KeyBinding::new("ctrl-2", SwitchDrive, Some("OpenLarkRoot")).unwrap(),
             KeyBinding::new("cmd-3", SwitchWiki, Some("OpenLarkRoot")).unwrap(),
+            KeyBinding::new("ctrl-3", SwitchWiki, Some("OpenLarkRoot")).unwrap(),
             KeyBinding::new("cmd-4", SwitchAi, Some("OpenLarkRoot")).unwrap(),
+            KeyBinding::new("ctrl-4", SwitchAi, Some("OpenLarkRoot")).unwrap(),
             KeyBinding::new("cmd-5", SwitchRecent, Some("OpenLarkRoot")).unwrap(),
+            KeyBinding::new("ctrl-5", SwitchRecent, Some("OpenLarkRoot")).unwrap(),
             KeyBinding::new("cmd-6", SwitchFavorites, Some("OpenLarkRoot")).unwrap(),
+            KeyBinding::new("ctrl-6", SwitchFavorites, Some("OpenLarkRoot")).unwrap(),
             KeyBinding::new("cmd-7", SwitchOrg, Some("OpenLarkRoot")).unwrap(),
+            KeyBinding::new("ctrl-7", SwitchOrg, Some("OpenLarkRoot")).unwrap(),
             KeyBinding::new("cmd-8", SwitchTrash, Some("OpenLarkRoot")).unwrap(),
+            KeyBinding::new("ctrl-8", SwitchTrash, Some("OpenLarkRoot")).unwrap(),
         ]
     }
 
@@ -1530,7 +1538,8 @@ impl OpenLarkAppView {
             "enter" => {
                 self.push_doc_undo();
                 let kind = self.doc_blocks[idx].kind;
-                if kind == BlockKind::Code && !mods.intersects(Modifiers::SHIFT | Modifiers::META) {
+                if kind == BlockKind::Code && !mods.intersects(Modifiers::SHIFT | Modifiers::META | Modifiers::CONTROL)
+                {
                     self.doc_blocks[idx].insert_str("\n");
                     self.sync_doc_blocks_to_snapshot(cx);
                     return true;
@@ -1566,7 +1575,7 @@ impl OpenLarkAppView {
                     self.push_doc_undo();
                     if mods.contains(Modifiers::META) {
                         self.doc_blocks[idx].delete_to_line_start();
-                    } else if mods.contains(Modifiers::ALT) {
+                    } else if mods.intersects(Modifiers::ALT | Modifiers::CONTROL) {
                         self.doc_blocks[idx].backspace_word();
                     } else {
                         self.doc_blocks[idx].backspace();

@@ -446,3 +446,26 @@ fn metric_card_centering_repairs_legacy_labels_without_overwriting_manual_placem
     let label = nodes.iter().find(|n| n.id == "card-cta-label").unwrap();
     assert_eq!(label.x, cta.x + 7.0);
 }
+
+#[test]
+fn control_shortcuts_work_like_command_shortcuts() {
+    let (mut cx, view) = editor(1280.0, 800.0);
+    view.update(&mut cx.app, |v, vcx| {
+        let mut block = DocBlock::new(1, BlockKind::Code, "hello world");
+        block.caret = block.text.len();
+        v.doc_blocks = vec![block];
+        v.active_block_id = Some(1);
+        let mut key = |v: &mut OpenLarkAppView, key: &str| {
+            v.handle_block_key(1, key, key, Modifiers::CONTROL, None, vcx)
+        };
+        assert!(key(v, "backspace"));
+        assert_eq!(v.doc_blocks[0].text, "hello ");
+        assert!(key(v, "enter"));
+        assert_eq!(v.doc_blocks[1].kind, BlockKind::Paragraph);
+    });
+    cx.render_frame().unwrap();
+    click(&mut cx, ("doc-blk-body", 1));
+    cx.render_frame().unwrap();
+    assert!(cx.key_down("2", Modifiers::CONTROL));
+    assert_eq!(view.read(&cx.app).active_module, NavModule::Drive);
+}

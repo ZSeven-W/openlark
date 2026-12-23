@@ -24,9 +24,9 @@ struct SavedSession {
 }
 
 fn default_session_path() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(|home| PathBuf::from(home).join(".openlark/session.json"))
+    std::env::home_dir()
+        .filter(|home| !home.as_os_str().is_empty())
+        .map(|home| home.join(".openlark/session.json"))
 }
 
 fn session_path_for(conn: &RemoteConnArgs) -> Option<PathBuf> {

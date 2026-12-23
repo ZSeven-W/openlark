@@ -1,3 +1,6 @@
+// Release builds are started from Explorer: don't open a console next to the window.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -9,7 +12,7 @@ use winit::keyboard::{Key, NamedKey};
 #[cfg(target_os = "macos")]
 use winit::platform::macos::WindowAttributesExtMacOS;
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-use winit::window::{CursorIcon, Fullscreen, Window as WinitWindow, WindowAttributes, WindowId};
+use winit::window::{CursorIcon, Fullscreen, Icon, Window as WinitWindow, WindowAttributes, WindowId};
 
 use jian_gpu::{GpuConfig, PhysicalSize};
 use jian_kit::ThemeMode;
@@ -184,6 +187,11 @@ fn parse_args() -> CliArgs {
     out
 }
 
+/// Not based on `HOME`, which Windows doesn't set: without a path nothing would be saved.
+fn default_data_dir() -> Option<PathBuf> {
+    std::env::home_dir().map(|home| home.join(".openlark"))
+}
+
 fn resolve_desktop_db_path(cli: &CliArgs) -> Option<PathBuf> {
     if cli.screenshot.is_some() {
         return None;
@@ -198,8 +206,7 @@ fn resolve_desktop_db_path(cli: &CliArgs) -> Option<PathBuf> {
         }
         return Some(p.clone());
     }
-    std::env::var_os("HOME").map(|home| {
-        let dir = PathBuf::from(home).join(".openlark");
+    default_data_dir().map(|dir| {
         let _ = std::fs::create_dir_all(&dir);
         dir.join("openlark.db")
     })
@@ -416,6 +423,17 @@ fn auto_window_logical_size(event_loop: &ActiveEventLoop) -> (f64, f64) {
     }
 }
 
+/// Icon for the title bar and the taskbar; macOS takes it from the app bundle instead.
+fn window_icon() -> Option<Icon> {
+    let mut reader = png::Decoder::new(&include_bytes!("../assets/icon.png")[..])
+        .read_info()
+        .ok()?;
+    let mut rgba = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut rgba).ok()?;
+    rgba.truncate(info.buffer_size());
+    Icon::from_rgba(rgba, info.width, info.height).ok()
+}
+
 struct DesktopApp {
     cli: CliArgs,
     wake_proxy: EventLoopProxy<()>,
@@ -529,7 +547,8 @@ impl ApplicationHandler for DesktopApp {
             .unwrap_or_else(|| auto_window_logical_size(event_loop));
         #[allow(unused_mut)]
         let mut attrs = WindowAttributes::default()
-            .with_title("OpenLark OpenLark")
+            .with_title("OpenLark")
+            .with_window_icon(window_icon())
             .with_inner_size(LogicalSize::new(w, h));
         #[cfg(target_os = "macos")]
         {
@@ -783,5 +802,21 @@ impl ApplicationHandler for DesktopApp {
         event_loop.set_control_flow(ControlFlow::WaitUntil(
             std::time::Instant::now() + std::time::Duration::from_millis(sleep_ms),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_icon_can_be_decoded() {
+        assert!(window_icon().is_some());
+    }
+
+    #[test]
+    fn data_is_kept_in_the_home_directory_by_default() {
+        let home = std::env::home_dir().expect("a home directory");
+        assert_eq!(default_data_dir(), Some(home.join(".openlark")));
     }
 }
