@@ -5,9 +5,11 @@
 ### 桌面版
 - 发布流程新增桌面程序，macOS、Windows 与 Linux 均提供 x86_64 和 ARM 两种架构，发布前会在对应的机器上启动并渲染页面
 - `openlark` CLI 与 `openlark-server` 新增 Linux ARM 与 macOS Intel 构建
+- 修复 macOS 上 `⌘`、`✓`、`▾` 等符号显示成方框的问题
 
 ### Windows
 - 数据默认保存到用户目录下的 `.openlark`；此前 Windows 上找不到用户目录，关闭程序后数据会丢失
+- 修复“库”“页”“设”等简体字显示成方框的问题
 - 启动时不再弹出控制台窗口，程序、标题栏与任务栏显示 OpenLark 图标
 - `Ctrl+1` 至 `Ctrl+8` 切换模块，`Ctrl+Backspace` 删除一个词，`Ctrl+Enter` 离开代码块
 - `openlark` CLI 在 Windows 上可以记住登录状态

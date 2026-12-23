@@ -1883,8 +1883,6 @@ dependencies = [
 [[package]]
 name = "jian-text"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d1c0d7999872e06df1e5d3ef1e51fd1d75d52d3ac779ec134fbcaee4a319599"
 dependencies = [
  "fontique",
  "harfrust",
@@ -2786,8 +2784,10 @@ name = "openlark-desktop"
 version = "0.4.0"
 dependencies = [
  "axum",
+ "jian-core",
  "jian-gpu",
  "jian-kit",
+ "jian-text",
  "jian-ui",
  "openlark-core",
  "openlark-server",
