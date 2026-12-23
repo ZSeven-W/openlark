@@ -19,6 +19,7 @@ use super::op_canvas::{get_canvas_geometry, OpCanvasTransform};
 use crate::app_view::OpenLarkAppView;
 use crate::i18n::{t, t_dyn, Locale};
 use crate::icons::{self, IconLayer, SvgIcon};
+use crate::line_text::line_text;
 use crate::theme::OpenLarkTheme;
 
 pub use scene::GraphScene;
@@ -251,8 +252,15 @@ fn swatch(kind: KgNodeKind, theme: OpenLarkTheme, on: bool) -> Div {
     } else {
         theme.kit.border_strong
     };
+    // Every shape gets the same box, so the labels after it line up.
+    let slot = h_flex()
+        .w(11.0)
+        .h(11.0)
+        .flex_shrink_0()
+        .items_center()
+        .justify_center();
     if kind == KgNodeKind::Concept {
-        return div().child(SvgIcon::new(
+        return slot.child(SvgIcon::new(
             11.0,
             vec![IconLayer::Fill {
                 d: "M12 0L24 12L12 24L0 12Z",
@@ -263,12 +271,13 @@ fn swatch(kind: KgNodeKind, theme: OpenLarkTheme, on: bool) -> Div {
         ));
     }
     let round = !canvas::is_square(kind);
-    div()
-        .w(9.0)
-        .h(9.0)
-        .flex_shrink_0()
-        .rounded(if round { 4.5 } else { 2.0 })
-        .bg(color)
+    slot.child(
+        div()
+            .w(9.0)
+            .h(9.0)
+            .rounded(if round { 4.5 } else { 2.0 })
+            .bg(color),
+    )
 }
 
 pub(super) fn kind_label(locale: Locale, kind: KgNodeKind) -> &'static str {
@@ -443,7 +452,7 @@ fn legend(
                 })
                 .child(swatch(kind, theme, on))
                 .child(
-                    text(kind_label(locale, kind))
+                    line_text(kind_label(locale, kind))
                         .size(12.0)
                         .weight(500)
                         .color(if on {
@@ -453,7 +462,7 @@ fn legend(
                         }),
                 )
                 .child(
-                    text(count.to_string())
+                    line_text(count.to_string())
                         .size(12.0)
                         .color(theme.kit.text_muted),
                 ),

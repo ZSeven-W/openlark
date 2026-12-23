@@ -7,6 +7,7 @@ pub mod caret_text;
 pub mod i18n;
 pub mod icons;
 pub mod shell;
+pub mod line_text;
 pub mod text_wrap;
 pub mod theme;
 pub mod views;

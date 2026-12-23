@@ -10,5 +10,6 @@ mod image;
 mod layout;
 mod paint;
 
+pub(crate) use layout::line_width;
 pub use layout::{resolved_scene, scene_svg};
 pub use paint::ScenePainter;

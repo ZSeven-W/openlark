@@ -224,6 +224,12 @@ fn substitute_families(value: &mut Value) {
     }
 }
 
+/// Width of one line of interface text in the font the painter will use.
+pub(crate) fn line_width(text: &str, family: &str, size: f32, weight: u16) -> f32 {
+    let measure = MEASURE.with(Rc::clone);
+    text_width(&*measure, text, family, size, weight, false)
+}
+
 fn text_width(
     measure: &dyn MeasureBackend,
     text: &str,

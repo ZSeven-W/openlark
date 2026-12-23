@@ -64,14 +64,14 @@ impl Ctx<'_> {
             .gap(6.0)
             .items_center()
             .child(
-                text(label)
+                line_text(label)
                     .size(11.5)
                     .weight(600)
                     .color(self.theme.kit.text_secondary),
             )
             .when_some(count, |d, n| {
                 d.child(
-                    text(n.to_string())
+                    line_text(n.to_string())
                         .size(11.5)
                         .color(self.theme.kit.text_muted),
                 )
@@ -102,14 +102,13 @@ impl Ctx<'_> {
             .child(swatch(n.kind, theme, true))
             .child(
                 div().flex_1().min_w(0.0).child(
-                    text(n.label.clone())
+                    line_text(n.label.clone())
                         .size(12.5)
-                        .color(theme.kit.text_primary)
-                        .truncate(),
+                        .color(theme.kit.text_primary),
                 ),
             )
             .when_some(value, |d, v| {
-                d.child(text(v).size(11.5).color(theme.kit.text_muted))
+                d.child(line_text(v).size(11.5).color(theme.kit.text_muted))
             })
     }
 
@@ -192,7 +191,7 @@ impl Ctx<'_> {
                 .child(swatch(n.kind, theme, true))
                 .child(
                     div().flex_1().min_w(0.0).child(
-                        text(kind_label(locale, n.kind))
+                        line_text(kind_label(locale, n.kind))
                             .size(12.0)
                             .color(theme.kit.text_secondary),
                     ),
@@ -265,9 +264,9 @@ impl Ctx<'_> {
                 facts = facts.child(
                     v_flex()
                         .gap(1.0)
-                        .child(text(label).size(11.0).color(theme.kit.text_muted))
+                        .child(line_text(label).size(11.0).color(theme.kit.text_muted))
                         .child(
-                            text(v.clone())
+                            line_text(v.clone())
                                 .size(12.5)
                                 .weight(600)
                                 .color(theme.kit.text_primary),
