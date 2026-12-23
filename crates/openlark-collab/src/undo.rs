@@ -581,6 +581,21 @@ impl<S> UndoManager<S> {
         }
     }
 
+    /// `true` when the register no longer holds the write that is being undone.
+    fn overwritten(&self, at: Option<OpId>, cur: Option<OpId>) -> bool {
+        at.is_some_and(|at| cur != Some(self.map_id(at)))
+    }
+
+    /// Records that `new` brought back the value once written by `old`, so older
+    /// entries on the stack still recognize it as their own write.
+    fn restored(&mut self, old: Option<OpId>, new: Option<OpId>) {
+        if let (Some(old), Some(new)) = (old.map(|id| self.map_id(id)), new) {
+            if old != new {
+                self.remap.insert(old, new);
+            }
+        }
+    }
+
     fn invert(&mut self, tx: &mut Tx<'_>, it: &UndoItem) -> Result<Option<UndoItem>, CollabError> {
         match it {
             UndoItem::Ins { block, chars } => {
@@ -650,34 +665,45 @@ impl<S> UndoManager<S> {
                 let Some(block) = self.alive(tx.doc, *block) else {
                     return Ok(None);
                 };
-                let index = match after {
-                    Some(a) => tx.doc.resolve_anchor(
-                        block,
-                        Anchor {
-                            char_id: self.map_id(*a),
-                            side: 1,
-                        },
-                    ),
-                    None => 0,
-                };
-                let joined: String = text.iter().map(String::as_str).collect();
-                let Some(op) = tx.doc.insert_text(block, index, &joined)? else {
+                if chars.is_empty() {
                     return Ok(None);
-                };
-                let base_id = op.id();
-                tx.ops.push(op);
-                let fresh: Vec<OpId> = (0..chars.len())
-                    .map(|i| OpId {
-                        client: base_id.client,
-                        clock: base_id.clock + i as u64,
-                    })
-                    .collect();
-                for (&old_c, &new_c) in chars.iter().zip(fresh.iter()) {
-                    let mapped = self.map_id(old_c);
-                    self.remap.insert(mapped, new_c);
                 }
-                let rec = reconcile_marks(tx.doc, block, index, marks)?;
-                tx.ops.extend(rec);
+                // Each character goes back to where its tombstone sits, so text
+                // others typed inside the deleted range keeps its place.
+                let mapped: Vec<OpId> = chars.iter().map(|&c| self.map_id(c)).collect();
+                let offsets = match tx.doc.visible_offsets(block, &mapped)? {
+                    Some(offsets) => offsets,
+                    None => {
+                        let index = after.map_or(0, |a| {
+                            let char_id = self.map_id(a);
+                            tx.doc.resolve_anchor(block, Anchor { char_id, side: 1 })
+                        });
+                        vec![index; chars.len()]
+                    }
+                };
+                let mut fresh = vec![ROOT; chars.len()];
+                let mut end = chars.len();
+                while end > 0 {
+                    let index = offsets[end - 1];
+                    let start = offsets[..end].iter().rposition(|&o| o != index).map_or(0, |p| p + 1);
+                    let run = start..end;
+                    end = start;
+                    let joined: String = text[run.clone()].iter().map(String::as_str).collect();
+                    let Some(op) = tx.doc.insert_text(block, index, &joined)? else {
+                        continue;
+                    };
+                    let base = op.id();
+                    tx.ops.push(op);
+                    for (i, q) in run.clone().enumerate() {
+                        fresh[q] = OpId {
+                            client: base.client,
+                            clock: base.clock + i as u64,
+                        };
+                        self.remap.insert(mapped[q], fresh[q]);
+                    }
+                    let rec = reconcile_marks(tx.doc, block, index, &marks[run])?;
+                    tx.ops.extend(rec);
+                }
                 Ok(Some(UndoItem::Ins {
                     block,
                     chars: fresh,
@@ -740,24 +766,39 @@ impl<S> UndoManager<S> {
                     }))
                 }
             }
-            UndoItem::Prop { block, key, prev } => {
+            UndoItem::Prop {
+                block,
+                key,
+                prev,
+                at,
+                prev_at,
+            } => {
                 let Some(block) = self.alive(tx.doc, *block) else {
                     return Ok(None);
                 };
+                let cur_at = tx.doc.prop_version(block, key)?;
+                if self.overwritten(*at, cur_at) {
+                    return Ok(None);
+                }
                 let info = tx.doc.block_info(block)?;
                 let cur = if key == "type" {
                     info.block_type
                 } else {
                     info.props.get(key).cloned().unwrap_or_default()
                 };
+                let mut new_at = cur_at;
                 if cur != *prev {
                     let op = tx.doc.set_prop(block, key, prev)?;
+                    new_at = Some(op.id());
                     tx.ops.push(op);
                 }
+                self.restored(*prev_at, new_at);
                 Ok(Some(UndoItem::Prop {
                     block,
                     key: key.clone(),
                     prev: cur,
+                    at: new_at,
+                    prev_at: cur_at,
                 }))
             }
             UndoItem::Create { block } => {
@@ -811,20 +852,30 @@ impl<S> UndoManager<S> {
                 block,
                 parent,
                 after,
+                at,
+                prev_at,
             } => {
                 let Some(block) = self.alive(tx.doc, *block) else {
                     return Ok(None);
                 };
+                let cur_at = Some(tx.doc.block_location(block)?.version);
+                if self.overwritten(*at, cur_at) {
+                    return Ok(None);
+                }
                 let (cur_parent, cur_after) = prev_sibling(tx.doc, block)?;
                 let target_parent = self.alive(tx.doc, *parent).unwrap_or(ROOT);
                 let target_after = after.and_then(|a| self.alive(tx.doc, a));
                 let idx = index_after(tx.doc, target_parent, target_after);
                 let op = tx.doc.move_block(block, target_parent, idx)?;
+                let new_at = Some(op.id());
                 tx.ops.push(op);
+                self.restored(*prev_at, new_at);
                 Ok(Some(UndoItem::Move {
                     block,
                     parent: cur_parent,
                     after: cur_after,
+                    at: new_at,
+                    prev_at: cur_at,
                 }))
             }
         }
@@ -863,7 +914,10 @@ fn valid_undo_item(it: &UndoItem) -> bool {
                 && chars.iter().copied().all(valid_op_id)
                 && chars.len() == prev.len()
         }
-        UndoItem::Prop { block, .. } | UndoItem::Create { block } => valid_op_id(*block),
+        UndoItem::Prop {
+            block, at, prev_at, ..
+        } => valid_op_id(*block) && at.is_none_or(valid_op_id) && prev_at.is_none_or(valid_op_id),
+        UndoItem::Create { block } => valid_op_id(*block),
         UndoItem::BDel { snap } => {
             valid_op_id(snap.id)
                 && valid_op_id(snap.parent)
@@ -876,6 +930,12 @@ fn valid_undo_item(it: &UndoItem) -> bool {
             block,
             parent,
             after,
-        } => valid_op_id(*block) && valid_op_id(*parent) && after.is_none_or(valid_op_id),
+            at,
+            prev_at,
+        } => {
+            valid_op_id(*block)
+                && valid_op_id(*parent)
+                && [after, at, prev_at].iter().all(|id| id.is_none_or(valid_op_id))
+        }
     }
 }

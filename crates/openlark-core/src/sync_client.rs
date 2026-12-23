@@ -3,11 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use openlark_collab::{
-    parse_key, Doc, Op, SyncClient, SyncClientOptions, SyncEvent, SyncStatus, ROOT,
-};
-use openlark_ooxml::markdown::{parse_markdown, to_markdown, MdBlock, MdSpan};
-use serde::{Deserialize, Serialize};
+use openlark_collab::Op;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio_tungstenite::connect_async;
@@ -16,52 +12,25 @@ use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, COOKIE};
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::model::{CellDelta, RemotePeer, RemoteSyncEvent};
-
-pub type WakeCallback = Arc<dyn Fn() + Send + Sync>;
-
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncSubscription {
-    #[serde(default)]
-    pub doc_id: Option<u64>,
-    #[serde(default)]
-    pub sheet_id: Option<u64>,
-    #[serde(default)]
-    pub slides_id: Option<u64>,
-    #[serde(default)]
-    pub base_id: Option<u64>,
-    #[serde(default)]
-    pub rooms: Vec<String>,
-}
-
-#[derive(Clone, Default)]
-pub struct SyncHandleConfig {
-    pub base_url: String,
-    pub bearer_token: Option<String>,
-    pub session_cookie: Option<String>,
-    pub subscription: SyncSubscription,
-    pub on_wake: Option<WakeCallback>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncHandleStatus {
-    pub connected_channels: Vec<String>,
-    pub doc_id: Option<u64>,
-    pub doc_status: String,
-    pub caught_up: bool,
-    pub queued_events: usize,
-}
+use crate::doc_session::DocSession;
+use crate::model::{RemotePeer, RemoteSyncEvent};
+use crate::sync_channel::{
+    desired_channels, map_json_event, to_ws_url, ChannelKind, EventQueue, JsonOutbox,
+};
+pub use crate::sync_channel::{
+    SyncHandleConfig, SyncHandleStatus, SyncSubscription, WakeCallback,
+};
 
 enum EngineCommand {
     SendDocOps {
         doc_id: u64,
         ops: Vec<Op>,
     },
-    SendDocMarkdown {
+    SendDocEdit {
         doc_id: u64,
+        base: Option<String>,
         markdown: String,
+        rev: u64,
     },
     SendDocAwareness {
         doc_id: u64,
@@ -76,7 +45,7 @@ enum EngineCommand {
 }
 
 struct SharedState {
-    events: Vec<RemoteSyncEvent>,
+    events: EventQueue,
     connected_channels: HashMap<String, bool>,
     active_doc_id: Option<u64>,
     doc_status: String,
@@ -86,7 +55,11 @@ struct SharedState {
 
 impl SharedState {
     fn push_event(&mut self, ev: RemoteSyncEvent) {
-        self.events.push(ev);
+        self.push_doc_event(None, ev);
+    }
+
+    fn push_doc_event(&mut self, edit_rev: Option<u64>, ev: RemoteSyncEvent) {
+        self.events.push(edit_rev, ev);
         if let Some(cb) = &self.on_wake {
             cb();
         }
@@ -111,7 +84,7 @@ impl OpenLarkSyncHandle {
             .map_err(|e| format!("failed to build tokio runtime: {e}"))?;
 
         let shared = Arc::new(Mutex::new(SharedState {
-            events: Vec::new(),
+            events: EventQueue::default(),
             connected_channels: HashMap::new(),
             active_doc_id: config.subscription.doc_id,
             doc_status: "connecting".to_string(),
@@ -142,7 +115,7 @@ impl OpenLarkSyncHandle {
 
     pub fn poll_events(&self) -> Vec<RemoteSyncEvent> {
         if let Ok(mut guard) = self.shared.lock() {
-            std::mem::take(&mut guard.events)
+            guard.events.drain()
         } else {
             Vec::new()
         }
@@ -154,13 +127,33 @@ impl OpenLarkSyncHandle {
             .map_err(|e| e.to_string())
     }
 
-    /// Diff the local markdown snapshot against the live CRDT `Doc` inside the worker
-    /// and push minimal Fugue/LWW CRDT ops over `/api/sync`.
+    /// Makes the live document read like `markdown`. Prefer [`Self::send_doc_edit`],
+    /// which cannot undo remote changes the author has not seen yet.
     pub fn send_doc_markdown(&self, doc_id: u64, markdown: &str) -> Result<(), String> {
+        self.send_edit(doc_id, None, markdown)
+    }
+
+    /// Replays the edit `base` → `markdown` on the live document. `base` is the
+    /// Markdown the editor showed before the edit. Works offline: the edit is merged
+    /// locally and sent once the connection is back.
+    pub fn send_doc_edit(&self, doc_id: u64, base: &str, markdown: &str) -> Result<(), String> {
+        self.send_edit(doc_id, Some(base.to_string()), markdown)
+    }
+
+    fn send_edit(&self, doc_id: u64, base: Option<String>, markdown: &str) -> Result<(), String> {
+        let rev = {
+            let mut shared = self.shared.lock().map_err(|e| e.to_string())?;
+            if shared.active_doc_id != Some(doc_id) {
+                return Err(format!("doc channel doc:{doc_id} not subscribed"));
+            }
+            shared.events.begin_edit(doc_id)
+        };
         self.cmd_tx
-            .send(EngineCommand::SendDocMarkdown {
+            .send(EngineCommand::SendDocEdit {
                 doc_id,
+                base,
                 markdown: markdown.to_string(),
+                rev,
             })
             .map_err(|e| e.to_string())
     }
@@ -292,7 +285,11 @@ impl Drop for OpenLarkSyncHandle {
 
 enum WorkerCmd {
     DocOps(Vec<Op>),
-    DocMarkdown(String),
+    DocEdit {
+        base: Option<String>,
+        markdown: String,
+        rev: u64,
+    },
     DocAware(Value),
     JsonText(String),
     Stop,
@@ -318,10 +315,19 @@ async fn run_supervisor(
                     let _ = w.tx.send(WorkerCmd::DocOps(ops));
                 }
             }
-            EngineCommand::SendDocMarkdown { doc_id, markdown } => {
+            EngineCommand::SendDocEdit {
+                doc_id,
+                base,
+                markdown,
+                rev,
+            } => {
                 let key = format!("doc:{doc_id}");
                 if let Some(w) = workers.get(&key) {
-                    let _ = w.tx.send(WorkerCmd::DocMarkdown(markdown));
+                    let _ = w.tx.send(WorkerCmd::DocEdit {
+                        base,
+                        markdown,
+                        rev,
+                    });
                 }
             }
             EngineCommand::SendDocAwareness { doc_id, state } => {
@@ -346,35 +352,6 @@ async fn run_supervisor(
             }
         }
     }
-}
-
-fn desired_channels(sub: &SyncSubscription) -> Vec<(String, WorkerKind)> {
-    let mut out = Vec::new();
-    if let Some(id) = sub.doc_id {
-        out.push((format!("doc:{id}"), WorkerKind::BinaryDoc(id)));
-    }
-    if let Some(id) = sub.sheet_id {
-        out.push((format!("sheet:{id}"), WorkerKind::JsonSheet(id)));
-    }
-    if let Some(id) = sub.slides_id {
-        out.push((format!("slides:{id}"), WorkerKind::JsonSlides(id)));
-    }
-    if let Some(id) = sub.base_id {
-        out.push((format!("base:{id}"), WorkerKind::JsonBase(id)));
-    }
-    for r in &sub.rooms {
-        out.push((format!("room:{r}"), WorkerKind::JsonRoom(r.clone())));
-    }
-    out
-}
-
-#[derive(Clone)]
-enum WorkerKind {
-    BinaryDoc(u64),
-    JsonSheet(u64),
-    JsonSlides(u64),
-    JsonBase(u64),
-    JsonRoom(String),
 }
 
 fn apply_subscription(
@@ -410,7 +387,7 @@ fn apply_subscription(
         let ch_name = key.clone();
         tokio::spawn(async move {
             match kind {
-                WorkerKind::BinaryDoc(doc_id) => {
+                ChannelKind::BinaryDoc(doc_id) => {
                     run_binary_doc_worker(cfg, sh, ch_name, doc_id, rx).await;
                 }
                 other => {
@@ -420,20 +397,6 @@ fn apply_subscription(
         });
         workers.insert(key, ActiveWorker { tx });
     }
-}
-
-fn to_ws_url(base_url: &str, path: &str) -> String {
-    let trimmed = base_url.trim_end_matches('/');
-    let ws_base = if let Some(rest) = trimmed.strip_prefix("https://") {
-        format!("wss://{rest}")
-    } else if let Some(rest) = trimmed.strip_prefix("http://") {
-        format!("ws://{rest}")
-    } else if trimmed.starts_with("ws://") || trimmed.starts_with("wss://") {
-        trimmed.to_string()
-    } else {
-        format!("ws://{trimmed}")
-    };
-    format!("{ws_base}{path}")
 }
 
 fn build_ws_request(
@@ -456,146 +419,110 @@ fn build_ws_request(
     Ok(req)
 }
 
-fn doc_to_markdown(doc: &mut Doc) -> String {
-    let view = doc.view();
-    let blocks: Vec<MdBlock> = view
-        .blocks
-        .into_iter()
-        .map(|bv| {
-            let text: String = bv.spans.iter().map(|s| s.text.as_str()).collect();
-            let spans: Vec<MdSpan> = bv
-                .spans
-                .into_iter()
-                .map(|s| MdSpan::with_marks(s.text, s.marks))
-                .collect();
-            MdBlock {
-                kind: bv.block_type,
-                text,
-                props: bv.props,
-                spans,
-            }
-        })
-        .collect();
-    to_markdown(&blocks)
+/// How long a closed document keeps trying to deliver its last edits.
+const DRAIN_ATTEMPTS: u32 = 20;
+
+struct DocWorker {
+    session: DocSession,
+    shared: Arc<Mutex<SharedState>>,
+    /// The document was closed; only unsent edits keep the worker alive.
+    draining: bool,
 }
 
-fn apply_markdown_diff_to_doc(doc: &mut Doc, markdown: &str) -> Vec<Op> {
-    if doc_to_markdown(doc) == markdown {
-        return Vec::new();
+impl DocWorker {
+    fn handle(&mut self, cmd: Option<WorkerCmd>) {
+        match cmd {
+            Some(WorkerCmd::DocOps(ops)) => self.session.apply_ops(ops),
+            Some(WorkerCmd::DocEdit {
+                base,
+                markdown,
+                rev,
+            }) => self.session.edit(base, markdown, rev),
+            Some(WorkerCmd::DocAware(state)) => self.session.set_awareness(&state),
+            Some(WorkerCmd::JsonText(_)) => {}
+            Some(WorkerCmd::Stop) | None => self.draining = true,
+        }
+        self.publish();
     }
-    let target = parse_markdown(markdown);
-    let existing = doc.view().blocks;
-    let common = existing.len().min(target.len());
-    let mut ops = Vec::new();
 
-    for i in 0..common {
-        let old_blk = &existing[i];
-        let Some(old_id) = parse_key(&old_blk.id) else {
-            continue;
-        };
-        let new_blk = &target[i];
-        let new_text = if !new_blk.spans.is_empty() {
-            new_blk.spans.iter().map(|s| s.text.as_str()).collect::<String>()
-        } else {
-            new_blk.text.clone()
-        };
+    fn finished(&self) -> bool {
+        self.draining && !self.session.has_unsynced_work()
+    }
 
-        if old_blk.block_type == new_blk.kind {
-            for (k, v) in &new_blk.props {
-                if old_blk.props.get(k) != Some(v) {
-                    if let Ok(op) = doc.set_prop(old_id, k, v) {
-                        ops.push(op);
-                    }
-                }
-            }
-            let old_text: String = old_blk.spans.iter().map(|s| s.text.as_str()).collect();
-            if old_text != new_text {
-                let old_chars: Vec<char> = old_text.chars().collect();
-                let new_chars: Vec<char> = new_text.chars().collect();
-                let mut prefix = 0usize;
-                let max_p = old_chars.len().min(new_chars.len());
-                while prefix < max_p && old_chars[prefix] == new_chars[prefix] {
-                    prefix += 1;
-                }
-                let mut suffix = 0usize;
-                let max_s = (old_chars.len() - prefix).min(new_chars.len() - prefix);
-                while suffix < max_s
-                    && old_chars[old_chars.len() - 1 - suffix]
-                        == new_chars[new_chars.len() - 1 - suffix]
-                {
-                    suffix += 1;
-                }
-                let del_len = old_chars.len() - prefix - suffix;
-                if del_len > 0 {
-                    if let Ok(del_ops) = doc.delete_text(old_id, prefix, del_len) {
-                        ops.extend(del_ops);
-                    }
-                }
-                let ins: String = new_chars[prefix..new_chars.len() - suffix].iter().collect();
-                if !ins.is_empty() {
-                    if let Ok(Some(ins_op)) = doc.insert_text(old_id, prefix, &ins) {
-                        ops.push(ins_op);
-                    }
-                }
-            }
-        } else {
-            if let Ok(del_op) = doc.delete_block(old_id) {
-                ops.push(del_op);
-            }
-            if let Ok(create_op) = doc.create_block(&new_blk.kind, ROOT, i) {
-                let bid = match create_op {
-                    Op::BCreate { id, .. } => id,
-                    _ => continue,
-                };
-                ops.push(create_op);
-                for (k, v) in &new_blk.props {
-                    if let Ok(pop) = doc.set_prop(bid, k, v) {
-                        ops.push(pop);
-                    }
-                }
-                if !new_text.is_empty() {
-                    if let Ok(Some(ins_op)) = doc.insert_text(bid, 0, &new_text) {
-                        ops.push(ins_op);
-                    }
-                }
+    fn publish(&mut self) {
+        let events = self.session.take_events();
+        if self.draining || events.is_empty() {
+            return;
+        }
+        if let Ok(mut g) = self.shared.lock() {
+            g.doc_status = self.session.status().to_string();
+            g.caught_up = self.session.caught_up();
+            for ev in events {
+                g.push_doc_event(Some(self.session.edit_rev()), ev);
             }
         }
     }
 
-    for new_blk in target.iter().skip(common) {
-        if let Ok(create_op) = doc.create_block(&new_blk.kind, ROOT, usize::MAX) {
-            let bid = match create_op {
-                Op::BCreate { id, .. } => id,
-                _ => continue,
-            };
-            ops.push(create_op);
-            for (k, v) in &new_blk.props {
-                if let Ok(pop) = doc.set_prop(bid, k, v) {
-                    ops.push(pop);
+    fn announce(&self, channel: &str, connected: bool, event: Option<RemoteSyncEvent>) {
+        if !self.draining {
+            announce(&self.shared, channel, connected, event);
+        }
+    }
+
+    /// Pumps one connection until it breaks. Returns the reason.
+    async fn run<S>(&mut self, ws: S, rx: &mut mpsc::UnboundedReceiver<WorkerCmd>) -> String
+    where
+        S: SinkExt<Message>
+            + StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+            + Unpin,
+    {
+        let (mut sink, mut stream) = ws.split();
+        self.session.open();
+        loop {
+            for frame in self.session.take_frames() {
+                if sink.send(Message::Binary(frame.into())).await.is_err() {
+                    return "send_failed".into();
                 }
             }
-            let new_text = if !new_blk.spans.is_empty() {
-                new_blk.spans.iter().map(|s| s.text.as_str()).collect::<String>()
-            } else {
-                new_blk.text.clone()
-            };
-            if !new_text.is_empty() {
-                if let Ok(Some(ins_op)) = doc.insert_text(bid, 0, &new_text) {
-                    ops.push(ins_op);
+            self.publish();
+            if self.finished() {
+                return "closed".into();
+            }
+            tokio::select! {
+                cmd = rx.recv(), if !self.draining => self.handle(cmd),
+                inbound = stream.next() => match inbound {
+                    Some(Ok(Message::Binary(bytes))) => self.session.receive(&bytes),
+                    Some(Ok(Message::Ping(p))) => {
+                        let _ = sink.send(Message::Pong(p)).await;
+                    }
+                    Some(Ok(Message::Close(frame))) => {
+                        return frame.map_or_else(|| "closed".into(), |f| f.reason.to_string());
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => return e.to_string(),
+                    None => return "eof".into(),
                 }
             }
         }
     }
+}
 
-    for old_blk in existing.iter().skip(common).rev() {
-        if let Some(old_id) = parse_key(&old_blk.id) {
-            if let Ok(del_op) = doc.delete_block(old_id) {
-                ops.push(del_op);
-            }
+fn announce(
+    shared: &Arc<Mutex<SharedState>>,
+    channel: &str,
+    connected: bool,
+    event: Option<RemoteSyncEvent>,
+) {
+    if let Ok(mut g) = shared.lock() {
+        g.connected_channels.insert(channel.to_string(), connected);
+        if let Some(ev) = event {
+            g.push_event(ev);
         }
     }
+}
 
-    ops
+fn next_backoff(backoff_ms: u64) -> u64 {
+    (backoff_ms * 2).min(30_000)
 }
 
 async fn run_binary_doc_worker(
@@ -605,12 +532,14 @@ async fn run_binary_doc_worker(
     doc_id: u64,
     mut rx: mpsc::UnboundedReceiver<WorkerCmd>,
 ) {
-    let url = to_ws_url(&config.base_url, &format!("/api/sync?protocol=3&docId={doc_id}"));
-    let mut client = SyncClient::new(doc_id, SyncClientOptions::default());
+    let url = to_ws_url(&config.base_url, &ChannelKind::BinaryDoc(doc_id).path());
+    let mut worker = DocWorker {
+        session: DocSession::new(doc_id),
+        shared,
+        draining: false,
+    };
     let mut backoff_ms = 500u64;
     let mut attempt = 0u32;
-    let mut sent_snapshot = false;
-    let mut pending_markdown: Option<String> = None;
 
     loop {
         let req = match build_ws_request(
@@ -619,330 +548,63 @@ async fn run_binary_doc_worker(
             config.session_cookie.as_deref(),
         ) {
             Ok(r) => r,
-            Err(e) => {
-                if let Ok(mut g) = shared.lock() {
-                    g.push_event(RemoteSyncEvent::DocError {
-                        doc_id,
-                        code: "invalid_url".into(),
-                        message: e,
-                    });
-                }
+            Err(message) => {
+                let error = RemoteSyncEvent::DocError {
+                    doc_id,
+                    code: "invalid_url".into(),
+                    message,
+                };
+                worker.announce(&channel, false, Some(error));
                 return;
             }
         };
 
-        match connect_async(req).await {
-            Ok((ws_stream, _)) => {
+        let reason = match connect_async(req).await {
+            Ok((ws, _)) => {
                 backoff_ms = 500;
                 attempt = 0;
-                if let Ok(mut g) = shared.lock() {
-                    g.connected_channels.insert(channel.clone(), true);
-                }
-                let (mut sink, mut stream) = ws_stream.split();
-                let _ = client.open();
-                flush_binary_client(&mut client, &mut sink).await;
-                emit_sync_events(&mut client, &shared, doc_id, &mut sent_snapshot);
-
-                let mut disconnected_reason: Option<String> = None;
-                let mut stop_requested = false;
-
-                loop {
-                    tokio::select! {
-                        cmd = rx.recv() => {
-                            match cmd {
-                                Some(WorkerCmd::DocOps(ops)) => {
-                                    if let Some(doc) = client.doc.as_mut() {
-                                        for op in &ops {
-                                            let _ = doc.apply(op.clone());
-                                        }
-                                    }
-                                    if let Err(e) = client.push(ops) {
-                                        if let Ok(mut g) = shared.lock() {
-                                            g.push_event(RemoteSyncEvent::DocError {
-                                                doc_id,
-                                                code: "push_error".into(),
-                                                message: e.to_string(),
-                                            });
-                                        }
-                                    }
-                                    flush_binary_client(&mut client, &mut sink).await;
-                                    emit_sync_events(&mut client, &shared, doc_id, &mut sent_snapshot);
-                                }
-                                Some(WorkerCmd::DocMarkdown(md)) => {
-                                    if !client.projection_only() {
-                                        if let Some(doc) = client.doc.as_mut() {
-                                            let ops = apply_markdown_diff_to_doc(doc, &md);
-                                            if !ops.is_empty() {
-                                                let _ = client.push(ops);
-                                                flush_binary_client(&mut client, &mut sink).await;
-                                                emit_sync_events(&mut client, &shared, doc_id, &mut sent_snapshot);
-                                            }
-                                        } else {
-                                            pending_markdown = Some(md);
-                                        }
-                                    } else if client.doc.is_none() {
-                                        pending_markdown = Some(md);
-                                    }
-                                }
-                                Some(WorkerCmd::DocAware(state)) => {
-                                    let _ = client.set_awareness(&state);
-                                    flush_binary_client(&mut client, &mut sink).await;
-                                }
-                                Some(WorkerCmd::Stop) | None => {
-                                    stop_requested = true;
-                                    break;
-                                }
-                                _ => {}
-                            }
-                        }
-                        inbound = stream.next() => {
-                            match inbound {
-                                Some(Ok(Message::Binary(bytes))) => {
-                                    if let Err(e) = client.receive(&bytes) {
-                                        if let Ok(mut g) = shared.lock() {
-                                            g.push_event(RemoteSyncEvent::DocError {
-                                                doc_id,
-                                                code: "protocol_error".into(),
-                                                message: e.to_string(),
-                                            });
-                                        }
-                                    } else {
-                                        if let Some(md) = pending_markdown.take() {
-                                            if !client.projection_only() {
-                                                if let Some(doc) = client.doc.as_mut() {
-                                                    let ops = apply_markdown_diff_to_doc(doc, &md);
-                                                    if !ops.is_empty() {
-                                                        let _ = client.push(ops);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        flush_binary_client(&mut client, &mut sink).await;
-                                        emit_sync_events(&mut client, &shared, doc_id, &mut sent_snapshot);
-                                    }
-                                }
-                                Some(Ok(Message::Ping(p))) => {
-                                    let _ = sink.send(Message::Pong(p)).await;
-                                }
-                                Some(Ok(Message::Close(cf))) => {
-                                    disconnected_reason = Some(
-                                        cf.map(|f| f.reason.to_string()).unwrap_or_else(|| "closed".into())
-                                    );
-                                    break;
-                                }
-                                Some(Err(e)) => {
-                                    disconnected_reason = Some(e.to_string());
-                                    break;
-                                }
-                                None => {
-                                    disconnected_reason = Some("eof".into());
-                                    break;
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-
-                client.close();
-                if let Ok(mut g) = shared.lock() {
-                    g.connected_channels.insert(channel.clone(), false);
-                }
-                emit_sync_events(&mut client, &shared, doc_id, &mut sent_snapshot);
-
-                if stop_requested {
-                    return;
-                }
-                if let Some(reason) = disconnected_reason {
-                    if let Ok(mut g) = shared.lock() {
-                        g.push_event(RemoteSyncEvent::Disconnected {
-                            channel: channel.clone(),
-                            reason,
-                        });
-                    }
-                }
+                let live = Some(RemoteSyncEvent::ChannelLive {
+                    channel: channel.clone(),
+                });
+                worker.announce(&channel, true, live);
+                let reason = worker.run(ws, &mut rx).await;
+                worker.session.close();
+                worker.publish();
+                reason
             }
-            Err(e) => {
-                if let Ok(mut g) = shared.lock() {
-                    g.connected_channels.insert(channel.clone(), false);
-                    g.push_event(RemoteSyncEvent::Disconnected {
-                        channel: channel.clone(),
-                        reason: e.to_string(),
-                    });
-                }
-            }
-        }
-
+            Err(e) => e.to_string(),
+        };
         attempt += 1;
-        if let Ok(mut g) = shared.lock() {
-            g.push_event(RemoteSyncEvent::Reconnecting {
-                channel: channel.clone(),
-                attempt,
-                backoff_ms,
-            });
+        if worker.finished() || (worker.draining && attempt > DRAIN_ATTEMPTS) {
+            return;
         }
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {}
-            cmd = rx.recv() => {
-                if matches!(cmd, Some(WorkerCmd::Stop) | None) {
-                    return;
-                }
-            }
-        }
-        backoff_ms = (backoff_ms * 2).min(30_000);
-    }
-}
+        let lost = RemoteSyncEvent::Disconnected {
+            channel: channel.clone(),
+            reason,
+        };
+        worker.announce(&channel, false, Some(lost));
+        let retry = RemoteSyncEvent::Reconnecting {
+            channel: channel.clone(),
+            attempt,
+            backoff_ms,
+        };
+        worker.announce(&channel, false, Some(retry));
 
-async fn flush_binary_client<S>(client: &mut SyncClient, sink: &mut S)
-where
-    S: SinkExt<Message> + Unpin,
-{
-    for frame in client.take_outgoing() {
-        if sink.send(Message::Binary(frame.into())).await.is_err() {
-            break;
-        }
-    }
-}
-
-fn emit_sync_events(
-    client: &mut SyncClient,
-    shared: &Arc<Mutex<SharedState>>,
-    doc_id: u64,
-    sent_snapshot: &mut bool,
-) {
-    let evs = client.take_events();
-    if evs.is_empty() {
-        return;
-    }
-    let mut out = Vec::new();
-    for ev in evs {
-        match ev {
-            SyncEvent::BeforeRemote => {}
-            SyncEvent::Change { remote } => {
-                let md = client
-                    .doc
-                    .as_mut()
-                    .map(doc_to_markdown)
-                    .unwrap_or_default();
-                let seq = client.last_seq;
-                if !*sent_snapshot && remote {
-                    *sent_snapshot = true;
-                    let mode_str = match client.sync_mode() {
-                        Some(openlark_collab::SyncMode::View) => "view",
-                        _ => "edit",
+        // Edits made while waiting are merged into the local replica right away.
+        let wake = tokio::time::sleep(Duration::from_millis(backoff_ms));
+        tokio::pin!(wake);
+        loop {
+            tokio::select! {
+                _ = &mut wake => break,
+                cmd = rx.recv(), if !worker.draining => {
+                    worker.handle(cmd);
+                    if worker.finished() {
+                        return;
                     }
-                    .to_string();
-                    out.push(RemoteSyncEvent::DocConnected {
-                        doc_id,
-                        client_id: client.client_id,
-                        head_seq: seq,
-                        mode: mode_str,
-                    });
-                    out.push(RemoteSyncEvent::DocSnapshot {
-                        doc_id,
-                        markdown: md,
-                        revision: seq,
-                        seq,
-                    });
-                } else {
-                    out.push(RemoteSyncEvent::DocUpdated {
-                        doc_id,
-                        remote,
-                        markdown: md,
-                        seq,
-                    });
                 }
-            }
-            SyncEvent::Peers(peers) => {
-                let mapped: Vec<RemotePeer> = peers
-                    .into_iter()
-                    .map(|p| {
-                        let name = p
-                            .state
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("Peer")
-                            .to_string();
-                        let initials = p
-                            .state
-                            .get("initials")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                            .unwrap_or_else(|| name.chars().take(1).collect());
-                        let color_hex = p
-                            .state
-                            .get("colorHex")
-                            .or_else(|| p.state.get("color"))
-                            .and_then(Value::as_str)
-                            .unwrap_or("#1456F0")
-                            .to_string();
-                        RemotePeer {
-                            client_id: p.client_id,
-                            user_id: p.state.get("userId").and_then(Value::as_u64),
-                            name,
-                            initials,
-                            color_hex,
-                            cursor: p.state.get("cursor").cloned(),
-                            selection: p.state.get("selection").cloned(),
-                            state: p.state,
-                        }
-                    })
-                    .collect();
-                out.push(RemoteSyncEvent::DocPeers {
-                    doc_id,
-                    peers: mapped,
-                });
-            }
-            SyncEvent::Status(st) => {
-                let s = match st {
-                    SyncStatus::Connecting => "connecting",
-                    SyncStatus::Synced => "synced",
-                    SyncStatus::Syncing => "syncing",
-                    SyncStatus::Offline => "offline",
-                }
-                .to_string();
-                if let Ok(mut g) = shared.lock() {
-                    g.doc_status = s.clone();
-                }
-                out.push(RemoteSyncEvent::DocStatus {
-                    doc_id,
-                    status: s,
-                    caught_up: client.caught_up(),
-                });
-            }
-            SyncEvent::CaughtUp(cu) => {
-                if let Ok(mut g) = shared.lock() {
-                    g.caught_up = cu;
-                }
-                let s = match client.status() {
-                    SyncStatus::Connecting => "connecting",
-                    SyncStatus::Synced => "synced",
-                    SyncStatus::Syncing => "syncing",
-                    SyncStatus::Offline => "offline",
-                }
-                .to_string();
-                out.push(RemoteSyncEvent::DocStatus {
-                    doc_id,
-                    status: s,
-                    caught_up: cu,
-                });
-            }
-            SyncEvent::Blocked(reason) => {
-                out.push(RemoteSyncEvent::DocBlocked { doc_id, reason });
-            }
-            SyncEvent::Error { code, message } => {
-                out.push(RemoteSyncEvent::DocError {
-                    doc_id,
-                    code,
-                    message,
-                });
             }
         }
-    }
-    if let Ok(mut g) = shared.lock() {
-        for e in out {
-            g.push_event(e);
-        }
+        backoff_ms = next_backoff(backoff_ms);
     }
 }
 
@@ -950,210 +612,104 @@ async fn run_json_worker(
     config: SyncHandleConfig,
     shared: Arc<Mutex<SharedState>>,
     channel: String,
-    kind: WorkerKind,
+    kind: ChannelKind,
     mut rx: mpsc::UnboundedReceiver<WorkerCmd>,
 ) {
-    let path = match &kind {
-        WorkerKind::JsonSheet(id) => format!("/api/sheets/{id}/ws"),
-        WorkerKind::JsonSlides(id) => format!("/api/slides/{id}/ws"),
-        WorkerKind::JsonBase(id) => format!("/api/bases/{id}/sync"),
-        WorkerKind::JsonRoom(room) => format!("/api/sync/{room}"),
-        WorkerKind::BinaryDoc(_) => return,
-    };
-    let url = to_ws_url(&config.base_url, &path);
+    let url = to_ws_url(&config.base_url, &kind.path());
     let mut backoff_ms = 500u64;
     let mut attempt = 0u32;
+    let mut outbox = JsonOutbox::default();
 
     loop {
-        let req = match build_ws_request(
+        let Ok(req) = build_ws_request(
             &url,
             config.bearer_token.as_deref(),
             config.session_cookie.as_deref(),
-        ) {
-            Ok(r) => r,
-            Err(_) => return,
+        ) else {
+            return;
         };
 
-        match connect_async(req).await {
+        let reason: String = match connect_async(req).await {
             Ok((ws_stream, _)) => {
                 backoff_ms = 500;
                 attempt = 0;
-                if let Ok(mut g) = shared.lock() {
-                    g.connected_channels.insert(channel.clone(), true);
-                }
+                let live = Some(RemoteSyncEvent::ChannelLive {
+                    channel: channel.clone(),
+                });
+                announce(&shared, &channel, true, live);
                 let (mut sink, mut stream) = ws_stream.split();
-                let mut stop_requested = false;
-                let mut reason = None;
+                let queued: Vec<String> = outbox.drain().collect();
+                for txt in queued {
+                    if sink.send(Message::Text(txt.clone().into())).await.is_err() {
+                        outbox.push(txt);
+                    }
+                }
 
                 loop {
                     tokio::select! {
-                        cmd = rx.recv() => {
-                            match cmd {
-                                #[allow(clippy::collapsible_match)]
-                                Some(WorkerCmd::JsonText(txt)) => {
-                                    if sink.send(Message::Text(txt.into())).await.is_err() {
-                                        reason = Some("send_failed".into());
-                                        break;
+                        cmd = rx.recv() => match cmd {
+                            Some(WorkerCmd::JsonText(txt)) => {
+                                if sink.send(Message::Text(txt.clone().into())).await.is_err() {
+                                    outbox.push(txt);
+                                    break "send_failed".into();
+                                }
+                            }
+                            Some(WorkerCmd::Stop) | None => {
+                                announce(&shared, &channel, false, None);
+                                return;
+                            }
+                            Some(_) => {}
+                        },
+                        inbound = stream.next() => match inbound {
+                            Some(Ok(Message::Text(txt))) => {
+                                if let Some(ev) = serde_json::from_str::<Value>(&txt)
+                                    .ok()
+                                    .and_then(|val| map_json_event(&kind, val))
+                                {
+                                    if let Ok(mut g) = shared.lock() {
+                                        g.push_event(ev);
                                     }
                                 }
-                                Some(WorkerCmd::Stop) | None => {
-                                    stop_requested = true;
-                                    break;
-                                }
-                                _ => {}
                             }
-                        }
-                        inbound = stream.next() => {
-                            match inbound {
-                                Some(Ok(Message::Text(txt))) => {
-                                    if let Ok(val) = serde_json::from_str::<Value>(&txt) {
-                                        let ev = map_json_event(&kind, val);
-                                        if let Ok(mut g) = shared.lock() {
-                                            g.push_event(ev);
-                                        }
-                                    }
-                                }
-                                Some(Ok(Message::Ping(p))) => {
-                                    let _ = sink.send(Message::Pong(p)).await;
-                                }
-                                Some(Ok(Message::Close(_))) => {
-                                    reason = Some("closed".into());
-                                    break;
-                                }
-                                Some(Err(e)) => {
-                                    reason = Some(e.to_string());
-                                    break;
-                                }
-                                None => {
-                                    reason = Some("eof".into());
-                                    break;
-                                }
-                                _ => {}
+                            Some(Ok(Message::Ping(p))) => {
+                                let _ = sink.send(Message::Pong(p)).await;
                             }
+                            Some(Ok(Message::Close(_))) => break "closed".into(),
+                            Some(Ok(_)) => {}
+                            Some(Err(e)) => break e.to_string(),
+                            None => break "eof".into(),
                         }
                     }
                 }
-
-                if let Ok(mut g) = shared.lock() {
-                    g.connected_channels.insert(channel.clone(), false);
-                }
-                if stop_requested {
-                    return;
-                }
-                if let Some(r) = reason {
-                    if let Ok(mut g) = shared.lock() {
-                        g.push_event(RemoteSyncEvent::Disconnected {
-                            channel: channel.clone(),
-                            reason: r,
-                        });
-                    }
-                }
             }
-            Err(e) => {
-                if let Ok(mut g) = shared.lock() {
-                    g.connected_channels.insert(channel.clone(), false);
-                    g.push_event(RemoteSyncEvent::Disconnected {
-                        channel: channel.clone(),
-                        reason: e.to_string(),
-                    });
-                }
-            }
-        }
-
+            Err(e) => e.to_string(),
+        };
         attempt += 1;
-        if let Ok(mut g) = shared.lock() {
-            g.push_event(RemoteSyncEvent::Reconnecting {
-                channel: channel.clone(),
-                attempt,
-                backoff_ms,
-            });
-        }
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {}
-            cmd = rx.recv() => {
-                if matches!(cmd, Some(WorkerCmd::Stop) | None) {
-                    return;
-                }
-            }
-        }
-        backoff_ms = (backoff_ms * 2).min(30_000);
-    }
-}
+        let lost = RemoteSyncEvent::Disconnected {
+            channel: channel.clone(),
+            reason,
+        };
+        announce(&shared, &channel, false, Some(lost));
+        let retry = RemoteSyncEvent::Reconnecting {
+            channel: channel.clone(),
+            attempt,
+            backoff_ms,
+        };
+        announce(&shared, &channel, false, Some(retry));
 
-fn map_json_event(kind: &WorkerKind, val: Value) -> RemoteSyncEvent {
-    let msg_type = val.get("type").and_then(Value::as_str).unwrap_or("");
-    match kind {
-        WorkerKind::JsonSheet(doc_id) => match msg_type {
-            "cursor" => {
-                let sheet_id = val.get("sheetId").and_then(Value::as_u64).unwrap_or(1);
-                let a1 = val
-                    .get("a1")
-                    .and_then(Value::as_str)
-                    .unwrap_or("A1")
-                    .to_string();
-                let peer = val
-                    .get("peer")
-                    .cloned()
-                    .and_then(|p| serde_json::from_value(p).ok())
-                    .unwrap_or_default();
-                RemoteSyncEvent::SheetCursor {
-                    doc_id: *doc_id,
-                    sheet_id,
-                    peer,
-                    a1,
+        let wake = tokio::time::sleep(Duration::from_millis(backoff_ms));
+        tokio::pin!(wake);
+        loop {
+            tokio::select! {
+                _ = &mut wake => break,
+                cmd = rx.recv() => match cmd {
+                    Some(WorkerCmd::JsonText(txt)) => outbox.push(txt),
+                    Some(WorkerCmd::Stop) | None => return,
+                    Some(_) => {}
                 }
             }
-            _ => {
-                let sheet_id = val.get("sheetId").and_then(Value::as_u64).unwrap_or(1);
-                let cells: Vec<CellDelta> = val
-                    .get("cells")
-                    .cloned()
-                    .and_then(|c| serde_json::from_value(c).ok())
-                    .unwrap_or_default();
-                RemoteSyncEvent::SheetCellsPatched {
-                    doc_id: *doc_id,
-                    sheet_id,
-                    cells,
-                }
-            }
-        },
-        WorkerKind::JsonSlides(doc_id) => match msg_type {
-            "presenter" => RemoteSyncEvent::SlidesPresenter {
-                doc_id: *doc_id,
-                slide_index: val.get("slideIndex").and_then(Value::as_u64).unwrap_or(0) as usize,
-                presenting: val
-                    .get("presenting")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                presenter: val
-                    .get("presenter")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-            },
-            _ => RemoteSyncEvent::SlidesCursor {
-                doc_id: *doc_id,
-                slide_index: val.get("slideIndex").and_then(Value::as_u64).unwrap_or(0) as usize,
-                peer: val
-                    .get("peer")
-                    .cloned()
-                    .and_then(|p| serde_json::from_value(p).ok())
-                    .unwrap_or_default(),
-            },
-        },
-        WorkerKind::JsonBase(doc_id) => RemoteSyncEvent::BaseChanged {
-            doc_id: *doc_id,
-            table_id: val.get("tableId").and_then(Value::as_u64),
-            payload: val,
-        },
-        WorkerKind::JsonRoom(room) => RemoteSyncEvent::RoomMessage {
-            room: room.clone(),
-            payload: val,
-        },
-        WorkerKind::BinaryDoc(doc_id) => RemoteSyncEvent::RoomMessage {
-            room: format!("doc:{doc_id}"),
-            payload: val,
-        },
+        }
+        backoff_ms = next_backoff(backoff_ms);
     }
 }
 
@@ -1162,7 +718,7 @@ mod tests {
     use super::*;
     use openlark_collab::{
         decode_client_msg, encode_ops, encode_server_msg, ClientMessage, ServerMessage,
-        SnapshotPayload, SyncMode,
+        Doc, SnapshotPayload, SyncMode,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::net::TcpListener;

@@ -3,6 +3,7 @@
 //! for the multi-platform OpenLark suite.
 
 pub mod ai_stream;
+pub mod collab_doc;
 pub mod collab_hub;
 pub mod db;
 pub mod designs;

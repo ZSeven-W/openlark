@@ -117,11 +117,10 @@ impl AppState {
     }
 
     pub async fn persist(&self) {
-        let snap = {
-            let guard = self.inner.read().await;
-            guard.snapshot.clone()
-        };
-        let _ = self.db.persist_full_snapshot_internal(&snap, None);
+        // Written under the read lock: otherwise an older copy could reach the
+        // database after a newer one.
+        let guard = self.inner.read().await;
+        let _ = self.db.persist_full_snapshot_internal(&guard.snapshot, None);
     }
 
     pub fn reload_from_db_blocking(&self) -> Result<(), String> {

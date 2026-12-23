@@ -2,6 +2,7 @@
 //! workspace search/RAG augmentation, and Built-in AI Harness configuration & generation.
 
 use std::collections::HashSet;
+use std::convert::Infallible;
 
 use axum::{
     body::Bytes,
@@ -13,7 +14,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use openlark_core::model::{AiCitation, DocMeta, User};
+use openlark_core::model::{AiCitation, DocContent, DocMeta, User};
 use openlark_core::openpencil::{
     create_starter_op_doc, export_op_code, extract_design_refs_from_markdown,
     extract_op_text_index, format_openpencil_markdown_block, generate_op_design_offline,
@@ -24,6 +25,7 @@ use openlark_core::openpencil::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::collab_doc::EditError;
 use crate::db::StoredHarnessConfig;
 use crate::routes::{client_ip_public, record_audit_public, require_auth_public};
 use crate::security::{check_dlp, seal_secret, unseal_secret};
@@ -971,27 +973,12 @@ pub async fn embed_openpencil_in_doc(
     };
 
     if append_to_doc {
-        let updated_md = {
-            let mut guard = state.inner.write().await;
-            let Some(c) = guard.snapshot.doc_contents.iter_mut().find(|c| c.doc_id == doc_id) else {
-                return err_resp(StatusCode::NOT_FOUND, "doc content not found");
-            };
-            if !c.markdown.is_empty() && !c.markdown.ends_with('\n') {
-                c.markdown.push('\n');
-            }
-            if !c.markdown.is_empty() {
-                c.markdown.push('\n');
-            }
-            c.markdown.push_str(&markdown_block);
-            c.markdown.push('\n');
-            c.revision += 1;
-            c.markdown.clone()
-        };
-        state.persist().await;
-        let _ = state
-            .collab_hub
-            .sync_doc_from_markdown(doc_id, &updated_md, &state.db)
-            .await;
+        let edited = append_doc_block(&state, doc_id, ctx.user.id, &markdown_block).await;
+        match edited {
+            Ok(_) => {}
+            Err(EditError::Failed(e)) => return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e),
+            Err(_) => return err_resp(StatusCode::NOT_FOUND, "doc content not found"),
+        }
     }
 
     Json(DesignEmbedResponse {
@@ -1056,6 +1043,26 @@ pub async fn get_design_backlinks(
 }
 
 /// Syncs `design_doc_refs` whenever a Cloud Doc's Markdown content is saved.
+/// Adds a Markdown block at the end of a document.
+pub(crate) async fn append_doc_block(
+    state: &AppState,
+    doc_id: u64,
+    author_id: u64,
+    block: &str,
+) -> Result<DocContent, EditError<Infallible>> {
+    state
+        .collab_hub
+        .edit_doc_markdown(doc_id, author_id, &state.db, &state.inner, |c| {
+            let gap = match c.markdown.as_str() {
+                "" => "",
+                md if md.ends_with('\n') => "\n",
+                _ => "\n\n",
+            };
+            Ok(format!("{}{gap}{block}\n", c.markdown))
+        })
+        .await
+}
+
 pub fn sync_doc_markdown_design_refs(state: &AppState, doc_id: u64, markdown: &str) {
     let refs = extract_design_refs_from_markdown(markdown);
     let _ = state.db.sync_doc_design_refs(doc_id, &refs);

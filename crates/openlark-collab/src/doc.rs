@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::encoding::{Reader, Writer, MAGIC};
 use crate::error::CollabError;
-use crate::fracindex::{is_valid_key, key_between};
+use crate::fracindex::{is_valid_key, mint_key};
 use crate::id::{cmp_id, id_key, parse_key, Anchor, OpId, Side, END_ANCHOR, MAX_SAFE_INT, ROOT};
 use crate::ops::Op;
 
@@ -63,7 +63,10 @@ struct Block {
     nodes: Vec<CharNode>,
     chars: HashMap<OpId, usize>,
     marks: Vec<MarkRec>,
+    /// Cached traversal of all characters, tombstones included.
     order: Option<Vec<usize>>,
+    /// `order` was read since it was last patched.
+    order_used: bool,
 }
 
 impl Block {
@@ -91,6 +94,7 @@ impl Block {
             chars,
             marks: Vec::new(),
             order: None,
+            order_used: false,
         }
     }
 
@@ -124,7 +128,61 @@ impl Block {
         }
     }
 
+    /// Adds a freshly linked run (each character the right child of the previous one)
+    /// to the cached order, which costs far less than traversing a long block again.
+    /// If nobody read the order since the last run, it is dropped instead: during a
+    /// bulk load one traversal at the end is cheaper than patching for every op.
+    fn patch_order(&mut self, run: std::ops::Range<usize>) {
+        let Some(mut order) = self.order.take().filter(|_| self.order_used) else {
+            return;
+        };
+        self.order_used = false;
+        let nodes = &self.nodes;
+        let first = &nodes[run.start];
+        let Some(parent) = first.parent else {
+            return;
+        };
+        let siblings = if first.side == 0 {
+            &nodes[parent].left
+        } else {
+            &nodes[parent].right
+        };
+        let Some(i) = siblings.iter().position(|&n| n == run.start) else {
+            return;
+        };
+        let position = |node: usize| order.iter().position(|&n| n == node);
+        let at = if let Some(&sibling) = siblings.get(i + 1) {
+            let mut next = sibling;
+            while let Some(&n) = nodes[next].left.first() {
+                next = n;
+            }
+            position(next)
+        } else if first.side == 0 {
+            position(parent)
+        } else {
+            let mut prev = parent;
+            if i > 0 {
+                prev = siblings[i - 1];
+                while let Some(&n) = nodes[prev].right.last() {
+                    prev = n;
+                }
+            }
+            if prev == 0 {
+                // The root itself is not listed; without left children it precedes
+                // everything.
+                nodes[0].left.is_empty().then_some(0)
+            } else {
+                position(prev).map(|p| p + 1)
+            }
+        };
+        if let Some(at) = at {
+            order.splice(at..at, run);
+            self.order = Some(order);
+        }
+    }
+
     fn full_order(&mut self) -> &[usize] {
+        self.order_used = true;
         if self.order.is_none() {
             let mut out = Vec::with_capacity(self.chars.len().saturating_sub(1));
             // Iterative in-order traversal: left children, node, right children.
@@ -156,8 +214,10 @@ impl Block {
     }
 
     fn visible_indices(&mut self) -> Vec<usize> {
-        let ord = self.full_order_owned();
-        ord.into_iter()
+        self.full_order();
+        let ord = self.order.as_deref().unwrap_or_default();
+        ord.iter()
+            .copied()
             .filter(|&idx| !self.nodes[idx].deleted)
             .collect()
     }
@@ -599,6 +659,7 @@ impl Doc {
                 };
                 let mut parent_idx = mut_parent_idx;
                 let mut cur_side = *side;
+                let run_start = b.nodes.len();
                 for (i, ch) in text.chars().enumerate() {
                     let char_id = OpId {
                         client: id.client,
@@ -619,7 +680,9 @@ impl Doc {
                     parent_idx = new_idx;
                     cur_side = 1;
                 }
-                b.order = None;
+                if b.nodes.len() > run_start {
+                    b.patch_order(run_start..b.nodes.len());
+                }
             }
             Op::TDel {
                 block, target, len, ..
@@ -633,10 +696,10 @@ impl Doc {
                         clock: target.clock + i,
                     };
                     if let Some(&idx) = b.chars.get(&cid) {
+                        // `order` includes tombstones, so it stays valid.
                         b.nodes[idx].deleted = true;
                     }
                 }
-                b.order = None;
             }
             Op::Mark {
                 id,
@@ -661,7 +724,12 @@ impl Doc {
                 });
             }
             Op::TTable { block, payload, .. } => {
-                self.tables.entry(*block).or_default().push(payload.clone());
+                // The state blob does not record op IDs, so a resend after a reload
+                // is only recognizable by content (payloads embed their own IDs).
+                let list = self.tables.entry(*block).or_default();
+                if !list.contains(payload) {
+                    list.push(payload.clone());
+                }
             }
         }
     }
@@ -747,36 +815,43 @@ impl Doc {
             .unwrap_or_default()
     }
 
-    fn child_positions(&self, parent: OpId) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .blocks
-            .values()
-            .filter(|b| b.id != ROOT && !b.deleted && b.loc.value.0 == parent)
-            .map(|b| b.loc.value.1.clone())
-            .collect();
-        out.sort();
-        out
-    }
-
+    /// Mints a position for a block inserted at `index` among `parent`'s visible
+    /// children. `index` counts what [`Doc::children_of`] returns.
     fn pos_at(&self, parent: OpId, index: usize) -> Result<String, CollabError> {
+        let owned = |b: &Block| b.id.client == self.client;
         if index == usize::MAX {
-            let max_pos = self
+            let last = self
                 .blocks
                 .values()
                 .filter(|b| b.id != ROOT && !b.deleted && b.loc.value.0 == parent)
-                .map(|b| b.loc.value.1.as_str())
-                .max()
-                .unwrap_or("");
-            return key_between(max_pos, "");
+                .max_by(|x, y| Self::cmp_siblings(x, y));
+            return match last {
+                Some(b) => mint_key(&b.loc.value.1, "", self.client, owned(b)),
+                None => mint_key("", "", self.client, false),
+            };
         }
-        let ps = self.child_positions(parent);
-        let i = index.min(ps.len());
-        let lo = if i > 0 { ps[i - 1].as_str() } else { "" };
-        let mut hi = if i < ps.len() { ps[i].as_str() } else { "" };
-        if !lo.is_empty() && !hi.is_empty() && lo >= hi {
-            hi = "";
-        }
-        key_between(lo, hi)
+        let map = self.build_children_map();
+        let kids = map.get(&parent).map(Vec::as_slice).unwrap_or_default();
+        let i = index.min(kids.len());
+        let lo = i.checked_sub(1).map(|p| kids[p]);
+        let lo_pos = lo.map_or("", |b| b.loc.value.1.as_str());
+        // Siblings can share a position in older documents. Nothing sorts between
+        // two equal keys, so land right after the whole tie.
+        let hi_pos = kids[i..]
+            .iter()
+            .map(|b| b.loc.value.1.as_str())
+            .find(|&p| p > lo_pos)
+            .unwrap_or("");
+        mint_key(lo_pos, hi_pos, self.client, lo.is_some_and(owned))
+    }
+
+    /// Document order of siblings: position first, block ID as the tie breaker.
+    fn cmp_siblings(x: &Block, y: &Block) -> std::cmp::Ordering {
+        x.loc
+            .value
+            .1
+            .cmp(&y.loc.value.1)
+            .then_with(|| cmp_id(x.id, y.id))
     }
 
     /// Creates a new block under `parent` at `index` (use `usize::MAX` to append).
@@ -805,6 +880,59 @@ impl Doc {
     ) -> Result<Op, CollabError> {
         self.live_block(block)?;
         let pos = self.pos_at(parent, index)?;
+        let id = self.next(self.client, 1)?;
+        self.commit(Op::BMove {
+            id,
+            block,
+            parent,
+            pos,
+        })
+    }
+
+    /// Position between sibling `after` and the first of `before` that sorts behind it.
+    fn pos_between(&self, after: Option<OpId>, before: &[OpId]) -> Result<String, CollabError> {
+        let lo = after.map(|id| self.live_block(id)).transpose()?;
+        let lo_pos = lo.map_or("", |b| b.loc.value.1.as_str());
+        let hi_pos = before
+            .iter()
+            .filter_map(|id| self.blocks.get(id))
+            .map(|b| b.loc.value.1.as_str())
+            .find(|&p| p > lo_pos)
+            .unwrap_or("");
+        let own_run = lo.is_some_and(|b| b.id.client == self.client);
+        mint_key(lo_pos, hi_pos, self.client, own_run)
+    }
+
+    /// Like [`Doc::create_block`] for callers that already know the siblings around
+    /// the target slot, which avoids rebuilding the sibling order for every block.
+    /// `before` lists the siblings that follow the slot, nearest first.
+    pub fn create_block_between(
+        &mut self,
+        block_type: &str,
+        parent: OpId,
+        after: Option<OpId>,
+        before: &[OpId],
+    ) -> Result<Op, CollabError> {
+        let pos = self.pos_between(after, before)?;
+        let id = self.next(self.client, 1)?;
+        self.commit(Op::BCreate {
+            id,
+            parent,
+            pos,
+            block_type: block_type.to_owned(),
+        })
+    }
+
+    /// Counterpart of [`Doc::create_block_between`] for an existing block.
+    pub fn move_block_between(
+        &mut self,
+        block: OpId,
+        parent: OpId,
+        after: Option<OpId>,
+        before: &[OpId],
+    ) -> Result<Op, CollabError> {
+        self.live_block(block)?;
+        let pos = self.pos_between(after, before)?;
         let id = self.next(self.client, 1)?;
         self.commit(Op::BMove {
             id,
@@ -846,20 +974,22 @@ impl Doc {
         }
         let (parent, side) = {
             let b = self.live_block_mut(block)?;
-            let vis = b.visible_indices();
-            if index > vis.len() {
-                return Err(CollabError::IndexOutOfRange);
+            b.full_order();
+            let ord = b.order.as_deref().unwrap_or_default();
+            // Position behind the visible character in front of the insertion.
+            let mut li_next = 0;
+            let mut left = index;
+            while left > 0 {
+                let Some(&idx) = ord.get(li_next) else {
+                    return Err(CollabError::IndexOutOfRange);
+                };
+                left -= usize::from(!b.nodes[idx].deleted);
+                li_next += 1;
             }
-            let l_idx = if index > 0 { vis[index - 1] } else { 0 };
+            let l_idx = if li_next > 0 { ord[li_next - 1] } else { 0 };
             if b.nodes[l_idx].right.is_empty() {
                 (b.nodes[l_idx].id, 1u8)
             } else {
-                let ord = b.full_order();
-                let li_next = if l_idx == 0 {
-                    0
-                } else {
-                    ord.iter().position(|&x| x == l_idx).unwrap() + 1
-                };
                 let r_idx = ord[li_next];
                 (b.nodes[r_idx].id, 0u8)
             }
@@ -981,6 +1111,25 @@ impl Doc {
         let b = self.live_block_mut(block)?;
         let vis = b.visible_indices();
         Ok(vis.into_iter().map(|idx| b.nodes[idx].id).collect())
+    }
+
+    /// Visible index in front of each character of `chars`, tombstones included.
+    /// `None` when any of them is not part of the block anymore.
+    pub fn visible_offsets(
+        &mut self,
+        block: OpId,
+        chars: &[OpId],
+    ) -> Result<Option<Vec<usize>>, CollabError> {
+        let b = self.live_block_mut(block)?;
+        let order = b.full_order_owned();
+        let mut offsets = HashMap::with_capacity(order.len());
+        let mut visible = 0usize;
+        for idx in order {
+            let node = &b.nodes[idx];
+            offsets.insert(node.id, visible);
+            visible += usize::from(!node.deleted);
+        }
+        Ok(chars.iter().map(|c| offsets.get(c).copied()).collect())
     }
 
     /// Per-character text and active marks for `block`.
@@ -1414,13 +1563,7 @@ impl Doc {
             }
         }
         for arr in kids.values_mut() {
-            arr.sort_by(|x, y| {
-                x.loc
-                    .value
-                    .1
-                    .cmp(&y.loc.value.1)
-                    .then_with(|| cmp_id(x.id, y.id))
-            });
+            arr.sort_by(|x, y| Self::cmp_siblings(x, y));
         }
         kids
     }

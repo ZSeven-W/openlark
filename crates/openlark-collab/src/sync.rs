@@ -213,6 +213,13 @@ impl SyncClient {
         out
     }
 
+    /// Local operations the server has not placed in its history yet. Remote
+    /// operations arriving now were ordered before every one of these.
+    pub fn unsequenced_ops(&self) -> impl Iterator<Item = &Op> {
+        let sent = if self.awaiting_fence { 0 } else { self.inflight.len() };
+        self.inflight[..sent].iter().flatten().chain(&self.queued)
+    }
+
     fn send_msg(&mut self, msg: &ClientMessage) -> Result<(), CollabError> {
         if self.connected {
             self.outgoing.push(encode_client_msg(msg)?);
@@ -389,6 +396,8 @@ impl SyncClient {
     /// Marks the transport closed while retaining unacknowledged ops for reconnection.
     pub fn close(&mut self) {
         self.connected = false;
+        // Frames for the old transport; their operations go back to the queue below.
+        self.outgoing.clear();
         self.welcome_head = None;
         self.refresh_caught_up();
         let mut combined: Vec<Op> = self.inflight.drain(..).flatten().collect();

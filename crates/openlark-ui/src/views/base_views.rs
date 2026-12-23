@@ -822,8 +822,8 @@ impl OpenLarkAppView {
 
     pub fn base_add_record_on_date(&mut self, due_date: &str, cx: &mut Context<Self>) -> Option<u64> {
         self.push_base_undo();
+        let new_id = self.new_record_id();
         let table = self.active_base_table_mut()?;
-        let new_id = table.records.iter().map(|r| r.id).max().unwrap_or(0) + 1;
         table.records.push(BaseRecord {
             id: new_id,
             title: format!("日程事项 ({due_date})"),
@@ -837,6 +837,7 @@ impl OpenLarkAppView {
             module_tag: "Calendar".to_string(),
         });
         table.revision += 1;
+        let new_id = self.share_new_base_record(new_id);
         self.base_extras.inspected_record_id = Some(new_id);
         self.push_toast(&format!("已在 {due_date} 新增记录"), ToastKind::Success, cx);
         Some(new_id)
@@ -894,6 +895,7 @@ impl OpenLarkAppView {
         self.push_base_undo();
         let cal_year = self.base_extras.calendar_year;
         let cal_month = self.base_extras.calendar_month;
+        let new_id = self.new_record_id();
         let table = self.active_base_table_mut()?;
         let parent_title = table
             .records
@@ -901,7 +903,6 @@ impl OpenLarkAppView {
             .find(|r| r.id == parent_id)
             .map(|r| r.title.clone())
             .unwrap_or_else(|| format!("#{parent_id}"));
-        let new_id = table.records.iter().map(|r| r.id).max().unwrap_or(0) + 1;
         let child_title = title
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -920,6 +921,7 @@ impl OpenLarkAppView {
             module_tag: "Subtask".to_string(),
         });
         table.revision += 1;
+        let new_id = self.share_new_base_record(new_id);
         self.base_extras.hierarchy_parents.insert(new_id, parent_id);
         self.base_extras.hierarchy_collapsed.remove(&parent_id);
         self.push_toast("已添加子级记录", ToastKind::Success, cx);
@@ -941,8 +943,8 @@ impl OpenLarkAppView {
             base_title
         };
         self.push_base_undo();
+        let new_id = self.new_record_id();
         let table = self.active_base_table_mut()?;
-        let new_id = table.records.iter().map(|r| r.id).max().unwrap_or(0) + 1;
         let done = form.draft_status == BaseStatus::Done;
         table.records.push(BaseRecord {
             id: new_id,
@@ -957,6 +959,7 @@ impl OpenLarkAppView {
             module_tag: form.draft_module_tag.clone(),
         });
         table.revision += 1;
+        let new_id = self.share_new_base_record(new_id);
         self.base_extras.form.submissions_count += 1;
         self.base_extras.form.last_submitted_record_id = Some(new_id);
         self.push_toast(

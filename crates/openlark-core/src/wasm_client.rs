@@ -11,6 +11,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 use web_sys::{Headers, Request, RequestCredentials, RequestInit, RequestMode, Response};
 
+use crate::grid_write::{GridState, GridWrite, GridWriteError};
 use crate::model::*;
 use crate::openpencil::{
     DesignAiGenerateRequest, DesignAiGenerateResponse, DesignCodeResponse, DesignEmbedResponse,
@@ -392,6 +393,55 @@ impl OpenLarkHttpClient {
             .await
     }
 
+    pub async fn get_sheet(&self, doc_id: u64) -> WasmClientResult<SheetWorkbook> {
+        self.get_json(&format!("/api/sheets/{doc_id}")).await
+    }
+
+    pub async fn create_worksheet(
+        &self,
+        doc_id: u64,
+        title: &str,
+    ) -> WasmClientResult<SheetWorkbook> {
+        self.post_json(
+            &format!("/api/sheets/{doc_id}/worksheets"),
+            &serde_json::json!({ "title": title }),
+        )
+        .await
+    }
+
+    pub async fn get_base(&self, doc_id: u64) -> WasmClientResult<BaseTable> {
+        self.get_json(&format!("/api/bases/{doc_id}")).await
+    }
+
+    pub async fn send_grid_write(&self, write: &GridWrite) -> Result<GridState, GridWriteError> {
+        match write {
+            GridWrite::Cells { doc_id, req } => {
+                self.patch_sheet_cells(*doc_id, req).await.map(GridState::Sheet)
+            }
+            GridWrite::AddWorksheet { doc_id, title, .. } => {
+                self.create_worksheet(*doc_id, title).await.map(GridState::Sheet)
+            }
+            GridWrite::AddRecord { doc_id, req, .. } => {
+                self.create_base_record(*doc_id, req).await.map(GridState::Base)
+            }
+            GridWrite::PatchRecord {
+                doc_id,
+                record_id,
+                req,
+            } => self.patch_base_record(*doc_id, *record_id, req).await.map(GridState::Base),
+            GridWrite::DeleteRecord { doc_id, record_id } => {
+                self.delete_base_record(*doc_id, *record_id).await.map(GridState::Base)
+            }
+        }
+        .map_err(|e| {
+            let status = match &e {
+                WasmClientError::Api { status, .. } => Some(*status),
+                _ => None,
+            };
+            GridWriteError::new(status, e.to_string())
+        })
+    }
+
     pub async fn patch_sheet_cells(
         &self,
         doc_id: u64,
@@ -771,6 +821,10 @@ pub enum WasmHttpEvent {
         doc_id: u64,
         comment: DocComment,
     },
+    GridWriteDone {
+        write: GridWrite,
+        result: Result<GridState, GridWriteError>,
+    },
     SheetUpdated(SheetWorkbook),
     BaseUpdated(BaseTable),
     SlidesUpdated(SlideDeck),
@@ -1022,57 +1076,22 @@ impl WasmHttpBridge {
         });
     }
 
-    pub fn patch_sheet_cells(&self, doc_id: u64, req: SheetCellsPatchRequest) {
+    /// Answers with [`WasmHttpEvent::GridWriteDone`].
+    pub fn send_grid_write(&self, write: GridWrite) {
         let client = self.client.clone();
         self.spawn_task(async move {
-            match client.patch_sheet_cells(doc_id, &req).await {
+            let result = client.send_grid_write(&write).await;
+            Some(WasmHttpEvent::GridWriteDone { write, result })
+        });
+    }
+
+    pub fn refresh_sheet(&self, doc_id: u64) {
+        let client = self.client.clone();
+        self.spawn_task(async move {
+            match client.get_sheet(doc_id).await {
                 Ok(wb) => Some(WasmHttpEvent::SheetUpdated(wb)),
                 Err(e) => Some(WasmHttpEvent::RequestFailed {
-                    op: format!("patch_sheet:{doc_id}"),
-                    error: e.to_string(),
-                }),
-            }
-        });
-    }
-
-    pub fn patch_base_record(
-        &self,
-        doc_id: u64,
-        record_id: u64,
-        req: PatchBaseRecordRequest,
-    ) {
-        let client = self.client.clone();
-        self.spawn_task(async move {
-            match client.patch_base_record(doc_id, record_id, &req).await {
-                Ok(table) => Some(WasmHttpEvent::BaseUpdated(table)),
-                Err(e) => Some(WasmHttpEvent::RequestFailed {
-                    op: format!("patch_base:{doc_id}/{record_id}"),
-                    error: e.to_string(),
-                }),
-            }
-        });
-    }
-
-    pub fn create_base_record(&self, doc_id: u64, req: CreateBaseRecordRequest) {
-        let client = self.client.clone();
-        self.spawn_task(async move {
-            match client.create_base_record(doc_id, &req).await {
-                Ok(table) => Some(WasmHttpEvent::BaseUpdated(table)),
-                Err(e) => Some(WasmHttpEvent::RequestFailed {
-                    op: format!("create_base_record:{doc_id}"),
-                    error: e.to_string(),
-                }),
-            }
-        });
-    }
-
-    pub fn delete_base_record(&self, doc_id: u64, record_id: u64) {
-        let client = self.client.clone();
-        self.spawn_task(async move {
-            match client.delete_base_record(doc_id, record_id).await {
-                Ok(table) => Some(WasmHttpEvent::BaseUpdated(table)),
-                Err(e) => Some(WasmHttpEvent::RequestFailed {
-                    op: format!("delete_base_record:{doc_id}/{record_id}"),
+                    op: format!("refresh_sheet:{doc_id}"),
                     error: e.to_string(),
                 }),
             }
@@ -1082,12 +1101,8 @@ impl WasmHttpBridge {
     pub fn refresh_base(&self, doc_id: u64) {
         let client = self.client.clone();
         self.spawn_task(async move {
-            match client.bootstrap().await {
-                Ok(remote) => remote
-                    .bases
-                    .into_iter()
-                    .find(|b| b.doc_id == doc_id)
-                    .map(WasmHttpEvent::BaseUpdated),
+            match client.get_base(doc_id).await {
+                Ok(table) => Some(WasmHttpEvent::BaseUpdated(table)),
                 Err(e) => Some(WasmHttpEvent::RequestFailed {
                     op: format!("refresh_base:{doc_id}"),
                     error: e.to_string(),

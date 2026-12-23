@@ -1327,6 +1327,9 @@ impl OpenLarkAppView {
             return false;
         };
         self.active_doc_id = doc_id;
+        self.load_active_doc_blocks();
+        self.start_or_switch_sync();
+        self.push_doc_undo();
         let mut next_id = self.next_block_id.max(1);
         self.doc_blocks = parse_doc_to_blocks(&entry.markdown, None, &mut next_id);
         self.next_block_id = next_id;

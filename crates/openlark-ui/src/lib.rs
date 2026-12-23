@@ -4,6 +4,9 @@
 pub mod app_view;
 pub mod block_editor;
 pub mod caret_text;
+pub mod doc_collab;
+pub mod grid_collab;
+mod grid_outbox;
 pub mod i18n;
 pub mod icons;
 pub mod shell;

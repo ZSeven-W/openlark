@@ -1074,9 +1074,12 @@ pub enum RemoteSyncEvent {
         code: String,
         message: String,
     },
+    /// Without cells: something else about the workbook changed, reload it.
     SheetCellsPatched {
         doc_id: u64,
         sheet_id: u64,
+        /// Workbook revision that contains these values.
+        revision: u64,
         cells: Vec<CellDelta>,
     },
     SheetCursor {
@@ -1113,6 +1116,11 @@ pub enum RemoteSyncEvent {
         channel: String,
         attempt: u32,
         backoff_ms: u64,
+    },
+    /// Changes arrive on this channel from now on. Channels without replay (sheets,
+    /// slides, bases) do not repeat earlier ones, so their data should be reloaded.
+    ChannelLive {
+        channel: String,
     },
 }
 

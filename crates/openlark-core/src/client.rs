@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use thiserror::Error;
 
+use crate::grid_write::{GridState, GridWrite, GridWriteError};
 use crate::model::*;
 use crate::openpencil::{
     DesignAiGenerateRequest, DesignAiGenerateResponse, DesignCodeResponse, DesignEmbedResponse,
@@ -208,6 +209,36 @@ impl OpenLarkHttpClient {
         self.put_json(&format!("/api/docs/{doc_id}/content"), &Body { markdown })
     }
 
+    /// Saves an edit made to `base`, merged with whatever was stored since.
+    pub fn save_doc_edit(
+        &self,
+        doc_id: u64,
+        base: &str,
+        markdown: &str,
+    ) -> ClientResult<DocContent> {
+        let path = format!("/api/docs/{doc_id}");
+        for _ in 0..8 {
+            let current: DocContent = self.get_json(&format!("{path}/content"))?;
+            let theirs =
+                crate::doc_merge::with_callout(&current.markdown, current.callout.as_deref());
+            let merged = crate::doc_merge::merge_markdown(base, markdown, &theirs);
+            let saved = self.post_raw(
+                &format!("{path}/conditional-ops"),
+                &json!({ "expectedRevision": current.revision, "markdown": merged }),
+            );
+            match saved {
+                // Somebody saved in between: merge again.
+                Err(ClientError::Api { status: 409, .. }) => continue,
+                Err(e) => return Err(e),
+                Ok(_) => return self.get_json(&format!("{path}/content")),
+            }
+        }
+        Err(ClientError::Api {
+            status: 409,
+            body: "document keeps changing".into(),
+        })
+    }
+
     pub fn trash_doc(&self, doc_id: u64) -> ClientResult<DocMeta> {
         self.post_json(&format!("/api/docs/{doc_id}/trash"), &json!({}))
     }
@@ -224,6 +255,21 @@ impl OpenLarkHttpClient {
                 linked_doc_id: None,
             },
         )
+    }
+
+    pub fn get_sheet(&self, doc_id: u64) -> ClientResult<SheetWorkbook> {
+        self.get_json(&format!("/api/sheets/{doc_id}"))
+    }
+
+    pub fn create_worksheet(&self, doc_id: u64, title: &str) -> ClientResult<SheetWorkbook> {
+        self.post_json(
+            &format!("/api/sheets/{doc_id}/worksheets"),
+            &json!({ "title": title }),
+        )
+    }
+
+    pub fn get_base(&self, doc_id: u64) -> ClientResult<BaseTable> {
+        self.get_json(&format!("/api/bases/{doc_id}"))
     }
 
     pub fn patch_sheet_cells(
@@ -249,6 +295,35 @@ impl OpenLarkHttpClient {
         req: &PatchBaseRecordRequest,
     ) -> ClientResult<BaseTable> {
         self.patch_json(&format!("/api/bases/{doc_id}/records/{record_id}"), req)
+    }
+
+    pub fn send_grid_write(&self, write: &GridWrite) -> Result<GridState, GridWriteError> {
+        match write {
+            GridWrite::Cells { doc_id, req } => {
+                self.patch_sheet_cells(*doc_id, req).map(GridState::Sheet)
+            }
+            GridWrite::AddWorksheet { doc_id, title, .. } => {
+                self.create_worksheet(*doc_id, title).map(GridState::Sheet)
+            }
+            GridWrite::AddRecord { doc_id, req, .. } => {
+                self.create_base_record(*doc_id, req).map(GridState::Base)
+            }
+            GridWrite::PatchRecord {
+                doc_id,
+                record_id,
+                req,
+            } => self.patch_base_record(*doc_id, *record_id, req).map(GridState::Base),
+            GridWrite::DeleteRecord { doc_id, record_id } => {
+                self.delete_base_record(*doc_id, *record_id).map(GridState::Base)
+            }
+        }
+        .map_err(|e| {
+            let status = match &e {
+                ClientError::Api { status, .. } => Some(*status),
+                _ => None,
+            };
+            GridWriteError::new(status, e.to_string())
+        })
     }
 
     pub fn ask_workspace(&self, question: &str) -> ClientResult<WorkspaceAskResponse> {

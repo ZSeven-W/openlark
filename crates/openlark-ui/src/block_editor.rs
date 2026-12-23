@@ -660,7 +660,7 @@ pub fn format_latex_preview(latex: &str) -> String {
     out.replace(['{', '}'], "")
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CalloutTone {
     Blue,
     Green,

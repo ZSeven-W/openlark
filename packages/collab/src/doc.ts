@@ -53,6 +53,7 @@ interface Block {
   chars: Map<string, CharNode>;
   marks: MarkRec[];
   order: CharNode[] | null; // cached full traversal (incl. tombstones)
+  orderUsed: boolean; // the cache was read since it was last patched
 }
 
 export interface Span {
@@ -89,7 +90,49 @@ function newBlock(id: OpId, parent: OpId, pos: string): Block {
     chars: new Map([[idKey(ROOT), root]]),
     marks: [],
     order: null,
+    orderUsed: false,
   };
+}
+
+/**
+ * Adds a freshly linked run (each char the right child of the previous one) to
+ * the cached order, which costs far less than traversing a long block again.
+ * If nobody read the order since the last run, it is dropped instead: during a
+ * bulk load one traversal at the end is cheaper than patching for every op.
+ */
+function patchOrder(b: Block, run: CharNode[]): void {
+  const ord = b.order;
+  if (!ord || !b.orderUsed) {
+    b.order = null;
+    return;
+  }
+  const { parent, side } = run[0];
+  const siblings = side === 0 ? parent!.left : parent!.right;
+  const i = siblings.indexOf(run[0]);
+  let at: number; // -1 when the neighbour is not listed
+  if (i + 1 < siblings.length) {
+    let next = siblings[i + 1];
+    while (next.left.length) next = next.left[0];
+    at = ord.indexOf(next);
+  } else if (side === 0) {
+    at = ord.indexOf(parent!);
+  } else {
+    let prev = parent!;
+    if (i > 0) {
+      prev = siblings[i - 1];
+      while (prev.right.length) prev = prev.right[prev.right.length - 1];
+    }
+    // The root itself is not listed; without left children it precedes everything.
+    if (prev === b.root) at = b.root.left.length ? -1 : 0;
+    else {
+      const j = ord.indexOf(prev);
+      at = j < 0 ? -1 : j + 1;
+    }
+  }
+  if (at < 0) b.order = null;
+  else if (run.length < 1000) ord.splice(at, 0, ...run);
+  else b.order = ord.slice(0, at).concat(run, ord.slice(at));
+  b.orderUsed = false;
 }
 
 /**
@@ -208,15 +251,17 @@ export class Doc {
         let parent = b.chars.get(idKey(op.parent))!;
         let side: Side = op.side;
         let i = 0;
+        const run: CharNode[] = [];
         for (const ch of op.text) {
           const n: CharNode = { id: { client: op.id.client, clock: op.id.clock + i }, ch, deleted: false, parent, side, left: [], right: [] };
           insertSorted(side === 0 ? parent.left : parent.right, n);
           b.chars.set(idKey(n.id), n);
+          run.push(n);
           parent = n;
           side = 1;
           i++;
         }
-        b.order = null;
+        if (run.length) patchOrder(b, run);
         return;
       }
       case "tdel": {
@@ -224,8 +269,7 @@ export class Doc {
         for (let i = 0; i < op.len; i++) {
           b.chars.get(idKey({ client: op.target.client, clock: op.target.clock + i }))!.deleted = true;
         }
-        b.order = null;
-        return;
+        return; // the order lists tombstones too, so it stays valid
       }
       case "mark": {
         const b = this.blocks.get(idKey(op.block))!;
@@ -253,6 +297,7 @@ export class Doc {
   /* ------------------------------------------------------------ text internals */
 
   private order(b: Block): CharNode[] {
+    b.orderUsed = true;
     if (b.order) return b.order;
     const out: CharNode[] = [];
     // iterative in-order traversal: left children, node, right children
@@ -382,9 +427,12 @@ export class Doc {
     const n = [...text].length;
     if (n === 0) return null;
     const b = this.block(block);
-    const vis = this.visible(b);
-    if (index < 0 || index > vis.length) throw new RangeError("index out of range");
-    const L = index > 0 ? vis[index - 1] : b.root;
+    const ord = this.order(b);
+    let li = -1; // position of L, the visible char in front of the insertion
+    let left = index;
+    while (left > 0 && ++li < ord.length) if (!ord[li].deleted) left--;
+    if (left !== 0) throw new RangeError("index out of range");
+    const L = li < 0 ? b.root : ord[li];
     let parent: OpId;
     let side: Side;
     if (L.right.length === 0) {
@@ -392,8 +440,6 @@ export class Doc {
       side = 1;
     } else {
       // R = next element after L in full order; it has no left children.
-      const ord = this.order(b);
-      const li = L === b.root ? -1 : ord.indexOf(L);
       const R = ord[li + 1];
       parent = R.id;
       side = 0;

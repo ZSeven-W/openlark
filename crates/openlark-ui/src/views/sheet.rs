@@ -90,11 +90,7 @@ fn apply_formula_bar_with_undo(
         .map(|cell| cell.raw.clone())
         .unwrap_or_default();
     if old_raw != raw {
-        if this.sheet_undo_stack.len() >= 80 {
-            this.sheet_undo_stack.remove(0);
-        }
-        this.sheet_undo_stack.push((tab_idx, r, c, old_raw.clone()));
-        this.sheet_redo_stack.clear();
+        this.push_sheet_undo(r, c, old_raw.clone(), raw.to_string());
         this.record_sheet_cell_history(tab_idx, r, c, old_raw, raw.to_string());
     }
     this.sheet_editing_cell = None;

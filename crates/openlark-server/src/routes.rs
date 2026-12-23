@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::convert::Infallible;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -37,6 +38,7 @@ use tower_http::cors::CorsLayer;
 use uuid::Uuid;
 
 use crate::ai_stream;
+use crate::collab_doc::EditError;
 use crate::db::{BackupManifest, OrgDepartment, OrgGroup, OrgInvitation};
 use crate::designs;
 use crate::iam;
@@ -2969,24 +2971,37 @@ async fn put_doc_content(
     AxumPath(id): AxumPath<u64>,
     Json(body): Json<PutDocContentBody>,
 ) -> Response {
-    if let Err(r) = require_auth(&state, &headers, "PUT").await {
-        return r;
-    }
-    let mut guard = state.inner.write().await;
-    let Some(c) = guard.snapshot.doc_contents.iter_mut().find(|c| c.doc_id == id) else {
-        return err_resp(StatusCode::NOT_FOUND, "content not found");
+    let ctx = match require_auth(&state, &headers, "PUT").await {
+        Ok(c) => c,
+        Err(r) => return r,
     };
-    c.markdown = body.markdown.clone();
-    c.revision += 1;
-    let out = c.clone();
-    drop(guard);
-    state.persist().await;
-    designs::sync_doc_markdown_design_refs(&state, id, &body.markdown);
-    let _ = state
+    match replace_doc_markdown(&state, id, ctx.user.id, body.markdown).await {
+        Ok(out) => {
+            designs::sync_doc_markdown_design_refs(&state, id, &out.markdown);
+            Json(out).into_response()
+        }
+        Err(e) => edit_err_resp(e),
+    }
+}
+
+/// Makes a document read like `markdown`, merging with whoever has it open.
+pub(crate) async fn replace_doc_markdown(
+    state: &AppState,
+    doc_id: u64,
+    author_id: u64,
+    markdown: String,
+) -> Result<DocContent, EditError<Infallible>> {
+    state
         .collab_hub
-        .sync_doc_from_markdown(id, &body.markdown, &state.db)
-        .await;
-    Json(out).into_response()
+        .edit_doc_markdown(doc_id, author_id, &state.db, &state.inner, |_| Ok(markdown))
+        .await
+}
+
+fn edit_err_resp<E>(err: EditError<E>) -> Response {
+    match err {
+        EditError::Failed(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e),
+        _ => err_resp(StatusCode::NOT_FOUND, "content not found"),
+    }
 }
 
 #[derive(Deserialize)]
@@ -3076,9 +3091,10 @@ async fn import_doc(
     AxumPath(id): AxumPath<u64>,
     body: Bytes,
 ) -> Response {
-    if let Err(r) = require_auth(&state, &headers, "POST").await {
-        return r;
-    }
+    let ctx = match require_auth(&state, &headers, "POST").await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
     let content_type = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -3115,20 +3131,10 @@ async fn import_doc(
         String::from_utf8_lossy(&body).to_string()
     };
 
-    let mut guard = state.inner.write().await;
-    let Some(c) = guard.snapshot.doc_contents.iter_mut().find(|c| c.doc_id == id) else {
-        return err_resp(StatusCode::NOT_FOUND, "doc not found");
-    };
-    c.markdown = markdown.clone();
-    c.revision += 1;
-    let out = c.clone();
-    drop(guard);
-    state.persist().await;
-    let _ = state
-        .collab_hub
-        .sync_doc_from_markdown(id, &markdown, &state.db)
-        .await;
-    Json(out).into_response()
+    match replace_doc_markdown(&state, id, ctx.user.id, markdown).await {
+        Ok(out) => Json(out).into_response(),
+        Err(e) => edit_err_resp(e),
+    }
 }
 
 async fn commit_conditional_ops(
@@ -3137,9 +3143,10 @@ async fn commit_conditional_ops(
     AxumPath(id): AxumPath<u64>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(r) = require_auth(&state, &headers, "POST").await {
-        return r;
-    }
+    let ctx = match require_auth(&state, &headers, "POST").await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
     let req_id = body
         .get("requestId")
         .and_then(Value::as_str)
@@ -3147,30 +3154,38 @@ async fn commit_conditional_ops(
         .unwrap_or_else(|| Uuid::new_v4().to_string());
     let expected_rev = body.get("expectedRevision").and_then(Value::as_u64);
 
-    let mut guard = state.inner.write().await;
-    let Some(c) = guard.snapshot.doc_contents.iter_mut().find(|c| c.doc_id == id) else {
-        return err_resp(StatusCode::NOT_FOUND, "doc not found");
-    };
-    if let Some(exp) = expected_rev {
-        if c.revision != exp {
-            let res = json!({ "status": "conflict", "currentRevision": c.revision });
+    let new_markdown = body.get("markdown").and_then(Value::as_str);
+
+    // The revision is checked under the same lock that applies the edit.
+    let result = state
+        .collab_hub
+        .edit_doc_markdown(id, ctx.user.id, &state.db, &state.inner, |c| {
+            match (expected_rev, new_markdown) {
+                (Some(exp), _) if exp != c.revision => Err((StatusCode::CONFLICT, c.revision)),
+                (_, Some(md)) => Ok(md.to_string()),
+                (_, None) => Err((StatusCode::OK, c.revision)),
+            }
+        })
+        .await;
+    let revision = match result {
+        Ok(c) => c.revision,
+        Err(EditError::Rejected((StatusCode::CONFLICT, current))) => {
+            let res = json!({ "status": "conflict", "currentRevision": current });
             let _ = state
                 .db
                 .save_conditional_op(&req_id, id, "conflict", &res);
             return (StatusCode::CONFLICT, Json(res)).into_response();
         }
-    }
-    if let Some(md) = body.get("markdown").and_then(Value::as_str) {
-        c.markdown = md.to_string();
-        c.revision += 1;
-    }
+        // A pure revision check without new content.
+        Err(EditError::Rejected((_, current))) => current,
+        Err(EditError::NotFound) => return err_resp(StatusCode::NOT_FOUND, "doc not found"),
+        Err(EditError::Failed(e)) => return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
     let out = json!({
         "requestId": req_id,
         "status": "committed",
-        "revision": c.revision,
+        "revision": revision,
     });
-    drop(guard);
-    state.persist().await;
     let _ = state
         .db
         .save_conditional_op(&req_id, id, "committed", &out);
@@ -3599,21 +3614,14 @@ async fn restore_version(
     let Some((detail, snap_bytes)) = state.db.get_doc_version(id, seq).ok().flatten() else {
         return err_resp(StatusCode::NOT_FOUND, "version not found");
     };
-    let out = {
-        let mut guard = state.inner.write().await;
-        let Some(c) = guard.snapshot.doc_contents.iter_mut().find(|c| c.doc_id == id) else {
-            return err_resp(StatusCode::NOT_FOUND, "doc content not found");
-        };
-        c.markdown = detail.markdown.clone();
-        c.revision += 1;
-        c.clone()
-    };
-    state.persist().await;
-    let (_, new_epoch) = state
+    let restored = state
         .collab_hub
-        .restore_doc_epoch(id, &detail.markdown, snap_bytes.as_deref(), &state.db)
-        .await
-        .unwrap_or((seq, 2));
+        .restore_doc_epoch(id, &detail.markdown, snap_bytes.as_deref(), &state.db, &state.inner)
+        .await;
+    let (new_epoch, out) = match restored {
+        Ok((_, epoch, content)) => (epoch, content),
+        Err(e) => return edit_err_resp(e),
+    };
     record_audit(
         &state,
         1,
@@ -3832,26 +3840,26 @@ async fn resolve_suggestion_inner(
     sid: u64,
     status: &str,
 ) -> Response {
-    if let Err(r) = require_auth(&state, &headers, "POST").await {
-        return r;
-    }
+    let ctx = match require_auth(&state, &headers, "POST").await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
     match state.db.update_suggestion(id, sid, None, Some(status)) {
         Ok(Some(s)) => {
             if status == "accepted" && !s.original_text.is_empty() {
-                let mut guard = state.inner.write().await;
-                if let Some(dc) = guard
-                    .snapshot
-                    .doc_contents
-                    .iter_mut()
-                    .find(|c| c.doc_id == id)
-                {
-                    if dc.markdown.contains(&s.original_text) {
-                        dc.markdown = dc.markdown.replacen(&s.original_text, &s.suggested_text, 1);
-                        dc.revision += 1;
-                    }
+                let edited = state
+                    .collab_hub
+                    .edit_doc_markdown(id, ctx.user.id, &state.db, &state.inner, |c| {
+                        if c.markdown.contains(&s.original_text) {
+                            Ok(c.markdown.replacen(&s.original_text, &s.suggested_text, 1))
+                        } else {
+                            Err(())
+                        }
+                    })
+                    .await;
+                if let Err(EditError::Failed(e)) = edited {
+                    return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e);
                 }
-                drop(guard);
-                state.persist().await;
             }
             Json(s).into_response()
         }
@@ -4214,7 +4222,15 @@ async fn patch_sheet_cells(
         Ok(c) => c,
         Err(r) => return r,
     };
-    let (out, deltas, target_ws_id) = {
+    // Check everything first, so that a bad reference does not leave half a patch.
+    let mut patches = Vec::with_capacity(req.cells.len());
+    for patch in req.cells {
+        let Some(cell) = parse_a1(&patch.a1) else {
+            return err_resp(StatusCode::BAD_REQUEST, "invalid A1");
+        };
+        patches.push((cell, patch));
+    }
+    let out = {
         let mut guard = state.inner.write().await;
         let Some(wb) = guard.snapshot.sheets.iter_mut().find(|s| s.doc_id == id) else {
             return err_resp(StatusCode::NOT_FOUND, "sheet not found");
@@ -4223,16 +4239,15 @@ async fn patch_sheet_cells(
             .sheets
             .iter()
             .position(|w| w.id == req.sheet_id)
-            .unwrap_or(0);
+            // Without an ID the first worksheet is meant. An unknown ID must not
+            // write into a worksheet the author never looked at.
+            .unwrap_or(if req.sheet_id == 0 { 0 } else { usize::MAX });
         let Some(ws) = wb.sheets.get_mut(sheet_pos) else {
             return err_resp(StatusCode::NOT_FOUND, "worksheet not found");
         };
         let ws_id = ws.id;
-        let mut coords = Vec::with_capacity(req.cells.len());
-        for patch in req.cells {
-            let Some((r, c)) = parse_a1(&patch.a1) else {
-                return err_resp(StatusCode::BAD_REQUEST, "invalid A1");
-            };
+        let mut coords = Vec::with_capacity(patches.len());
+        for ((r, c), patch) in patches {
             ws.set_cell_raw(r, c, patch.raw);
             ws.rows = ws.rows.max(r + 1);
             ws.cols = ws.cols.max(c + 1);
@@ -4255,13 +4270,15 @@ async fn patch_sheet_cells(
                 }
             })
             .collect();
-        (wb.clone(), deltas, ws_id)
+        // Announced while the store is locked, so everybody sees writes to one cell
+        // in the order the server applied them.
+        state
+            .collab_hub
+            .notify_sheet_cells(id, wb.revision, ctx.user.id, ws_id, &deltas)
+            .await;
+        wb.clone()
     };
     state.persist().await;
-    state
-        .collab_hub
-        .notify_sheet_cells(id, out.revision, ctx.user.id, target_ws_id, &deltas)
-        .await;
     Json(out).into_response()
 }
 
@@ -4271,9 +4288,10 @@ async fn create_worksheet(
     AxumPath(id): AxumPath<u64>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(r) = require_auth(&state, &headers, "POST").await {
-        return r;
-    }
+    let ctx = match require_auth(&state, &headers, "POST").await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
     let mut guard = state.inner.write().await;
     let Some(wb) = guard.snapshot.sheets.iter_mut().find(|s| s.doc_id == id) else {
         return err_resp(StatusCode::NOT_FOUND, "sheet not found");
@@ -4293,6 +4311,11 @@ async fn create_worksheet(
     });
     wb.revision += 1;
     let out = wb.clone();
+    // An empty cell list tells everybody to reload the workbook.
+    state
+        .collab_hub
+        .notify_sheet_cells(id, out.revision, ctx.user.id, next_wid, &[])
+        .await;
     drop(guard);
     state.persist().await;
     (StatusCode::CREATED, Json(out)).into_response()
@@ -4304,9 +4327,10 @@ async fn patch_worksheet(
     AxumPath((id, wid)): AxumPath<(u64, u64)>,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(r) = require_auth(&state, &headers, "PATCH").await {
-        return r;
-    }
+    let ctx = match require_auth(&state, &headers, "PATCH").await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
     let mut guard = state.inner.write().await;
     let Some(wb) = guard.snapshot.sheets.iter_mut().find(|s| s.doc_id == id) else {
         return err_resp(StatusCode::NOT_FOUND, "sheet not found");
@@ -4319,6 +4343,11 @@ async fn patch_worksheet(
     }
     wb.revision += 1;
     let out = wb.clone();
+    // An empty cell list tells everybody to reload the workbook.
+    state
+        .collab_hub
+        .notify_sheet_cells(id, out.revision, ctx.user.id, wid, &[])
+        .await;
     drop(guard);
     state.persist().await;
     Json(out).into_response()
@@ -4329,9 +4358,10 @@ async fn delete_worksheet(
     headers: HeaderMap,
     AxumPath((id, wid)): AxumPath<(u64, u64)>,
 ) -> Response {
-    if let Err(r) = require_auth(&state, &headers, "DELETE").await {
-        return r;
-    }
+    let ctx = match require_auth(&state, &headers, "DELETE").await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
     let mut guard = state.inner.write().await;
     let Some(wb) = guard.snapshot.sheets.iter_mut().find(|s| s.doc_id == id) else {
         return err_resp(StatusCode::NOT_FOUND, "sheet not found");
@@ -4339,6 +4369,11 @@ async fn delete_worksheet(
     wb.sheets.retain(|w| w.id != wid);
     wb.revision += 1;
     let out = wb.clone();
+    // An empty cell list tells everybody to reload the workbook.
+    state
+        .collab_hub
+        .notify_sheet_cells(id, out.revision, ctx.user.id, wid, &[])
+        .await;
     drop(guard);
     state.persist().await;
     Json(out).into_response()
@@ -5304,6 +5339,30 @@ async fn delete_slide_page_flat(State(state): State<AppState>, headers: HeaderMa
     delete_slide_page_inner(state, headers, None, pid).await
 }
 
+/// Arranges the pages named in `order` accordingly. Pages the author did not know
+/// about, for example because somebody just added them, stay behind the page they
+/// followed before.
+fn reorder_pages(pages: &mut Vec<SlidePage>, order: &[u64]) {
+    let mut followers: HashMap<Option<u64>, Vec<SlidePage>> = HashMap::new();
+    let mut listed: HashMap<u64, SlidePage> = HashMap::new();
+    let mut anchor = None;
+    for page in pages.drain(..) {
+        if order.contains(&page.id) {
+            anchor = Some(page.id);
+            listed.insert(page.id, page);
+        } else {
+            followers.entry(anchor).or_default().push(page);
+        }
+    }
+    pages.extend(followers.remove(&None).unwrap_or_default());
+    for id in order {
+        if let Some(page) = listed.remove(id) {
+            pages.push(page);
+            pages.extend(followers.remove(&Some(*id)).unwrap_or_default());
+        }
+    }
+}
+
 async fn reorder_slide_pages(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -5324,16 +5383,7 @@ async fn reorder_slide_pages(
         let Some(deck) = guard.snapshot.slides.iter_mut().find(|s| s.doc_id == id) else {
             return err_resp(StatusCode::NOT_FOUND, "slides not found");
         };
-        let mut by_id: HashMap<u64, SlidePage> =
-            deck.pages.drain(..).map(|p| (p.id, p)).collect();
-        let mut next_pages = Vec::new();
-        for pid in order {
-            if let Some(p) = by_id.remove(&pid) {
-                next_pages.push(p);
-            }
-        }
-        next_pages.extend(by_id.into_values());
-        deck.pages = next_pages;
+        reorder_pages(&mut deck.pages, &order);
         deck.revision += 1;
         deck.clone()
     };

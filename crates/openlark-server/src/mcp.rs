@@ -13,8 +13,17 @@ use openlark_core::noema::{
 };
 use openlark_core::rag::ask_workspace_local;
 
+use crate::collab_doc::EditError;
 use crate::designs;
+use crate::routes::replace_doc_markdown;
 use crate::state::AppState;
+
+fn edit_error<E>(err: EditError<E>) -> (u16, String) {
+    match err {
+        EditError::Failed(e) => (500, e),
+        _ => (404, "doc content not found".into()),
+    }
+}
 
 pub fn list_tools() -> Vec<Value> {
     vec![
@@ -311,23 +320,10 @@ pub async fn call_tool(state: &AppState, name: &str, args: &Value) -> Result<Val
         "doc_write" => {
             let doc_id = args.get("docId").and_then(Value::as_u64).ok_or((400, "missing docId".into()))?;
             let markdown = args.get("markdown").and_then(Value::as_str).ok_or((400, "missing markdown".into()))?;
-            let mut guard = state.inner.write().await;
-            let entry = guard
-                .snapshot
-                .doc_contents
-                .iter_mut()
-                .find(|c| c.doc_id == doc_id)
-                .ok_or((404, "doc content not found".into()))?;
-            entry.markdown = markdown.to_string();
-            entry.revision += 1;
-            let updated = entry.clone();
-            drop(guard);
-            state.persist().await;
-            designs::sync_doc_markdown_design_refs(state, doc_id, markdown);
-            let _ = state
-                .collab_hub
-                .sync_doc_from_markdown(doc_id, markdown, &state.db)
-                .await;
+            let updated = replace_doc_markdown(state, doc_id, 0, markdown.to_string())
+                .await
+                .map_err(edit_error)?;
+            designs::sync_doc_markdown_design_refs(state, doc_id, &updated.markdown);
             Ok(json!(updated))
         }
         "sheet_set_cells" => {
@@ -349,7 +345,7 @@ pub async fn call_tool(state: &AppState, name: &str, args: &Value) -> Result<Val
                 .sheets
                 .iter()
                 .position(|w| w.id == sheet_id)
-                .unwrap_or(0);
+                .unwrap_or(if args.get("sheetId").is_some() { usize::MAX } else { 0 });
             let ws = wb
                 .sheets
                 .get_mut(sheet_pos)
@@ -383,12 +379,12 @@ pub async fn call_tool(state: &AppState, name: &str, args: &Value) -> Result<Val
                 })
                 .collect();
             let out = wb.clone();
-            drop(guard);
-            state.persist().await;
             state
                 .collab_hub
                 .notify_sheet_cells(doc_id, out.revision, 0, ws_id, &deltas)
                 .await;
+            drop(guard);
+            state.persist().await;
             Ok(json!(out))
         }
         "base_add_record" => {
@@ -747,31 +743,10 @@ pub async fn call_tool(state: &AppState, name: &str, args: &Value) -> Result<Val
 
             let fenced_block =
                 format_openpencil_markdown_block(&op_doc).map_err(|e| (500u16, e))?;
-            let (updated, full_markdown) = {
-                let mut guard = state.inner.write().await;
-                let entry = guard
-                    .snapshot
-                    .doc_contents
-                    .iter_mut()
-                    .find(|c| c.doc_id == doc_id)
-                    .ok_or((404, "doc content not found".into()))?;
-                if !entry.markdown.is_empty() && !entry.markdown.ends_with('\n') {
-                    entry.markdown.push('\n');
-                }
-                if !entry.markdown.is_empty() {
-                    entry.markdown.push('\n');
-                }
-                entry.markdown.push_str(&fenced_block);
-                entry.markdown.push('\n');
-                entry.revision += 1;
-                (entry.clone(), entry.markdown.clone())
-            };
-            state.persist().await;
-            designs::sync_doc_markdown_design_refs(state, doc_id, &full_markdown);
-            let _ = state
-                .collab_hub
-                .sync_doc_from_markdown(doc_id, &full_markdown, &state.db)
-                .await;
+            let updated = designs::append_doc_block(state, doc_id, 0, &fenced_block)
+                .await
+                .map_err(edit_error)?;
+            designs::sync_doc_markdown_design_refs(state, doc_id, &updated.markdown);
             Ok(json!({
                 "docId": doc_id,
                 "designId": explicit_design_id,

@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, State as AxumState};
@@ -1291,13 +1290,12 @@ async fn enterprise_ocr_and_ai_sse_streaming() {
 }
 
 // ===========================================================================
-// 8. CollabHub Automatic Server-Side `compact_at_barrier` Tombstone GC
+// 8. CollabHub compaction keeps every tombstone (`spec/protocol.md` §11)
 // ===========================================================================
 
 #[tokio::test]
-async fn enterprise_collab_hub_automatic_compact_at_barrier_tombstone_gc() {
+async fn enterprise_collab_hub_compaction_is_lossless() {
     let state = AppState::new_with_persistence(None, false);
-    // Set low threshold so 6 deleted characters trigger automatic GC
     state.collab_hub.set_gc_tombstone_threshold(5);
     let (http_base, ws_base) = spawn_server(state.clone()).await;
     let client = reqwest::Client::new();
@@ -1397,46 +1395,46 @@ async fn enterprise_collab_hub_automatic_compact_at_barrier_tombstone_gc() {
     };
     sync_b.receive(&sops_b).unwrap();
 
-    // Before Bob acks, barrier_clock is behind Alice's delete ops (Bob's acked_seq is still initial head),
-    // so tombstones are NOT compacted yet!
     let stats_before = state.collab_hub.doc_room_gc_stats(doc_id).await.unwrap();
     assert_eq!(stats_before.tombstones, 10);
     assert_eq!(stats_before.live_chars, initial_live_chars + 5);
     assert_eq!(stats_before.total_compactions, 0);
 
-    // Now Bob sends explicit Ack up to head_seq -> automatic server-side compact_at_barrier triggers!
+    // Everybody has seen the deletion, but an offline client may still refer to the
+    // deleted characters, so compaction must not remove them.
     let ack_frame = encode_client_msg(&ClientMessage::Ack {
         seq: stats_before.head_seq,
     })
     .unwrap();
     sink_b.send(Message::Binary(ack_frame.into())).await.unwrap();
+    let gc_job: Value = client
+        .post(format!("{http_base}/api/admin/jobs/run/collab_gc?force=true"))
+        .bearer_auth(&tok_a)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(gc_job["jobName"], "collab_gc");
+    let stats = state.collab_hub.doc_room_gc_stats(doc_id).await.unwrap();
+    assert_eq!(stats.total_compactions, 1);
+    assert_eq!(stats.total_tombstones_pruned, 0);
+    assert_eq!(stats.tombstones, 10);
 
-    // Wait briefly for server loop to process Bob's Ack & compact
-    let mut compacted = false;
-    for _ in 0..30 {
-        tokio::time::sleep(Duration::from_millis(25)).await;
-        let st = state.collab_hub.doc_room_gc_stats(doc_id).await.unwrap();
-        if st.total_compactions >= 1 {
-            assert_eq!(st.tombstones, 0);
-            assert_eq!(st.live_chars, initial_live_chars + 5);
-            assert_eq!(st.total_tombstones_pruned, 10);
-            compacted = true;
-            break;
-        }
-    }
-    assert!(compacted, "expected automatic compact_at_barrier to prune 10 tombstones after peer Ack");
-
-    // Verify compacted snapshot was persisted in SQLite `doc_snapshots`
-    let snap = state.db.load_latest_doc_snapshot(doc_id).unwrap();
-    assert!(snap.is_some());
-    let (snap_seq, snap_bytes) = snap.unwrap();
+    // The compacted snapshot was persisted in `doc_snapshots` with everything in it.
+    let (snap_seq, snap_bytes) = state
+        .db
+        .load_latest_doc_snapshot(doc_id)
+        .unwrap()
+        .expect("a stored snapshot");
     assert_eq!(snap_seq, stats_before.head_seq);
     let mut restored_doc = openlark_collab::Doc::decode_state(&snap_bytes).unwrap();
-    assert_eq!(restored_doc.tombstone_stats().tombstones, 0);
+    assert_eq!(restored_doc.tombstone_stats().tombstones, 10);
     assert_eq!(restored_doc.tombstone_stats().live_chars, initial_live_chars + 5);
     assert_eq!(restored_doc.text(blk_id).unwrap(), "HELLO");
 
-    // Verify GC admin endpoints report metrics cleanly
+    // The GC admin endpoint reports it.
     let gc_stats: Value = client
         .get(format!("{http_base}/api/admin/collab/gc-stats"))
         .bearer_auth(&tok_a)
@@ -1447,16 +1445,4 @@ async fn enterprise_collab_hub_automatic_compact_at_barrier_tombstone_gc() {
         .await
         .unwrap();
     assert!(gc_stats["totalCompactions"].as_u64().unwrap() >= 1);
-    assert!(gc_stats["totalTombstonesPruned"].as_u64().unwrap() >= 10);
-
-    let gc_job: Value = client
-        .post(format!("{http_base}/api/admin/jobs/run/collab_gc"))
-        .bearer_auth(&tok_a)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(gc_job["jobName"], "collab_gc");
 }

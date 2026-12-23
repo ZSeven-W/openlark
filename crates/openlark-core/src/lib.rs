@@ -4,7 +4,10 @@
 
 pub mod base_engine;
 pub mod code_analysis;
+pub mod doc_merge;
+pub mod doc_session;
 pub mod formula;
+pub mod grid_write;
 pub mod graph_layout;
 mod graph_svg;
 pub mod llm_wiki;
@@ -16,6 +19,12 @@ pub mod rag;
 pub mod responsive;
 pub mod sdk;
 pub mod seed;
+
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "native-http"),
+    all(target_arch = "wasm32", feature = "wasm-http")
+))]
+mod sync_channel;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
 pub mod client;

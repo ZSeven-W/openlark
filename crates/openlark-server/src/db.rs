@@ -1014,10 +1014,29 @@ impl Db {
         let mut guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
         let tx = guard.transaction().map_err(|e| e.to_string())?;
 
+        // Hashing takes far longer than everything else here, and nearly every call
+        // finds all users present, so only hash when there is somebody to add.
+        let user_exists = |id: u64, email: &str| -> Result<bool, String> {
+            tx.query_row(
+                "SELECT 1 FROM users WHERE email = ?1 OR id = ?2",
+                params![email, id as i64],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|row| row.is_some())
+            .map_err(|e| e.to_string())
+        };
+        let mut all_users_exist = user_exists(snap.user.id, &snap.user.email)?;
+        for m in &snap.org_members {
+            all_users_exist = all_users_exist && user_exists(m.id, &m.email)?;
+        }
+        let pw = match default_pw_hash {
+            Some(hash) => hash.to_string(),
+            None if all_users_exist => String::new(),
+            None => hash_password("openlark123", DEFAULT_PBKDF2_ITERATIONS).unwrap_or_default(),
+        };
+
         // Primary user
-        let pw = default_pw_hash
-            .map(str::to_string)
-            .unwrap_or_else(|| hash_password("openlark123", DEFAULT_PBKDF2_ITERATIONS).unwrap_or_default());
         tx.execute(
             "INSERT OR IGNORE INTO users (id, email, name, title, department, initials, password_hash, role, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'owner', ?8)",
@@ -2150,6 +2169,37 @@ impl Db {
             )
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// Writes the Markdown of one document without touching the rest of the workspace.
+    pub fn save_doc_content(&self, content: &DocContent) -> Result<(), String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .execute(
+                "INSERT INTO doc_contents (doc_id, markdown, callout, revision) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(doc_id) DO UPDATE SET markdown=excluded.markdown, callout=excluded.callout, revision=excluded.revision",
+                params![
+                    content.doc_id as i64,
+                    content.markdown,
+                    content.callout,
+                    content.revision as i64
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// The first snapshot still stored for a document.
+    pub fn load_oldest_doc_snapshot(&self, doc_id: u64) -> Result<Option<(u64, Vec<u8>)>, String> {
+        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        guard
+            .query_row(
+                "SELECT seq, state_bytes FROM doc_snapshots WHERE doc_id = ?1 ORDER BY seq ASC LIMIT 1",
+                params![doc_id as i64],
+                |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
     }
 
     pub fn load_latest_doc_snapshot(&self, doc_id: u64) -> Result<Option<(u64, Vec<u8>)>, String> {

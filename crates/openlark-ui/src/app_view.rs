@@ -6,6 +6,7 @@ use jian_ui::actions;
 use jian_ui::prelude::*;
 
 use openlark_core::formula::recalculate_worksheet;
+use openlark_core::grid_write::{GridWrite, LOCAL_IDS};
 use openlark_core::model::*;
 use openlark_core::noema::{
     self, NoemaMemoryKind, NoemaMemoryPack, NoemaRememberRequest, NoemaReviewAction,
@@ -19,6 +20,9 @@ use crate::block_editor::{
     parse_doc_to_blocks, serialize_blocks_to_markdown, slash_menu_items, BlockKind, CalloutTone,
     DocBlock,
 };
+use crate::doc_collab::{DocCollab, DocUndo};
+use crate::grid_collab::{BaseUndo, GridCollab, SheetCellEdit};
+use crate::grid_outbox::GridOutbox;
 use crate::shell;
 use crate::theme::OpenLarkTheme;
 use crate::views::editor_menu::EditorMenu;
@@ -46,15 +50,6 @@ actions!(
 );
 
 const MAX_UNDO_HISTORY: usize = 80;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DocBlockSnapshot {
-    pub kind: BlockKind,
-    pub checked: bool,
-    pub callout_tone: CalloutTone,
-    pub code_lang: String,
-    pub text: String,
-}
 
 #[derive(Debug, Clone)]
 pub struct BoardResizeDrag {
@@ -206,12 +201,16 @@ pub struct OpenLarkAppView {
     pub sheet_cell_italic: HashSet<(usize, usize, usize)>,
     pub sheet_cell_num_fmt: HashMap<(usize, usize, usize), String>,
     pub sheet_cell_align: HashMap<(usize, usize, usize), u8>,
-    pub sheet_undo_stack: Vec<(usize, usize, usize, String)>,
-    pub sheet_redo_stack: Vec<(usize, usize, usize, String)>,
+    pub sheet_undo_stack: Vec<SheetCellEdit>,
+    pub sheet_redo_stack: Vec<SheetCellEdit>,
+    /// Content of the cell when editing started.
+    sheet_edit_original: String,
     pub active_base_doc_id: u64,
     pub selected_base_row: usize,
     pub base_edit_cell: Option<(u64, String)>,
     pub base_edit_buf: String,
+    /// Content of the field when editing started.
+    base_edit_original: String,
     pub base_edit_caret: usize,
     pub base_edit_focus: FocusHandle,
     pub base_status_filter: Option<BaseStatus>,
@@ -241,10 +240,10 @@ pub struct OpenLarkAppView {
     pub board_hovered_node: Option<String>,
     pub board_edit_focus: FocusHandle,
     pub board_edit_caret: usize,
-    pub doc_undo_stack: Vec<(String, Vec<DocBlockSnapshot>)>,
-    pub doc_redo_stack: Vec<(String, Vec<DocBlockSnapshot>)>,
-    pub base_undo_stack: Vec<Vec<BaseRecord>>,
-    pub base_redo_stack: Vec<Vec<BaseRecord>>,
+    pub doc_undo_stack: Vec<DocUndo>,
+    pub doc_redo_stack: Vec<DocUndo>,
+    pub base_undo_stack: Vec<BaseUndo>,
+    pub base_redo_stack: Vec<BaseUndo>,
     pub slides_undo_stack: Vec<SlidesUndoEntry>,
     pub slides_redo_stack: Vec<SlidesUndoEntry>,
     pub board_undo_stack: Vec<(Vec<BoardNode>, Vec<BoardEdge>)>,
@@ -314,7 +313,9 @@ pub struct OpenLarkAppView {
     pub live_sync_status: String,
     pub remote_presenter_slide: Option<(usize, String)>,
     pub share_link_url: Option<String>,
-    collab_markdown_shadow: String,
+    pub(crate) doc_collab: DocCollab,
+    pub(crate) grid_collab: GridCollab,
+    pub(crate) grid_outbox: GridOutbox,
     #[cfg(any(
         all(not(target_arch = "wasm32"), feature = "native-http"),
         all(target_arch = "wasm32", feature = "wasm-http")
@@ -326,7 +327,7 @@ pub struct OpenLarkAppView {
     ))]
     on_sync_wake: Option<openlark_core::sync_client::WakeCallback>,
     #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
-    wasm_http: Option<openlark_core::wasm_client::WasmHttpBridge>,
+    pub(crate) wasm_http: Option<openlark_core::wasm_client::WasmHttpBridge>,
 
     pub focus_handle: FocusHandle,
     pub search_input: Entity<InputState>,
@@ -514,10 +515,12 @@ impl OpenLarkAppView {
                 sheet_cell_align: HashMap::new(),
                 sheet_undo_stack: Vec::new(),
                 sheet_redo_stack: Vec::new(),
+                sheet_edit_original: String::new(),
                 active_base_doc_id: 30,
                 selected_base_row: 0,
                 base_edit_cell: None,
                 base_edit_buf: String::new(),
+                base_edit_original: String::new(),
                 base_edit_caret: 0,
                 base_edit_focus: FocusHandle::new(),
                 base_status_filter: None,
@@ -617,7 +620,9 @@ impl OpenLarkAppView {
                 live_sync_status: initial_sync_status,
                 remote_presenter_slide: None,
                 share_link_url: None,
-                collab_markdown_shadow: initial_doc_md,
+                doc_collab: DocCollab::default(),
+                grid_collab: GridCollab::default(),
+                grid_outbox: GridOutbox::default(),
                 #[cfg(any(
                     all(not(target_arch = "wasm32"), feature = "native-http"),
                     all(target_arch = "wasm32", feature = "wasm-http")
@@ -663,6 +668,8 @@ impl OpenLarkAppView {
                 admin_extras: Default::default(),
                 openpencil,
             };
+            view.reset_doc_collab();
+            view.reset_grid_collab();
             if view.server_connected {
                 view.start_or_switch_sync();
             }
@@ -988,29 +995,24 @@ impl OpenLarkAppView {
             self.push_toast("文档已锁定，请先解锁再保存", ToastKind::Info, cx);
             return;
         }
+        // Sends what is not sent yet, if the document is being synchronized.
         self.sync_doc_blocks_to_snapshot(cx);
-        let md = self
-            .snapshot
-            .doc_contents
-            .iter()
-            .find(|c| c.doc_id == self.active_doc_id)
-            .map(|c| c.markdown.clone())
-            .unwrap_or_default();
+        let md = self.active_doc_markdown();
         let doc_id = self.active_doc_id;
         #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
         if self.server_connected {
             if self.sync_handle.is_some() {
-                if let Some(handle) = &self.sync_handle {
-                    let _ = handle.send_doc_markdown(doc_id, &md);
-                }
                 self.live_sync_status = "已同步".to_string();
                 return;
             }
             if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
-                if let Ok(updated) = client.save_doc_content(doc_id, &md) {
+                if let Ok(updated) = client.save_doc_edit(doc_id, self.doc_collab.base_text(), &md) {
+                    let text = updated.markdown.clone();
                     if let Some(c) = self.snapshot.doc_contents.iter_mut().find(|c| c.doc_id == doc_id) {
                         *c = updated;
                     }
+                    self.mark_doc_shared(&md);
+                    self.apply_shared_doc(&text, cx);
                     self.live_sync_status = "已同步".to_string();
                     return;
                 }
@@ -1018,11 +1020,10 @@ impl OpenLarkAppView {
         }
         #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
         if self.server_connected {
-            if let Some(handle) = &self.sync_handle {
-                let _ = handle.send_doc_markdown(doc_id, &md);
-            }
-            if let Some(bridge) = &self.wasm_http {
-                bridge.save_doc_content(doc_id, md.clone());
+            if self.sync_handle.is_none() {
+                if let Some(bridge) = &self.wasm_http {
+                    bridge.save_doc_content(doc_id, md.clone());
+                }
             }
             self.live_sync_status = "同步中...".to_string();
         }
@@ -1033,140 +1034,6 @@ impl OpenLarkAppView {
         if let Some(d) = self.snapshot.docs.iter_mut().find(|d| d.id == doc_id) {
             d.updated_at = "刚刚".to_string();
         }
-    }
-
-    fn capture_doc_snapshot(&self) -> (String, Vec<DocBlockSnapshot>) {
-        let title = self
-            .snapshot
-            .docs
-            .iter()
-            .find(|d| d.id == self.active_doc_id)
-            .map(|d| d.title.clone())
-            .unwrap_or_default();
-        let blocks = self
-            .doc_blocks
-            .iter()
-            .map(|b| DocBlockSnapshot {
-                kind: b.kind,
-                checked: b.checked,
-                callout_tone: b.callout_tone,
-                code_lang: b.code_lang.clone(),
-                text: b.text.clone(),
-            })
-            .collect();
-        (title, blocks)
-    }
-
-    fn apply_doc_snapshot(
-        &mut self,
-        snap: (String, Vec<DocBlockSnapshot>),
-        cx: &mut Context<Self>,
-    ) {
-        let (title, blocks) = snap;
-        let doc_id = self.active_doc_id;
-        if let Some(d) = self.snapshot.docs.iter_mut().find(|d| d.id == doc_id) {
-            d.title = title.clone();
-            d.updated_at = "刚刚".to_string();
-        }
-        self.doc_title_caret = title.len();
-        let title_inp = self.doc_title_input.clone();
-        cx.update_entity(&title_inp, |inp, icx| {
-            inp.set_value(title);
-            icx.notify();
-        });
-        self.doc_blocks = blocks
-            .into_iter()
-            .map(|s| {
-                let id = self.next_block_id.max(1);
-                self.next_block_id = id + 1;
-                let mut b = DocBlock::new(id, s.kind, s.text);
-                b.checked = s.checked;
-                b.callout_tone = s.callout_tone;
-                b.code_lang = s.code_lang;
-                b
-            })
-            .collect();
-        if self.doc_blocks.is_empty() {
-            let id = self.next_block_id.max(1);
-            self.next_block_id = id + 1;
-            self.doc_blocks.push(DocBlock::new(id, BlockKind::Paragraph, ""));
-        }
-        self.active_block_id = self.doc_blocks.first().map(|b| b.id);
-        self.slash_menu_block_id = None;
-        self.block_menu_id = None;
-        self.sync_doc_blocks_to_snapshot(cx);
-        self.refresh_drive_tree(cx);
-    }
-
-    pub fn push_doc_undo(&mut self) {
-        let snap = self.capture_doc_snapshot();
-        push_capped(&mut self.doc_undo_stack, snap);
-        self.doc_redo_stack.clear();
-    }
-
-    pub fn doc_undo(&mut self, cx: &mut Context<Self>) {
-        let Some(prev) = self.doc_undo_stack.pop() else {
-            return;
-        };
-        let cur = self.capture_doc_snapshot();
-        push_capped(&mut self.doc_redo_stack, cur);
-        self.apply_doc_snapshot(prev, cx);
-    }
-
-    pub fn doc_redo(&mut self, cx: &mut Context<Self>) {
-        let Some(next) = self.doc_redo_stack.pop() else {
-            return;
-        };
-        let cur = self.capture_doc_snapshot();
-        push_capped(&mut self.doc_undo_stack, cur);
-        self.apply_doc_snapshot(next, cx);
-    }
-
-    fn capture_base_records(&self) -> Option<Vec<BaseRecord>> {
-        self.snapshot
-            .bases
-            .iter()
-            .find(|b| b.doc_id == self.active_base_doc_id)
-            .map(|t| t.records.clone())
-    }
-
-    pub fn push_base_undo(&mut self) {
-        if let Some(records) = self.capture_base_records() {
-            if self.base_undo_stack.last() != Some(&records) {
-                push_capped(&mut self.base_undo_stack, records);
-                self.base_redo_stack.clear();
-            }
-        }
-    }
-
-    pub fn base_undo(&mut self) {
-        let Some(prev) = self.base_undo_stack.pop() else {
-            return;
-        };
-        if let Some(cur) = self.capture_base_records() {
-            push_capped(&mut self.base_redo_stack, cur);
-        }
-        let doc_id = self.active_base_doc_id;
-        if let Some(table) = self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id) {
-            table.records = prev;
-            table.revision += 1;
-        }
-        self.base_edit_cell = None;
-    }
-
-    pub fn base_redo(&mut self) {
-        let Some(next) = self.base_redo_stack.pop() else {
-            return;
-        };
-        if let Some(cur) = self.capture_base_records() {
-            push_capped(&mut self.base_undo_stack, cur);
-        }
-        let doc_id = self.active_base_doc_id;
-        if let Some(table) = self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id) {
-            table.records = next;
-            table.revision += 1;
-        }
-        self.base_edit_cell = None;
     }
 
     fn capture_slides_snapshot(&self) -> Option<SlidesUndoEntry> {
@@ -1350,19 +1217,27 @@ impl OpenLarkAppView {
             .find(|c| c.doc_id == doc_id);
         let md = content.map(|c| c.markdown.clone()).unwrap_or_default();
         let callout = content.and_then(|c| c.callout.clone());
-        self.collab_markdown_shadow = md.clone();
         self.doc_blocks = parse_doc_to_blocks(&md, callout.as_deref(), &mut self.next_block_id);
+        self.reset_doc_collab();
         self.active_block_id = None;
         self.slash_menu_block_id = None;
         self.slash_menu_index = 0;
         self.block_menu_id = None;
     }
 
+    fn active_doc_markdown(&self) -> String {
+        self.snapshot
+            .doc_contents
+            .iter()
+            .find(|c| c.doc_id == self.active_doc_id)
+            .map(|c| c.markdown.clone())
+            .unwrap_or_default()
+    }
+
     pub fn sync_doc_blocks_to_snapshot(&mut self, cx: &mut Context<Self>) {
         self.openpencil.embed_sync_pending = false;
         let md = serialize_blocks_to_markdown(&self.doc_blocks);
         let doc_id = self.active_doc_id;
-        self.collab_markdown_shadow = md.clone();
         if let Some(c) = self
             .snapshot
             .doc_contents
@@ -1380,8 +1255,12 @@ impl OpenLarkAppView {
             all(target_arch = "wasm32", feature = "wasm-http")
         ))]
         if let Some(handle) = &self.sync_handle {
-            let _ = handle.send_doc_markdown(doc_id, &md);
+            let base = self.doc_collab.base_text();
+            let sent = base == md || handle.send_doc_edit(doc_id, base, &md).is_ok();
             let _ = handle.send_doc_awareness(doc_id, self.local_awareness_json());
+            if sent {
+                self.mark_doc_shared(&md);
+            }
         }
         let ed_handle = self.doc_editor.clone();
         cx.update_entity(&ed_handle, |ed, ecx| {
@@ -2434,72 +2313,28 @@ impl OpenLarkAppView {
         let (r, c) = self.selected_cell;
         let doc_id = self.active_sheet_doc_id;
         let tab_idx = self.active_sheet_tab_idx;
-        let _a1 = format!("{}{}", col_index_to_letters(c), r + 1);
-
-        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
-        if self.server_connected {
-            if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
-                let sheet_id = self
-                    .snapshot
-                    .sheets
-                    .iter()
-                    .find(|s| s.doc_id == doc_id)
-                    .and_then(|s| s.sheets.get(tab_idx))
-                    .map(|w| w.id)
-                    .unwrap_or(1);
-                if let Ok(updated_wb) = client.patch_sheet_cells(
-                    doc_id,
-                    &SheetCellsPatchRequest {
-                        sheet_id,
-                        cells: vec![SheetCellPatch {
-                            a1: _a1.clone(),
-                            raw: raw.to_string(),
-                        }],
-                    },
-                ) {
-                    if let Some(wb) = self.snapshot.sheets.iter_mut().find(|s| s.doc_id == doc_id) {
-                        *wb = updated_wb;
-                    }
-                    return;
-                }
-            }
-        }
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
-        if self.server_connected {
-            if let Some(bridge) = &self.wasm_http {
-                let sheet_id = self
-                    .snapshot
-                    .sheets
-                    .iter()
-                    .find(|s| s.doc_id == doc_id)
-                    .and_then(|s| s.sheets.get(tab_idx))
-                    .map(|w| w.id)
-                    .unwrap_or(1);
-                bridge.patch_sheet_cells(
-                    doc_id,
-                    SheetCellsPatchRequest {
-                        sheet_id,
-                        cells: vec![SheetCellPatch {
-                            a1: _a1.clone(),
-                            raw: raw.to_string(),
-                        }],
-                    },
-                );
-            }
-        }
-
-        if let Some(wb) = self.snapshot.sheets.iter_mut().find(|s| s.doc_id == doc_id) {
-            if let Some(ws) = wb.sheets.get_mut(tab_idx) {
-                ws.rows = ws.rows.max(r + 1);
-                ws.cols = ws.cols.max(c + 1);
-                ws.set_cell_raw(r, c, raw);
-                recalculate_worksheet(ws);
-            }
-            wb.revision += 1;
-        }
+        let Some(wb) = self.snapshot.sheets.iter_mut().find(|s| s.doc_id == doc_id) else {
+            return;
+        };
+        wb.revision += 1;
+        let Some(ws) = wb.sheets.get_mut(tab_idx) else {
+            return;
+        };
+        ws.rows = ws.rows.max(r + 1);
+        ws.cols = ws.cols.max(c + 1);
+        ws.set_cell_raw(r, c, raw);
+        recalculate_worksheet(ws);
+        let req = SheetCellsPatchRequest {
+            sheet_id: ws.id,
+            cells: vec![SheetCellPatch {
+                a1: format!("{}{}", col_index_to_letters(c), r + 1),
+                raw: raw.to_string(),
+            }],
+        };
+        self.write_grid(GridWrite::Cells { doc_id, req });
     }
 
-    fn current_sheet_cell_raw(&self, tab_idx: usize, r: usize, c: usize) -> String {
+    pub(crate) fn current_sheet_cell_raw(&self, tab_idx: usize, r: usize, c: usize) -> String {
         self.snapshot
             .sheets
             .iter()
@@ -2510,7 +2345,7 @@ impl OpenLarkAppView {
             .unwrap_or_default()
     }
 
-    fn set_formula_input_text(&self, val: String, cx: &mut Context<Self>) {
+    pub(crate) fn set_formula_input_text(&self, val: String, cx: &mut Context<Self>) {
         let h = self.formula_input.clone();
         cx.update_entity(&h, |inp, icx| {
             inp.set_value(val);
@@ -2518,7 +2353,7 @@ impl OpenLarkAppView {
         });
     }
 
-    fn sync_formula_input_from_selected(&self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_formula_input_from_selected(&self, cx: &mut Context<Self>) {
         let (r, c) = self.selected_cell;
         let raw = self.current_sheet_cell_raw(self.active_sheet_tab_idx, r, c);
         self.set_formula_input_text(raw, cx);
@@ -2542,6 +2377,7 @@ impl OpenLarkAppView {
         self.set_formula_input_text(raw.clone(), cx);
         if start_editing {
             self.sheet_editing_cell = Some((r, c));
+            self.sheet_edit_original.clone_from(&raw);
             self.sheet_edit_buf = raw;
             self.sheet_edit_caret = self.sheet_edit_buf.len();
         } else if self.sheet_editing_cell != Some((r, c)) {
@@ -2576,9 +2412,15 @@ impl OpenLarkAppView {
         let tab_idx = self.active_sheet_tab_idx;
         let old_raw = self.current_sheet_cell_raw(tab_idx, er, ec);
         let new_val = self.sheet_edit_buf.clone();
+        if new_val == self.sheet_edit_original {
+            // Nothing was changed here; the cell may well have been elsewhere.
+            if self.selected_cell == (er, ec) {
+                self.set_formula_input_text(old_raw, cx);
+            }
+            return;
+        }
         if old_raw != new_val {
-            push_capped(&mut self.sheet_undo_stack, (tab_idx, er, ec, old_raw));
-            self.sheet_redo_stack.clear();
+            self.push_sheet_undo(er, ec, old_raw, new_val.clone());
         }
         let prev_sel = self.selected_cell;
         self.selected_cell = (er, ec);
@@ -2686,8 +2528,7 @@ impl OpenLarkAppView {
                     let tab_idx = self.active_sheet_tab_idx;
                     let old_raw = self.current_sheet_cell_raw(tab_idx, r, c);
                     if !old_raw.is_empty() {
-                        self.sheet_undo_stack.push((tab_idx, r, c, old_raw));
-                        self.sheet_redo_stack.clear();
+                        self.push_sheet_undo(r, c, old_raw, String::new());
                     }
                     self.apply_sheet_formula("", cx);
                     self.set_formula_input_text(String::new(), cx);
@@ -2703,8 +2544,7 @@ impl OpenLarkAppView {
                     let tab_idx = self.active_sheet_tab_idx;
                     let old_raw = self.current_sheet_cell_raw(tab_idx, r, c);
                     if !old_raw.is_empty() {
-                        self.sheet_undo_stack.push((tab_idx, r, c, old_raw));
-                        self.sheet_redo_stack.clear();
+                        self.push_sheet_undo(r, c, old_raw, String::new());
                     }
                     self.apply_sheet_formula("", cx);
                     self.set_formula_input_text(String::new(), cx);
@@ -2721,6 +2561,9 @@ impl OpenLarkAppView {
             }
             _ if is_printable_text_key(key, raw_key, mods) => {
                 if self.sheet_editing_cell.is_none() {
+                    let (r, c) = self.selected_cell;
+                    self.sheet_edit_original =
+                        self.current_sheet_cell_raw(self.active_sheet_tab_idx, r, c);
                     self.sheet_editing_cell = Some(self.selected_cell);
                     self.sheet_edit_buf = raw_key.to_string();
                     self.sheet_edit_caret = self.sheet_edit_buf.len();
@@ -2736,13 +2579,14 @@ impl OpenLarkAppView {
 
     pub fn add_worksheet_tab(&mut self, cx: &mut Context<Self>) {
         let doc_id = self.active_sheet_doc_id;
-        if let Some(wb) = self.snapshot.sheets.iter_mut().find(|s| s.doc_id == doc_id) {
-            let next_id = wb.sheets.iter().map(|w| w.id).max().unwrap_or(0) + 1;
-            let num = wb.sheets.len() + 1;
-            let new_name = format!("工作表 {num}");
+        let books = &self.snapshot.sheets;
+        if let Some(index) = books.iter().position(|s| s.doc_id == doc_id) {
+            let local_id = self.new_grid_id(books[index].sheets.iter().map(|w| w.id));
+            let wb = &mut self.snapshot.sheets[index];
+            let title = format!("工作表 {}", wb.sheets.len() + 1);
             wb.sheets.push(Worksheet {
-                id: next_id,
-                title: new_name,
+                id: local_id,
+                title: title.clone(),
                 rows: 26,
                 cols: 14,
                 cells: Vec::new(),
@@ -2751,6 +2595,7 @@ impl OpenLarkAppView {
             self.active_sheet_tab_idx = wb.sheets.len().saturating_sub(1);
             self.selected_cell = (0, 0);
             self.sheet_editing_cell = None;
+            self.write_grid(GridWrite::AddWorksheet { doc_id, local_id, title });
         }
         self.sync_formula_input_from_selected(cx);
     }
@@ -2800,54 +2645,6 @@ impl OpenLarkAppView {
         self.sheet_cell_align.insert(key, next);
     }
 
-    pub fn sheet_undo(&mut self, cx: &mut Context<Self>) {
-        let Some((tab_idx, r, c, prev_raw)) = self.sheet_undo_stack.pop() else {
-            return;
-        };
-        let cur_raw = self.current_sheet_cell_raw(tab_idx, r, c);
-        self.sheet_redo_stack.push((tab_idx, r, c, cur_raw));
-        self.active_sheet_tab_idx = tab_idx;
-        self.selected_cell = (r, c);
-        self.sheet_editing_cell = None;
-        if let Some(wb) = self
-            .snapshot
-            .sheets
-            .iter_mut()
-            .find(|s| s.doc_id == self.active_sheet_doc_id)
-        {
-            if let Some(ws) = wb.sheets.get_mut(tab_idx) {
-                ws.set_cell_raw(r, c, &prev_raw);
-                recalculate_worksheet(ws);
-            }
-            wb.revision += 1;
-        }
-        self.set_formula_input_text(prev_raw, cx);
-    }
-
-    pub fn sheet_redo(&mut self, cx: &mut Context<Self>) {
-        let Some((tab_idx, r, c, next_raw)) = self.sheet_redo_stack.pop() else {
-            return;
-        };
-        let cur_raw = self.current_sheet_cell_raw(tab_idx, r, c);
-        self.sheet_undo_stack.push((tab_idx, r, c, cur_raw));
-        self.active_sheet_tab_idx = tab_idx;
-        self.selected_cell = (r, c);
-        self.sheet_editing_cell = None;
-        if let Some(wb) = self
-            .snapshot
-            .sheets
-            .iter_mut()
-            .find(|s| s.doc_id == self.active_sheet_doc_id)
-        {
-            if let Some(ws) = wb.sheets.get_mut(tab_idx) {
-                ws.set_cell_raw(r, c, &next_raw);
-                recalculate_worksheet(ws);
-            }
-            wb.revision += 1;
-        }
-        self.set_formula_input_text(next_raw, cx);
-    }
-
     pub fn advance_base_record_status(&mut self, record_id: u64, _cx: &mut Context<Self>) {
         self.push_base_undo();
         let doc_id = self.active_base_doc_id;
@@ -2867,43 +2664,21 @@ impl OpenLarkAppView {
             }
             table.revision += 1;
         }
-        if let Some((_ns, _prog, _done)) = next_status {
-            #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
-            if self.server_connected {
-                if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
-                    let _ = client.patch_base_record(
-                        doc_id,
-                        record_id,
-                        &PatchBaseRecordRequest {
-                            status: Some(_ns),
-                            progress: Some(_prog),
-                            done: Some(_done),
-                            title: None,
-                        },
-                    );
-                }
-            }
-            #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
-            if self.server_connected {
-                if let Some(bridge) = &self.wasm_http {
-                    bridge.patch_base_record(
-                        doc_id,
-                        record_id,
-                        PatchBaseRecordRequest {
-                            status: Some(_ns),
-                            progress: Some(_prog),
-                            done: Some(_done),
-                            title: None,
-                        },
-                    );
-                }
-            }
+        if let Some((status, progress, done)) = next_status {
+            let req = PatchBaseRecordRequest {
+                status: Some(status),
+                progress: Some(progress),
+                done: Some(done),
+                title: None,
+            };
+            self.send_base_patch(doc_id, record_id, req);
         }
     }
 
     pub fn toggle_base_record_done(&mut self, record_id: u64, _cx: &mut Context<Self>) {
         self.push_base_undo();
         let doc_id = self.active_base_doc_id;
+        let mut req = None;
         if let Some(table) = self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id) {
             if let Some(rec) = table.records.iter_mut().find(|r| r.id == record_id) {
                 rec.done = !rec.done;
@@ -2913,8 +2688,17 @@ impl OpenLarkAppView {
                     BaseStatus::Todo
                 };
                 rec.progress = if rec.done { 100 } else { 15 };
+                req = Some(PatchBaseRecordRequest {
+                    status: Some(rec.status),
+                    progress: Some(rec.progress),
+                    done: Some(rec.done),
+                    title: None,
+                });
             }
             table.revision += 1;
+        }
+        if let Some(req) = req {
+            self.send_base_patch(doc_id, record_id, req);
         }
     }
 
@@ -2924,67 +2708,31 @@ impl OpenLarkAppView {
 
     pub fn add_base_record_with_title(&mut self, title: &str, cx: &mut Context<Self>) {
         self.push_base_undo();
-        let doc_id = self.active_base_doc_id;
-        let next_id = self
-            .snapshot
-            .bases
-            .iter()
-            .flat_map(|b| b.records.iter())
-            .map(|r| r.id)
-            .max()
-            .unwrap_or(10)
-            + 1;
+        let ids = || self.snapshot.bases.iter().flat_map(|b| b.records.iter()).map(|r| r.id);
+        let number = ids().filter(|id| *id < LOCAL_IDS).max().unwrap_or(10) + 1;
+        let id = self.new_grid_id(ids()).max(number);
         let clean = if title.trim().is_empty() {
-            format!("新增需求项 #{next_id}")
+            format!("新增需求项 #{number}")
         } else {
             title.trim().to_string()
         };
-        let req = CreateBaseRecordRequest {
-            title: clean,
-            owner: self.snapshot.user.name.clone(),
-            status: BaseStatus::Todo,
-            priority: "P1".to_string(),
-            progress: 10,
-            due_date: "2026-12-12".to_string(),
-            module_tag: "套件".to_string(),
-        };
-        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
-        if self.server_connected {
-            if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
-                if let Ok(updated) = client.create_base_record(doc_id, &req) {
-                    if let Some(table) = self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id) {
-                        *table = updated;
-                    }
-                    let h = self.base_new_title_input.clone();
-                    cx.update_entity(&h, |inp, icx| {
-                        inp.set_value("");
-                        icx.notify();
-                    });
-                    return;
-                }
-            }
-        }
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
-        if self.server_connected {
-            if let Some(bridge) = &self.wasm_http {
-                bridge.create_base_record(doc_id, req.clone());
-            }
-        }
+        let doc_id = self.active_base_doc_id;
         if let Some(table) = self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id) {
             table.records.push(BaseRecord {
-                id: next_id,
-                title: req.title,
-                owner: req.owner,
-                status: req.status,
-                priority: req.priority,
+                id,
+                title: clean,
+                owner: self.snapshot.user.name.clone(),
+                status: BaseStatus::Todo,
+                priority: "P1".to_string(),
                 estimate_days: 2,
-                progress: req.progress,
-                due_date: req.due_date,
+                progress: 10,
+                due_date: "2026-12-12".to_string(),
                 done: false,
-                module_tag: req.module_tag,
+                module_tag: "套件".to_string(),
             });
             table.revision += 1;
         }
+        self.share_new_base_record(id);
         let h = self.base_new_title_input.clone();
         cx.update_entity(&h, |inp, icx| {
             inp.set_value("");
@@ -2995,27 +2743,6 @@ impl OpenLarkAppView {
     pub fn delete_base_record(&mut self, record_id: u64, _cx: &mut Context<Self>) {
         self.push_base_undo();
         let doc_id = self.active_base_doc_id;
-        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
-        if self.server_connected {
-            if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
-                if let Ok(updated) = client.delete_base_record(doc_id, record_id) {
-                    if let Some(table) = self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id)
-                    {
-                        *table = updated;
-                    }
-                    if self.base_edit_cell.as_ref().map(|(id, _)| *id) == Some(record_id) {
-                        self.base_edit_cell = None;
-                    }
-                    return;
-                }
-            }
-        }
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
-        if self.server_connected {
-            if let Some(bridge) = &self.wasm_http {
-                bridge.delete_base_record(doc_id, record_id);
-            }
-        }
         if let Some(table) = self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id) {
             table.records.retain(|r| r.id != record_id);
             table.revision += 1;
@@ -3023,24 +2750,14 @@ impl OpenLarkAppView {
         if self.base_edit_cell.as_ref().map(|(id, _)| *id) == Some(record_id) {
             self.base_edit_cell = None;
         }
+        self.write_grid(GridWrite::DeleteRecord { doc_id, record_id });
     }
 
     fn write_base_field(&mut self, record_id: u64, field: &str, value: &str) {
         let doc_id = self.active_base_doc_id;
         if let Some(table) = self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id) {
             if let Some(rec) = table.records.iter_mut().find(|r| r.id == record_id) {
-                match field {
-                    "title" => rec.title = value.to_string(),
-                    "owner" => rec.owner = value.to_string(),
-                    "days" => {
-                        if let Ok(v) = value.trim().parse::<f32>() {
-                            rec.estimate_days = v.round().clamp(0.0, 255.0) as u8;
-                        }
-                    }
-                    "due" => rec.due_date = value.to_string(),
-                    "module" => rec.module_tag = value.to_string(),
-                    _ => {}
-                }
+                set_base_field(rec, field, value);
             }
             table.revision += 1;
         }
@@ -3074,6 +2791,7 @@ impl OpenLarkAppView {
                 _ => String::new(),
             })
             .unwrap_or_default();
+        self.base_edit_original.clone_from(&current);
         self.base_edit_buf = current;
         self.base_edit_caret = self.base_edit_buf.len();
         self.base_edit_cell = Some((record_id, field.to_string()));
@@ -3088,6 +2806,22 @@ impl OpenLarkAppView {
         };
         let buf = self.base_edit_buf.clone();
         self.write_base_field(record_id, &field, &buf);
+        self.finish_base_edit(record_id, &field);
+    }
+
+    /// Fields are written locally with every key and sent when editing ends.
+    fn finish_base_edit(&mut self, record_id: u64, field: &str) {
+        let value = self.base_edit_buf.clone();
+        self.finish_base_undo(record_id, field, &value);
+        if field == "title" && self.base_edit_buf != self.base_edit_original {
+            let req = PatchBaseRecordRequest {
+                status: None,
+                progress: None,
+                done: None,
+                title: Some(self.base_edit_buf.clone()),
+            };
+            self.send_base_patch(self.active_base_doc_id, record_id, req);
+        }
     }
 
     pub fn handle_base_edit_key(&mut self, key: &str, raw_key: &str, mods: Modifiers) -> bool {
@@ -3109,6 +2843,7 @@ impl OpenLarkAppView {
             }
             "escape" => {
                 self.base_edit_cell = None;
+                self.finish_base_edit(record_id, &field);
                 true
             }
             "backspace" => {
@@ -5015,10 +4750,11 @@ impl OpenLarkAppView {
                     Ok(remote) => {
                         self.snapshot = remote;
                         self.server_connected = true;
+                        self.reset_grid_collab();
                         self.close_connection_settings();
                         self.live_sync_status = "同步中...".to_string();
                         self.load_active_doc_blocks();
-                        let md = self.collab_markdown_shadow.clone();
+                        let md = self.active_doc_markdown();
                         let ed_h = self.doc_editor.clone();
                         cx.update_entity(&ed_h, |ed, ecx| {
                             *ed = TextAreaState::new(md).with_wrap_columns(64);
@@ -5171,6 +4907,23 @@ impl OpenLarkAppView {
     )))]
     pub fn start_or_switch_sync(&mut self) {}
 
+    /// Whether every channel is connected and the document is complete.
+    #[cfg(any(
+        all(not(target_arch = "wasm32"), feature = "native-http"),
+        all(target_arch = "wasm32", feature = "wasm-http")
+    ))]
+    pub fn is_live(&self) -> bool {
+        let channels = |sub: &openlark_core::sync_client::SyncSubscription| {
+            [sub.doc_id, sub.sheet_id, sub.slides_id, sub.base_id].iter().flatten().count()
+                + sub.rooms.len()
+        };
+        self.sync_handle.as_ref().is_some_and(|handle| {
+            let status = handle.status();
+            let expected = channels(&self.sync_subscription_for_active());
+            status.caught_up && status.connected_channels.len() == expected
+        })
+    }
+
     /// Drain background CRDT/WebSocket events and apply them to UI state.
     pub fn poll_remote_sync(&mut self, cx: &mut Context<Self>) -> bool {
         self.poll_remote_sync_count(cx) > 0
@@ -5204,10 +4957,11 @@ impl OpenLarkAppView {
                             if url == self.server_url.trim_end_matches('/') || self.server_url.trim().is_empty() {
                                 self.snapshot = snapshot;
                                 self.server_connected = true;
+                                self.reset_grid_collab();
                                 self.close_connection_settings();
                                 self.live_sync_status = "同步中...".to_string();
                                 self.load_active_doc_blocks();
-                                let md = self.collab_markdown_shadow.clone();
+                                let md = self.active_doc_markdown();
                                 let ed_h = self.doc_editor.clone();
                                 cx.update_entity(&ed_h, |ed, ecx| {
                                     *ed = TextAreaState::new(md).with_wrap_columns(64);
@@ -5226,6 +4980,7 @@ impl OpenLarkAppView {
                         }
                         WasmHttpEvent::SnapshotRefreshed(remote) => {
                             self.snapshot = remote;
+                            self.reset_grid_collab();
                             self.refresh_drive_tree(cx);
                             changed = true;
                         }
@@ -5235,6 +4990,7 @@ impl OpenLarkAppView {
                             snapshot,
                         } => {
                             self.snapshot = snapshot;
+                            self.reset_grid_collab();
                             self.refresh_drive_tree(cx);
                             self.template_dialog_open = false;
                             self.create_dialog_open = false;
@@ -5287,26 +5043,17 @@ impl OpenLarkAppView {
                                 changed = true;
                             }
                         }
+                        WasmHttpEvent::GridWriteDone { write, result } => {
+                            self.on_grid_answer(&write, result);
+                            self.refresh_formula_input(cx);
+                            changed = true;
+                        }
                         WasmHttpEvent::SheetUpdated(updated_wb) => {
-                            let doc_id = updated_wb.doc_id;
-                            if let Some(wb) =
-                                self.snapshot.sheets.iter_mut().find(|s| s.doc_id == doc_id)
-                            {
-                                *wb = updated_wb;
-                                if doc_id == self.active_sheet_doc_id {
-                                    self.sync_formula_input_from_selected(cx);
-                                }
-                                changed = true;
-                            }
+                            changed |= self.adopt_workbook(updated_wb);
+                            self.refresh_formula_input(cx);
                         }
                         WasmHttpEvent::BaseUpdated(updated_table) => {
-                            let doc_id = updated_table.doc_id;
-                            if let Some(table) =
-                                self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id)
-                            {
-                                *table = updated_table;
-                                changed = true;
-                            }
+                            changed |= self.adopt_base_table(updated_table);
                         }
                         WasmHttpEvent::SlidesUpdated(updated_deck) => {
                             let doc_id = updated_deck.doc_id;
@@ -5399,6 +5146,12 @@ impl OpenLarkAppView {
                 }
             }
 
+            for message in std::mem::take(&mut self.grid_outbox.rejected) {
+                let text = crate::i18n::t(self.admin_extras.locale, "sync.write_rejected");
+                self.push_toast(&format!("{text}: {message}"), ToastKind::Error, cx);
+                changed = true;
+            }
+
             if let Some(events) = self.sync_handle.as_ref().map(|h| h.poll_events()) {
                 for ev in events {
                     processed = processed.saturating_add(1);
@@ -5428,27 +5181,14 @@ impl OpenLarkAppView {
                             doc_id, markdown, ..
                         }
                         | RemoteSyncEvent::DocUpdated {
-                            doc_id,
-                            remote: true,
-                            markdown,
-                            ..
-                        } => {
-                            if doc_id == self.active_doc_id && markdown != self.collab_markdown_shadow
-                            {
-                                self.apply_remote_doc_markdown(&markdown, cx);
-                                changed = true;
-                            }
-                        }
-                        RemoteSyncEvent::DocUpdated {
-                            doc_id,
-                            remote: false,
-                            markdown,
-                            ..
+                            doc_id, markdown, ..
                         } => {
                             if doc_id == self.active_doc_id {
-                                self.collab_markdown_shadow = markdown;
-                                self.live_sync_status = "已同步".to_string();
-                                changed = true;
+                                changed |= self.apply_shared_doc(&markdown, cx);
+                                if self.live_sync_status != "已同步" {
+                                    self.live_sync_status = "已同步".to_string();
+                                    changed = true;
+                                }
                             }
                         }
                         RemoteSyncEvent::DocPeers { doc_id, peers } => {
@@ -5460,32 +5200,11 @@ impl OpenLarkAppView {
                         RemoteSyncEvent::SheetCellsPatched {
                             doc_id,
                             sheet_id,
+                            revision,
                             cells,
                         } => {
-                            if let Some(wb) =
-                                self.snapshot.sheets.iter_mut().find(|s| s.doc_id == doc_id)
-                            {
-                                let ws_idx = wb
-                                    .sheets
-                                    .iter()
-                                    .position(|ws| ws.id == sheet_id)
-                                    .unwrap_or(0);
-                                if let Some(ws) = wb.sheets.get_mut(ws_idx) {
-                                    for delta in &cells {
-                                        let (r, c) = parse_a1(&delta.a1)
-                                            .unwrap_or((delta.row, delta.col));
-                                        ws.rows = ws.rows.max(r + 1);
-                                        ws.cols = ws.cols.max(c + 1);
-                                        ws.set_cell_raw(r, c, &delta.raw);
-                                    }
-                                    recalculate_worksheet(ws);
-                                }
-                                wb.revision += 1;
-                                if doc_id == self.active_sheet_doc_id {
-                                    self.sync_formula_input_from_selected(cx);
-                                }
-                                changed = true;
-                            }
+                            changed |=
+                                self.apply_sheet_cells(doc_id, sheet_id, revision, &cells, cx);
                         }
                         RemoteSyncEvent::SlidesPresenter {
                             doc_id,
@@ -5505,30 +5224,7 @@ impl OpenLarkAppView {
                         }
                         RemoteSyncEvent::BaseChanged { doc_id, .. } => {
                             if doc_id == self.active_base_doc_id && self.server_connected {
-                                #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
-                                if let Ok(client) =
-                                    openlark_core::client::OpenLarkHttpClient::new(&self.server_url)
-                                {
-                                    if let Ok(remote) = client.snapshot() {
-                                        if let Some(remote_base) =
-                                            remote.bases.into_iter().find(|b| b.doc_id == doc_id)
-                                        {
-                                            if let Some(local_base) = self
-                                                .snapshot
-                                                .bases
-                                                .iter_mut()
-                                                .find(|b| b.doc_id == doc_id)
-                                            {
-                                                *local_base = remote_base;
-                                                changed = true;
-                                            }
-                                        }
-                                    }
-                                }
-                                #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
-                                if let Some(bridge) = &self.wasm_http {
-                                    bridge.refresh_base(doc_id);
-                                }
+                                changed |= self.refresh_base(doc_id);
                             }
                         }
                         RemoteSyncEvent::RoomMessage { room, payload } => {
@@ -5561,9 +5257,18 @@ impl OpenLarkAppView {
                             self.live_sync_status = "重连中...".to_string();
                             changed = true;
                         }
+                        RemoteSyncEvent::ChannelLive { channel } => {
+                            self.on_channel_live(&channel, cx);
+                            changed = true;
+                        }
+                        RemoteSyncEvent::DocBlocked { doc_id, reason } => {
+                            if doc_id == self.active_doc_id && reason.is_some() {
+                                self.on_doc_blocked(cx);
+                                changed = true;
+                            }
+                        }
                         RemoteSyncEvent::SheetCursor { .. }
                         | RemoteSyncEvent::SlidesCursor { .. }
-                        | RemoteSyncEvent::DocBlocked { .. }
                         | RemoteSyncEvent::DocError { .. } => {}
                     }
                 }
@@ -5578,47 +5283,6 @@ impl OpenLarkAppView {
                 0
             }
         }
-    }
-
-    #[cfg(any(
-        all(not(target_arch = "wasm32"), feature = "native-http"),
-        all(target_arch = "wasm32", feature = "wasm-http")
-    ))]
-    fn apply_remote_doc_markdown(&mut self, markdown: &str, cx: &mut Context<Self>) {
-        let doc_id = self.active_doc_id;
-        let prev_block_idx = self
-            .active_block_id
-            .and_then(|aid| self.doc_blocks.iter().position(|b| b.id == aid));
-        let prev_caret = prev_block_idx
-            .and_then(|idx| self.doc_blocks.get(idx))
-            .map(|b| b.caret)
-            .unwrap_or(0);
-
-        self.collab_markdown_shadow = markdown.to_string();
-        if let Some(c) = self
-            .snapshot
-            .doc_contents
-            .iter_mut()
-            .find(|c| c.doc_id == doc_id)
-        {
-            c.markdown = markdown.to_string();
-            c.callout = None;
-        }
-        self.doc_blocks = parse_doc_to_blocks(markdown, None, &mut self.next_block_id);
-        if let Some(idx) = prev_block_idx {
-            if let Some(blk) = self.doc_blocks.get_mut(idx) {
-                blk.caret = clamp_caret_boundary(&blk.text, prev_caret);
-                self.active_block_id = Some(blk.id);
-            } else {
-                self.active_block_id = None;
-            }
-        }
-        let ed_handle = self.doc_editor.clone();
-        let md_owned = markdown.to_string();
-        cx.update_entity(&ed_handle, |ed, ecx| {
-            *ed = TextAreaState::new(md_owned).with_wrap_columns(64);
-            ecx.notify();
-        });
     }
 
     pub fn copy_share_link(&mut self, cx: &mut Context<Self>) {
@@ -5690,7 +5354,22 @@ impl OpenLarkAppView {
     }
 }
 
-fn push_capped<T>(stack: &mut Vec<T>, item: T) {
+pub(crate) fn set_base_field(rec: &mut BaseRecord, field: &str, value: &str) {
+    match field {
+        "title" => rec.title = value.to_string(),
+        "owner" => rec.owner = value.to_string(),
+        "days" => {
+            if let Ok(v) = value.trim().parse::<f32>() {
+                rec.estimate_days = v.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        "due" => rec.due_date = value.to_string(),
+        "module" => rec.module_tag = value.to_string(),
+        _ => {}
+    }
+}
+
+pub(crate) fn push_capped<T>(stack: &mut Vec<T>, item: T) {
     if stack.len() >= MAX_UNDO_HISTORY {
         stack.remove(0);
     }

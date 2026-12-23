@@ -7,20 +7,20 @@ use futures_util::{SinkExt, StreamExt};
 use openlark_collab::{
     decode_client_msg, decode_ops, encode_ops, encode_server_msg, read_only_projection,
     read_only_projection_view, ClientMessage, Doc, Op, ServerMessage, SnapshotPayload, SyncMode,
-    ROOT,
 };
+use openlark_core::doc_merge::apply_markdown_edit;
 use openlark_core::model::CellDelta;
-use openlark_ooxml::markdown::{parse_markdown, to_markdown, MdBlock, MdSpan};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Mutex, RwLock};
 
+use crate::collab_doc::Committed;
 use crate::db::Db;
 use crate::security::MetricsRegistry;
 use crate::state::ServerStore;
 use crate::storage::{ClusterBusBackend, ClusterConfig};
 
-const SNAPSHOT_INTERVAL_OPS: u64 = 200;
+pub(crate) const SNAPSHOT_INTERVAL_OPS: u64 = 200;
 const DEFAULT_GC_TOMBSTONE_THRESHOLD: u64 = 50;
 const MAX_AWARENESS_BYTES: usize = 4096;
 const PEER_COLORS: [&str; 6] = [
@@ -152,8 +152,10 @@ pub struct CollabHub {
     gc_tombstone_threshold: AtomicU64,
     total_compactions: AtomicU64,
     total_tombstones_pruned: AtomicU64,
-    cluster_bus: Arc<ClusterBusBackend>,
-    doc_rooms: RwLock<HashMap<u64, Arc<Mutex<DocRoom>>>>,
+    pub(crate) cluster_bus: Arc<ClusterBusBackend>,
+    pub(crate) doc_rooms: RwLock<HashMap<u64, Arc<Mutex<DocRoom>>>>,
+    /// Held while a document room is being loaded, because loading may write.
+    pub(crate) doc_loading: Mutex<()>,
     sheet_rooms: RwLock<HashMap<u64, HashMap<u64, JsonPeer>>>,
     slides_rooms: RwLock<HashMap<u64, HashMap<u64, JsonPeer>>>,
     base_rooms: RwLock<HashMap<u64, Arc<Mutex<BaseRoomState>>>>,
@@ -184,6 +186,7 @@ impl CollabHub {
             total_tombstones_pruned: AtomicU64::new(0),
             cluster_bus,
             doc_rooms: RwLock::new(HashMap::new()),
+            doc_loading: Mutex::new(()),
             sheet_rooms: RwLock::new(HashMap::new()),
             slides_rooms: RwLock::new(HashMap::new()),
             base_rooms: RwLock::new(HashMap::new()),
@@ -218,49 +221,43 @@ impl CollabHub {
         }
     }
 
-    /// Runs `compact_at_barrier` on a locked `DocRoom` if `force` is true or
-    /// tombstone count >= configured threshold, persisting the compacted snapshot.
-    fn maybe_compact_locked_room(&self, room: &mut DocRoom, db: &Db, force: bool) -> usize {
-        let stats = room.doc.tombstone_stats();
-        let threshold = self.gc_tombstone_threshold.load(Ordering::Relaxed) as usize;
-        if !force && stats.tombstones < threshold {
+    /// Drops the attributes of deleted blocks and stores a fresh snapshot, if `force`
+    /// is set or enough changed since the last run. Returns the reclaimed tombstones,
+    /// which is always 0: an offline client may still refer to any deleted character,
+    /// and removing one would strand that client's edits (`spec/protocol.md` §11).
+    pub(crate) fn maybe_compact_locked_room(&self, room: &mut DocRoom, db: &Db, force: bool) -> usize {
+        let threshold = self.gc_tombstone_threshold.load(Ordering::Relaxed);
+        if room.ops_since_gc == 0 || (!force && room.ops_since_gc < threshold) {
             return 0;
         }
-        if stats.tombstones == 0 {
+        let tombstones = room.doc.tombstone_stats().tombstones;
+        if tombstones == 0 || (!force && (tombstones as u64) < threshold) {
             return 0;
         }
-        let (_min_acked_seq, barrier_clock, _peers) = room.compute_barrier();
-        if barrier_clock == 0 {
-            return 0;
-        }
-        let pruned = room.doc.compact_at_barrier(barrier_clock);
-        if pruned > 0 {
-            if let Ok(state_bytes) = room.doc.encode_state() {
-                if db
-                    .save_doc_snapshot(room.doc_id, room.head_seq, &state_bytes)
-                    .is_ok()
-                {
-                    room.last_snapshot_seq = room.head_seq;
-                }
+        let (_, barrier_clock, _) = room.compute_barrier();
+        let pruned = room.doc.compact();
+        if let Ok(state) = room.doc.encode_state() {
+            if db.save_doc_snapshot(room.doc_id, room.head_seq, &state).is_ok() {
+                room.last_snapshot_seq = room.head_seq;
             }
-            room.ops_since_gc = 0;
-            room.total_compactions += 1;
-            room.total_tombstones_pruned += pruned as u64;
-            room.last_barrier_clock = barrier_clock;
-            self.total_compactions.fetch_add(1, Ordering::Relaxed);
-            self.total_tombstones_pruned
-                .fetch_add(pruned as u64, Ordering::Relaxed);
-            self.cluster_bus.publish(
-                &format!("doc:{}", room.doc_id),
-                json!({
-                    "event": "tombstone_gc",
-                    "docId": room.doc_id,
-                    "pruned": pruned,
-                    "barrierClock": barrier_clock,
-                    "headSeq": room.head_seq,
-                }),
-            );
         }
+        room.ops_since_gc = 0;
+        room.total_compactions += 1;
+        room.total_tombstones_pruned += pruned as u64;
+        room.last_barrier_clock = barrier_clock;
+        self.total_compactions.fetch_add(1, Ordering::Relaxed);
+        self.total_tombstones_pruned
+            .fetch_add(pruned as u64, Ordering::Relaxed);
+        self.cluster_bus.publish(
+            &format!("doc:{}", room.doc_id),
+            json!({
+                "event": "tombstone_gc",
+                "docId": room.doc_id,
+                "pruned": pruned,
+                "barrierClock": barrier_clock,
+                "headSeq": room.head_seq,
+            }),
+        );
         pruned
     }
 
@@ -274,7 +271,7 @@ impl CollabHub {
         Some(self.maybe_compact_locked_room(&mut room, db, force))
     }
 
-    /// Sweeps all active doc rooms for safe `compact_at_barrier` tombstone GC.
+    /// Sweeps all active doc rooms and compacts the ones with enough changes.
     pub async fn compact_all_rooms(&self, db: &Db, force: bool) -> (usize, usize) {
         let arcs: Vec<Arc<Mutex<DocRoom>>> = {
             let rooms = self.doc_rooms.read().await;
@@ -284,11 +281,9 @@ impl CollabHub {
         let mut total_pruned = 0usize;
         for arc in arcs {
             let mut room = arc.lock().await;
-            let pruned = self.maybe_compact_locked_room(&mut room, db, force);
-            if pruned > 0 {
-                rooms_compacted += 1;
-                total_pruned += pruned;
-            }
+            let runs = room.total_compactions;
+            total_pruned += self.maybe_compact_locked_room(&mut room, db, force);
+            rooms_compacted += usize::from(room.total_compactions > runs);
         }
         (rooms_compacted, total_pruned)
     }
@@ -313,155 +308,6 @@ impl CollabHub {
             out.push(room.gc_stats());
         }
         out
-    }
-
-    async fn get_or_load_doc_room(
-        &self,
-        doc_id: u64,
-        db: &Db,
-        store: &Arc<RwLock<ServerStore>>,
-    ) -> Result<Arc<Mutex<DocRoom>>, String> {
-        {
-            let rooms = self.doc_rooms.read().await;
-            if let Some(r) = rooms.get(&doc_id) {
-                return Ok(Arc::clone(r));
-            }
-        }
-
-        // Load or hydrate outside global map lock, then insert atomically
-        let (mut head_seq, mut history_epoch) = db.get_doc_head(doc_id)?;
-        if history_epoch == 0 {
-            history_epoch = 1;
-        }
-        let snap = db.load_latest_doc_snapshot(doc_id)?;
-        let (mut doc, snap_seq) = match snap {
-            Some((s_seq, bytes)) => {
-                let d = Doc::decode_state(&bytes).map_err(|e| e.to_string())?;
-                (d, s_seq)
-            }
-            None => (Doc::new_server(), 0),
-        };
-        let trailing_ops = db.load_doc_ops_after(doc_id, snap_seq)?;
-        for stored in &trailing_ops {
-            let ops = decode_ops(&stored.op_bytes).map_err(|e| e.to_string())?;
-            for op in ops {
-                doc.apply(op).map_err(|e| e.to_string())?;
-            }
-            head_seq = head_seq.max(stored.seq);
-        }
-
-        // If doc has never been materialized into CRDT ops yet, hydrate from doc_contents markdown
-        if head_seq == 0 && snap_seq == 0 && trailing_ops.is_empty() {
-            let md = {
-                let g = store.read().await;
-                g.snapshot
-                    .doc_contents
-                    .iter()
-                    .find(|c| c.doc_id == doc_id)
-                    .map(|c| c.markdown.clone())
-                    .unwrap_or_default()
-            };
-            if !md.trim().is_empty() {
-                let (hydrated, ops) = markdown_to_doc_and_ops(&md, 1)?;
-                if !ops.is_empty() {
-                    let encoded: Vec<Vec<u8>> = ops
-                        .iter()
-                        .map(|op| encode_ops(std::slice::from_ref(op)).map_err(|e| e.to_string()))
-                        .collect::<Result<_, _>>()?;
-                    head_seq = db.append_doc_ops(doc_id, 1, 1, &encoded, history_epoch)?;
-                    doc = hydrated;
-                }
-            } else {
-                db.set_doc_head(doc_id, 0, history_epoch)?;
-            }
-        }
-
-        let mut rooms = self.doc_rooms.write().await;
-        if let Some(existing) = rooms.get(&doc_id) {
-            return Ok(Arc::clone(existing));
-        }
-        let initial_lamport = doc.lamport();
-        let mut seq_to_clock = BTreeMap::new();
-        if head_seq > 0 {
-            seq_to_clock.insert(head_seq, initial_lamport);
-        }
-        let room = Arc::new(Mutex::new(DocRoom {
-            doc_id,
-            doc,
-            head_seq,
-            history_epoch,
-            last_snapshot_seq: snap_seq,
-            peers: HashMap::new(),
-            seq_to_clock,
-            ops_since_gc: 0,
-            total_compactions: 0,
-            total_tombstones_pruned: 0,
-            last_barrier_clock: 0,
-        }));
-        rooms.insert(doc_id, Arc::clone(&room));
-        Ok(room)
-    }
-
-    pub async fn sync_doc_from_markdown(&self, doc_id: u64, markdown: &str, db: &Db) -> Result<(), String> {
-        let (_, epoch) = db.get_doc_head(doc_id)?;
-        let (mut new_doc, _ops) = markdown_to_doc_and_ops(markdown, 1)?;
-        let state_bytes = new_doc.encode_state().map_err(|e| e.to_string())?;
-        let new_seq = 1u64;
-        let new_epoch = epoch.max(1) + 1;
-        db.reset_doc_history_with_snapshot(doc_id, new_seq, new_epoch, &state_bytes)?;
-
-        let rooms = self.doc_rooms.read().await;
-        if let Some(room_arc) = rooms.get(&doc_id) {
-            let mut room = room_arc.lock().await;
-            room.doc = new_doc;
-            room.head_seq = new_seq;
-            room.history_epoch = new_epoch;
-            room.last_snapshot_seq = new_seq;
-        }
-        Ok(())
-    }
-
-    /// Called when restoring a version: bumps `history_epoch`, updates SQLite & active room,
-    /// and notifies connected clients so stale replicas cleanly detect epoch change.
-    pub async fn restore_doc_epoch(
-        &self,
-        doc_id: u64,
-        markdown: &str,
-        snapshot_bytes: Option<&[u8]>,
-        db: &Db,
-    ) -> Result<(u64, u64), String> {
-        let (cur_seq, cur_epoch) = db.get_doc_head(doc_id)?;
-        let new_epoch = cur_epoch.max(1) + 1;
-        let (mut new_doc, state_bytes) = if let Some(bytes) = snapshot_bytes {
-            let mut d = Doc::decode_state(bytes).map_err(|e| e.to_string())?;
-            let encoded = d.encode_state().map_err(|e| e.to_string())?;
-            (d, encoded)
-        } else {
-            let (mut d, _) = markdown_to_doc_and_ops(markdown, 1)?;
-            let encoded = d.encode_state().map_err(|e| e.to_string())?;
-            (d, encoded)
-        };
-        let new_seq = cur_seq.max(1);
-        let _ = new_doc.view();
-        db.reset_doc_history_with_snapshot(doc_id, new_seq, new_epoch, &state_bytes)?;
-
-        let rooms = self.doc_rooms.read().await;
-        if let Some(room_arc) = rooms.get(&doc_id) {
-            let mut room = room_arc.lock().await;
-            room.doc = new_doc;
-            room.head_seq = new_seq;
-            room.history_epoch = new_epoch;
-            room.last_snapshot_seq = new_seq;
-            if let Ok(err_frame) = encode_server_msg(&ServerMessage::Error {
-                code: "history_changed".into(),
-                message: "document restored to a saved version".into(),
-            }) {
-                for peer in room.peers.values() {
-                    let _ = peer.tx.send(err_frame.clone());
-                }
-            }
-        }
-        Ok((new_seq, new_epoch))
     }
 
     /// Serves a binary CRDT WebSocket connection at `GET /api/sync`.
@@ -541,8 +387,9 @@ impl CollabHub {
         let color = PEER_COLORS[(user_id as usize) % PEER_COLORS.len()].to_string();
 
         // Join room & send Welcome + Catch-up / Projection + Peer Awareness
-        let initial_frames = {
+        let (initial_frames, epoch) = {
             let mut room = room_arc.lock().await;
+            let epoch = room.history_epoch;
             let v2 = wants_v2 || client_epoch.is_some();
             let effective_last_seq = if client_epoch.is_some_and(|ep| ep != room.history_epoch) {
                 0
@@ -674,7 +521,7 @@ impl CollabHub {
                     tx: tx.clone(),
                 },
             );
-            frames
+            (frames, epoch)
         };
 
         let (mut sink, mut stream) = socket.split();
@@ -690,6 +537,8 @@ impl CollabHub {
             tokio::select! {
                 outbound = rx.recv() => {
                     match outbound {
+                        // An empty frame asks this connection to close.
+                        Some(frame) if frame.is_empty() => break,
                         Some(frame) => {
                             if sink.send(Message::Binary(frame.into())).await.is_err() {
                                 break;
@@ -746,139 +595,45 @@ impl CollabHub {
                                     }
 
                                     let mut room = room_arc.lock().await;
-                                    let first_seq = room.head_seq + 1;
-                                    let count = ops.len() as u64;
-                                    let mut encoded_each = Vec::with_capacity(ops.len());
-                                    let mut apply_err = None;
-                                    for op in &ops {
-                                        match encode_ops(std::slice::from_ref(op)) {
-                                            Ok(b) => encoded_each.push(b),
-                                            Err(e) => {
-                                                apply_err = Some(e.to_string());
-                                                break;
+                                    if room.history_epoch != epoch {
+                                        // Restored while this batch was on its way. The client was
+                                        // told already; its operations belong to the old history.
+                                        break;
+                                    }
+                                    let committed = self
+                                        .commit_doc_ops(&mut room, &ops, user_id, Some(conn_id), &db, &store)
+                                        .await;
+                                    drop(room);
+                                    match committed {
+                                        Ok(Committed { first_seq, count, repaired }) => {
+                                            if let Ok(ack) = encode_server_msg(&ServerMessage::SAck {
+                                                first_seq,
+                                                count,
+                                            }) {
+                                                let _ = tx.send(ack);
+                                            }
+                                            if repaired {
+                                                let _ = tx.send(Vec::new());
                                             }
                                         }
-                                        if let Err(e) = room.doc.apply(op.clone()) {
-                                            apply_err = Some(e.to_string());
+                                        Err(e) => {
+                                            // Nothing was kept. The client still has the batch and
+                                            // resends it after reconnecting.
+                                            if let Ok(err) = encode_server_msg(&ServerMessage::Error {
+                                                code: e.code().into(),
+                                                message: e.to_string(),
+                                            }) {
+                                                let _ = sink.send(Message::Binary(err.into())).await;
+                                            }
                                             break;
                                         }
                                     }
-                                    if let Some(e) = apply_err {
-                                        if let Ok(err) = encode_server_msg(&ServerMessage::Error {
-                                            code: "apply_failed".into(),
-                                            message: e,
-                                        }) {
-                                            let _ = tx.send(err);
-                                        }
-                                        continue;
-                                    }
-
-                                    let new_head = match db.append_doc_ops(
-                                        doc_id,
-                                        user_id,
-                                        first_seq,
-                                        &encoded_each,
-                                        room.history_epoch,
-                                    ) {
-                                        Ok(h) => h,
-                                        Err(e) => {
-                                            if let Ok(err) = encode_server_msg(&ServerMessage::Error {
-                                                code: "persist_failed".into(),
-                                                message: e,
-                                            }) {
-                                                let _ = tx.send(err);
-                                            }
-                                            continue;
-                                        }
-                                    };
-                                    room.head_seq = new_head;
-                                    let current_lamport = room.doc.lamport();
-                                    room.seq_to_clock.insert(new_head, current_lamport);
-                                    if room.seq_to_clock.len() > 2048 {
-                                        if let Some(&oldest_key) = room.seq_to_clock.keys().next() {
-                                            room.seq_to_clock.remove(&oldest_key);
-                                        }
-                                    }
-                                    room.ops_since_gc += count;
-                                    if let Some(peer) = room.peers.get_mut(&conn_id) {
-                                        peer.acked_seq = peer.acked_seq.max(new_head);
-                                    }
-
-                                    // Automatic server-side compact_at_barrier tombstone GC
-                                    let _pruned = self.maybe_compact_locked_room(&mut room, &db, false);
-
-                                    if new_head.saturating_sub(room.last_snapshot_seq) >= SNAPSHOT_INTERVAL_OPS {
-                                        if let Ok(state_bytes) = room.doc.encode_state() {
-                                            if db.save_doc_snapshot(doc_id, new_head, &state_bytes).is_ok() {
-                                                room.last_snapshot_seq = new_head;
-                                            }
-                                        }
-                                    }
-
-                                    // Publish cross-node cluster bus notification
-                                    self.cluster_bus.publish(
-                                        &format!("doc:{doc_id}"),
-                                        json!({
-                                            "event": "doc_ops",
-                                            "docId": doc_id,
-                                            "firstSeq": first_seq,
-                                            "headSeq": new_head,
-                                            "count": count,
-                                            "actorId": user_id,
-                                        }),
-                                    );
-
-                                    // Materialize markdown projection into doc_contents
-                                    let md = doc_to_markdown(&mut room.doc);
-                                    let has_viewers = room.peers.values().any(|p| p.mode == SyncMode::View);
-                                    let proj_frame = if has_viewers {
-                                        build_projection_state(&mut room.doc).ok().and_then(|state| {
-                                            encode_server_msg(&ServerMessage::Projection {
-                                                head_seq: new_head,
-                                                history_epoch: room.history_epoch,
-                                                state,
-                                            })
-                                            .ok()
-                                        })
-                                    } else {
-                                        None
-                                    };
-
-                                    // Send SAck ONLY to sender
-                                    if let Ok(ack) = encode_server_msg(&ServerMessage::SAck {
-                                        first_seq,
-                                        count,
-                                    }) {
-                                        let _ = tx.send(ack);
-                                    }
-
-                                    // Broadcast SOps ONLY to OTHER Edit peers (no echo!)
-                                    if let Ok(sops) = encode_server_msg(&ServerMessage::SOps {
-                                        first_seq,
-                                        batch,
-                                    }) {
-                                        for peer in room.peers.values() {
-                                            if peer.conn_id == conn_id {
-                                                continue;
-                                            }
-                                            if peer.mode == SyncMode::Edit {
-                                                let _ = peer.tx.send(sops.clone());
-                                            } else if let Some(ref pf) = proj_frame {
-                                                let _ = peer.tx.send(pf.clone());
-                                            }
-                                        }
-                                    }
-                                    drop(room);
-
-                                    // Update ServerStore & SQLite doc_contents asynchronously
-                                    update_materialized_markdown(doc_id, md, &db, &store).await;
                                 }
                                 ClientMessage::Ack { seq } => {
                                     let mut room = room_arc.lock().await;
                                     if let Some(peer) = room.peers.get_mut(&conn_id) {
                                         peer.acked_seq = peer.acked_seq.max(seq);
                                     }
-                                    let _pruned = self.maybe_compact_locked_room(&mut room, &db, false);
                                 }
                                 ClientMessage::Aware { state } => {
                                     if state.len() > MAX_AWARENESS_BYTES {
@@ -1356,91 +1111,17 @@ async fn send_ws_err(socket: &mut WebSocket, code: &str, message: &str) {
     }
 }
 
-fn build_projection_state(doc: &mut Doc) -> Result<Vec<u8>, String> {
+pub(crate) fn build_projection_state(doc: &mut Doc) -> Result<Vec<u8>, String> {
     let view = read_only_projection_view(doc).map_err(|e| e.to_string())?;
     let mut proj = read_only_projection(doc, &view).map_err(|e| e.to_string())?;
     proj.encode_state().map_err(|e| e.to_string())
 }
 
-pub fn doc_to_markdown(doc: &mut Doc) -> String {
-    let view = doc.view();
-    let blocks: Vec<MdBlock> = view
-        .blocks
-        .into_iter()
-        .map(|bv| {
-            let text: String = bv.spans.iter().map(|s| s.text.as_str()).collect();
-            let spans: Vec<MdSpan> = bv
-                .spans
-                .into_iter()
-                .map(|s| MdSpan::with_marks(s.text, s.marks))
-                .collect();
-            MdBlock {
-                kind: bv.block_type,
-                text,
-                props: bv.props,
-                spans,
-            }
-        })
-        .collect();
-    to_markdown(&blocks)
-}
-
+/// Builds a fresh replica whose content is `markdown`.
 pub fn markdown_to_doc_and_ops(markdown: &str, client_id: u64) -> Result<(Doc, Vec<Op>), String> {
     let mut doc = Doc::new(client_id).map_err(|e| e.to_string())?;
-    let mut ops = Vec::new();
-    let blocks = parse_markdown(markdown);
-    for blk in blocks {
-        let op = doc
-            .create_block(&blk.kind, ROOT, usize::MAX)
-            .map_err(|e| e.to_string())?;
-        let Op::BCreate { id: block_id, .. } = op else {
-            continue;
-        };
-        ops.push(op);
-        for (k, v) in &blk.props {
-            let prop_op = doc.set_prop(block_id, k, v).map_err(|e| e.to_string())?;
-            ops.push(prop_op);
-        }
-        let text = if !blk.spans.is_empty() {
-            blk.spans
-                .iter()
-                .map(|s| s.text.as_str())
-                .collect::<String>()
-        } else {
-            blk.text.clone()
-        };
-        if !text.is_empty() {
-            if let Some(ins_op) = doc
-                .insert_text(block_id, 0, &text)
-                .map_err(|e| e.to_string())?
-            {
-                ops.push(ins_op);
-            }
-        }
-    }
+    let ops = apply_markdown_edit(&mut doc, None, markdown).map_err(|e| e.to_string())?;
     Ok((doc, ops))
-}
-
-async fn update_materialized_markdown(
-    doc_id: u64,
-    markdown: String,
-    db: &Db,
-    store: &Arc<RwLock<ServerStore>>,
-) {
-    let snapshot_clone = {
-        let mut guard = store.write().await;
-        if let Some(dc) = guard
-            .snapshot
-            .doc_contents
-            .iter_mut()
-            .find(|c| c.doc_id == doc_id)
-        {
-            dc.markdown = markdown;
-            dc.revision += 1;
-        }
-        guard.snapshot.clone()
-    };
-    let _ = db.persist_full_snapshot_internal(&snapshot_clone, None);
 }
 
 async fn resolve_doc_sync_role(

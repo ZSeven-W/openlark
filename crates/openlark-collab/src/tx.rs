@@ -49,6 +49,12 @@ pub enum UndoItem {
         block: OpId,
         key: String,
         prev: String,
+        /// The write being undone. Undo is skipped once somebody else overwrote it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<OpId>,
+        /// The write it replaced, which undo brings back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prev_at: Option<OpId>,
     },
     Create {
         block: OpId,
@@ -60,6 +66,12 @@ pub enum UndoItem {
         block: OpId,
         parent: OpId,
         after: Option<OpId>,
+        /// The move being undone; see `Prop::at`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<OpId>,
+        /// The placement it replaced.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prev_at: Option<OpId>,
     },
 }
 
@@ -334,12 +346,15 @@ impl<'a> Tx<'a> {
         if prev == value {
             return Ok(());
         }
+        let prev_at = self.doc.prop_version(block, key)?;
+        let op = self.doc.set_prop(block, key, value)?;
         self.items.push(UndoItem::Prop {
             block,
             key: key.to_owned(),
             prev,
+            at: Some(op.id()),
+            prev_at,
         });
-        let op = self.doc.set_prop(block, key, value)?;
         self.ops.push(op);
         Ok(())
     }
@@ -394,13 +409,16 @@ impl<'a> Tx<'a> {
         if after == Some(block) {
             return Ok(());
         }
+        let prev_at = self.doc.block_location(block)?.version;
+        let idx = index_after(self.doc, parent, after);
+        let op = self.doc.move_block(block, parent, idx)?;
         self.items.push(UndoItem::Move {
             block,
             parent: from_parent,
             after: from_after,
+            at: Some(op.id()),
+            prev_at: Some(prev_at),
         });
-        let idx = index_after(self.doc, parent, after);
-        let op = self.doc.move_block(block, parent, idx)?;
         self.ops.push(op);
         Ok(())
     }
