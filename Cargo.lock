@@ -2805,6 +2805,7 @@ dependencies = [
  "jian-gpu",
  "jian-kit",
  "jian-platform",
+ "jian-text",
  "jian-ui",
  "js-sys",
  "openlark-core",

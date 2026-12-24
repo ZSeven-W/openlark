@@ -6,7 +6,9 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>OpenLark 云文档 · Pure-Rust WebGPU / WebGL2</title>
+    <title>OpenLark 云文档</title>
+    <link rel="icon" href="./openlark-mark.svg" type="image/svg+xml" />
+    <link rel="modulepreload" href="./pkg/openlark_hosts.js" />
     <style>
       html,
       body {
@@ -23,6 +25,18 @@
         width: 100vw;
         height: 100vh;
         overflow: hidden;
+      }
+      #openlark-boot {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 16px;
+        z-index: 40;
+        background: white;
+        color: #475467;
+        font-size: 14px;
       }
       #openlark-canvas {
         display: block;
@@ -118,6 +132,10 @@
   </head>
   <body>
     <div id="openlark-stage">
+      <div id="openlark-boot" role="status">
+        <img src="./openlark-mark.svg" width="52" height="52" alt="OpenLark" />
+        <span>正在加载 OpenLark…</span>
+      </div>
       <canvas id="openlark-canvas" tabindex="0"></canvas>
       <textarea
         id="openlark-ime"
@@ -147,10 +165,19 @@
     </div>
 
     <script type="module">
-      import init, { start_openlark_web } from "./pkg/openlark_hosts.js";
+      const splash = document.getElementById("openlark-boot");
 
       async function boot() {
-        await init();
+        const { default: init, register_openlark_font, start_openlark_web } =
+          await import("./pkg/openlark_hosts.js");
+        const [font] = await Promise.all([
+          fetch("./fonts/SourceHanSansCN-Regular.otf").then((response) => {
+            if (!response.ok) throw new Error("OpenLark font unavailable");
+            return response.arrayBuffer();
+          }),
+          init(),
+        ]);
+        register_openlark_font(new Uint8Array(font));
         const params = new URLSearchParams(window.location.search);
         const queryServer = params.get("server");
         const stage = document.getElementById("openlark-stage");
@@ -201,7 +228,9 @@
           if (connected !== lastConnected || status !== lastSyncStatus) {
             lastConnected = connected;
             lastSyncStatus = status;
-            statusText.textContent = status || (connected ? "已连接" : "离线模式");
+            statusText.textContent = !connected && (!status || status === "离线模式")
+              ? "离线模式 · 刷新前请导出"
+              : status || "已连接";
             statusDot.classList.remove("connected", "connecting");
             if (connected) {
               statusDot.classList.add("connected");
@@ -239,6 +268,8 @@
         };
         watchDpr();
         syncSize();
+        if (!host.render_frame()) throw new Error("OpenLark could not draw its first frame");
+        splash.remove();
 
         // Pointer & wheel events
         canvas.addEventListener("pointerdown", (e) => {
@@ -313,7 +344,6 @@
           }
         };
         window.addEventListener("paste", handlePaste);
-        ime.addEventListener("paste", handlePaste);
 
         // Full Keyboard + Modifiers
         const APP_SHORTCUT_KEYS = new Set(["s", "k", "j", "z", "y", "t", "1", "2", "3", "4", "5", "6", "7", "8"]);
@@ -395,7 +425,11 @@
         requestAnimationFrame(tick);
       }
 
-      boot().catch((err) => console.error("OpenLark WASM boot failed:", err));
+      boot().catch((err) => {
+        console.error("OpenLark WASM boot failed", err);
+        splash.querySelector("span").textContent =
+          "加载失败，请检查网络和浏览器的图形加速设置后刷新。";
+      });
     </script>
   </body>
 </html>

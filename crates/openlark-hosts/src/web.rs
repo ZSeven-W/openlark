@@ -1,6 +1,5 @@
 #![cfg(target_arch = "wasm32")]
 
-use std::ffi::c_void;
 use std::ptr::NonNull;
 
 use jian_gpu::raw_window_handle::{
@@ -20,8 +19,16 @@ use web_sys::HtmlCanvasElement;
 pub struct OpenLarkWebHost {
     host: WgpuWindowHost,
     view: Entity<OpenLarkAppView>,
-    canvas: HtmlCanvasElement,
+    canvas: Box<HtmlCanvasElement>,
     dpr: f32,
+}
+
+// Browsers cannot enumerate the system fonts used by native Jian hosts.
+#[wasm_bindgen]
+pub fn register_openlark_font(bytes: Vec<u8>) -> Result<(), JsValue> {
+    jian_text::register_imported_font(bytes)
+        .map(|_| ())
+        .map_err(|err| JsValue::from_str(&err.to_string()))
 }
 
 #[wasm_bindgen]
@@ -44,27 +51,33 @@ pub async fn start_openlark_web(
     let phys_w = canvas.width().max(320);
     let phys_h = canvas.height().max(480);
 
-    let mut cfg = GpuConfig::default();
-    cfg.label = "openlark-web".to_string();
-    let mut host = match WgpuWindowHost::new_async(cfg, phys_w, phys_h, dpr).await {
-        Ok(h) => h,
-        Err(_) => WgpuWindowHost::new_scene_only(phys_w, phys_h, dpr),
+    let canvas = Box::new(canvas);
+    let value: &JsValue = canvas.as_ref().as_ref();
+    let wh = RawWindowHandle::WebCanvas(WebCanvasWindowHandle::new(NonNull::from(value).cast()));
+    let dh = RawDisplayHandle::Web(WebDisplayHandle::new());
+    let cfg = GpuConfig {
+        label: "openlark-web".to_string(),
+        ..GpuConfig::default()
     };
+    // SAFETY: The boxed JS handle stays at a stable address until after the
+    // host (the first field) drops its surface. The Web display owns no data.
+    // Adapter selection needs the actual canvas for the WebGL2 fallback.
+    let mut host = unsafe {
+        WgpuWindowHost::new_with_raw_surface_async(
+            cfg,
+            wh,
+            dh,
+            PhysicalSize::new(phys_w, phys_h),
+            dpr,
+        )
+        .await
+    }
+    .map_err(|err| JsValue::from_str(&err.to_string()))?;
     host.set_clear_color(Color::WHITE);
     host.bind_keys(OpenLarkAppView::default_keybindings());
 
     let view = OpenLarkAppView::spawn(host.app_mut(), server_url);
     host.mount_root_view(&view);
-
-    if host.is_gpu_ready() {
-        let ptr = (&canvas as *const HtmlCanvasElement) as *mut c_void;
-        if let Some(nn) = NonNull::new(ptr) {
-            let wh = RawWindowHandle::WebCanvas(WebCanvasWindowHandle::new(nn));
-            let dh = RawDisplayHandle::Web(WebDisplayHandle::new());
-            let _ =
-                unsafe { host.attach_surface(wh, dh, PhysicalSize::new(phys_w, phys_h), dpr) };
-        }
-    }
 
     Ok(OpenLarkWebHost {
         host,
@@ -127,8 +140,7 @@ impl OpenLarkWebHost {
     }
 
     pub fn on_pointer_move(&mut self, x: f32, y: f32) {
-        self.host
-            .mouse_move(Point2D::new(x, y), Modifiers::empty());
+        self.host.mouse_move(Point2D::new(x, y), Modifiers::empty());
     }
 
     pub fn on_pointer_up(&mut self, x: f32, y: f32) {
@@ -147,14 +159,7 @@ impl OpenLarkWebHost {
         }
     }
 
-    pub fn on_key_event(
-        &mut self,
-        key: String,
-        shift: bool,
-        ctrl: bool,
-        alt: bool,
-        meta: bool,
-    ) {
+    pub fn on_key_event(&mut self, key: String, shift: bool, ctrl: bool, alt: bool, meta: bool) {
         let mut mods = Modifiers::empty();
         if shift {
             mods |= Modifiers::SHIFT;

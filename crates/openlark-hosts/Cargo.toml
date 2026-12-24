@@ -20,6 +20,7 @@ openlark-ui = { workspace = true, features = ["native-http"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 openlark-core = { workspace = true, features = ["jian", "wasm-http"] }
 openlark-ui = { workspace = true, features = ["wasm-http"] }
+jian-text.workspace = true
 js-sys.workspace = true
 serde_json.workspace = true
 wasm-bindgen.workspace = true
