@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ZSeven</title>
+<script>
+"use strict";
+// Served by the SSO origin only. Never share SSO cookies or profile data.
+const editor = location.origin.replace("://sso.", "://ol.");
+const post = (id, status) => parent.postMessage({ type: "openlark-sso", id, status }, editor);
+window.addEventListener("message", async event => {
+  if (parent === window || event.source !== parent || event.origin !== editor) return;
+  const { type, id, action, account } = event.data || {};
+  if (type !== "openlark-sso" || typeof id !== "string" ||
+      !["check", "logout"].includes(action) || !/^[0-9a-f]{64}$/.test(account)) return;
+  const options = { cache: "no-store", credentials: "same-origin", redirect: "error" };
+  try {
+    const current = await fetch("/api/v1/account", options);
+    if (current.status === 401) return post(id, "expired");
+    if (!current.ok) return post(id, "unavailable");
+    const profile = await current.json();
+    if (typeof profile.id !== "string") return post(id, "unavailable");
+    const identity = new TextEncoder().encode("openlark-web/v1/" + profile.id);
+    const digest = await crypto.subtle.digest("SHA-256", identity);
+    const actual = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+    if (actual !== account) return post(id, "changed");
+    if (action === "check") return post(id, "active");
+    const r = await fetch("/api/v1/auth/logout", {
+      ...options, method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    return post(id, [204, 401].includes(r.status) ? "expired" : "unavailable");
+  } catch { post(id, "unavailable"); }
+});
+</script>

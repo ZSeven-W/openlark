@@ -8,7 +8,8 @@
     />
     <title>OpenLark 云文档</title>
     <link rel="icon" href="./openlark-mark.svg" type="image/svg+xml" />
-    <link rel="modulepreload" href="./pkg/openlark_hosts.js" />
+    <link rel="modulepreload" href="./cloud.js" />
+    <link rel="stylesheet" href="./cloud.css" />
     <style>
       html,
       body {
@@ -100,17 +101,6 @@
       .status-dot.connecting {
         background: #f59e0b;
       }
-      #openlark-server-input {
-        width: 200px;
-        padding: 4px 8px;
-        border-radius: 6px;
-        border: 1px solid #d0d3d6;
-        font-size: 12px;
-        outline: none;
-      }
-      #openlark-server-input:focus {
-        border-color: #1456f0;
-      }
       .toolbar-btn {
         padding: 4px 10px;
         border-radius: 6px;
@@ -134,7 +124,9 @@
     <div id="openlark-stage">
       <div id="openlark-boot" role="status">
         <img src="./openlark-mark.svg" width="52" height="52" alt="OpenLark" />
-        <span>正在加载 OpenLark…</span>
+        <span>正在验证 ZSeven 账号…</span>
+        <progress id="openlark-progress" aria-label="正在加载"></progress>
+        <a id="openlark-retry" href="/" hidden>重新加载</a>
       </div>
       <canvas id="openlark-canvas" tabindex="0"></canvas>
       <textarea
@@ -147,15 +139,12 @@
       ></textarea>
       <div id="openlark-toolbar" class="collapsed">
         <span id="openlark-status-dot" class="status-dot" title="同步状态"></span>
-        <span id="openlark-status-text">离线模式</span>
+        <span id="openlark-status-text" role="status">正在同步…</span>
+        <button id="openlark-capacity" type="button" class="toolbar-btn">1 GB</button>
         <div class="toolbar-body">
-          <input
-            id="openlark-server-input"
-            type="text"
-            placeholder="http://127.0.0.1:8080"
-            value="http://127.0.0.1:8080"
-          />
-          <button id="openlark-connect-btn" class="toolbar-btn primary" type="button">连接</button>
+          <button id="openlark-files-btn" class="toolbar-btn" type="button" hidden>附件</button>
+          <button id="openlark-save-btn" class="toolbar-btn primary" type="button" hidden>保存</button>
+          <button id="openlark-logout-btn" class="toolbar-btn" type="button" hidden>退出登录</button>
           <button id="openlark-export-btn" class="toolbar-btn" type="button">导出 JSON</button>
         </div>
         <button id="openlark-toggle-btn" class="toolbar-btn" type="button" title="展开/收起服务连接栏">
@@ -164,46 +153,90 @@
       </div>
     </div>
 
+    <dialog id="openlark-attachments">
+      <header><h2>云空间附件</h2><form method="dialog"><button class="toolbar-btn">关闭</button></form></header>
+      <p id="openlark-usage"></p><progress id="openlark-storage" max="1" value="0"></progress>
+      <ul id="openlark-file-list"></ul>
+      <p id="openlark-file-notice" role="status"></p>
+      <label>上传附件（单个文件最多 20 MB）<input id="openlark-upload" type="file" /></label>
+    </dialog>
     <script type="module">
       const splash = document.getElementById("openlark-boot");
 
       async function boot() {
-        const { default: init, register_openlark_font, start_openlark_web } =
-          await import("./pkg/openlark_hosts.js");
-        const [font] = await Promise.all([
-          fetch("./fonts/SourceHanSansCN-Regular.otf").then((response) => {
-            if (!response.ok) throw new Error("OpenLark font unavailable");
-            return response.arrayBuffer();
-          }),
-          init(),
-        ]);
+        const { openCloud, bindCloud } = await import("./cloud.js");
+        const cloud = await openCloud().catch(() => {
+          throw new Error("cloud-unavailable");
+        });
+        const label = splash.querySelector("span");
+        const meter = document.getElementById("openlark-progress");
+        if (!cloud) {
+          const outcome = new URLSearchParams(location.search).get("cloud");
+          if (outcome === "login-failed" || outcome === "signed-out") {
+            label.textContent = outcome === "signed-out" ? "已退出登录" : "登录未完成，请重试";
+            meter.hidden = true;
+            const retry = document.getElementById("openlark-retry");
+            retry.href = "/api/cloud/login";
+            retry.textContent = "使用 ZSeven 登录";
+            retry.hidden = false;
+          } else {
+            label.textContent = "正在前往 ZSeven 登录…";
+            location.replace("/api/cloud/login");
+          }
+          return;
+        }
+        label.textContent = "正在加载编辑器…";
+        const sizes = new Map();
+        async function asset(path, type) {
+          const res = await fetch(path, { signal: AbortSignal.timeout(240000) });
+          if (!res.ok) throw new Error("Asset missing");
+          const total = Number(res.headers.get("X-Asset-Bytes")) ||
+            (!res.headers.get("content-encoding") && Number(res.headers.get("content-length")));
+          let done = 0;
+          const stream = res.body.pipeThrough(new TransformStream({
+            transform(chunk, controller) {
+              done += chunk.byteLength;
+              sizes.set(path, { done, total });
+              const values = Array.from(sizes.values());
+              const bytes = values.reduce((sum, v) => sum + v.done, 0);
+              if (values.length === 2 && values.every(v => v.total)) {
+                meter.max = values.reduce((sum, v) => sum + v.total, 0);
+                meter.value = bytes;
+              }
+              label.textContent = "正在加载编辑器 · " + (bytes / 1048576).toFixed(1) + " MB";
+              controller.enqueue(chunk);
+            }
+          }));
+          return new Response(stream, { headers: { "Content-Type": type } });
+        }
+        const [{ default: init, register_openlark_font, start_openlark_web }, wasm, font] =
+          await Promise.all([
+            import("./pkg/openlark_hosts.js"),
+            asset("./pkg/openlark_hosts_bg.wasm", "application/wasm"),
+            asset("./fonts/SourceHanSansCN-UI.otf", "font/otf").then(r => r.arrayBuffer()),
+          ]);
+        await init({ module_or_path: wasm });
+        label.textContent = "正在打开云空间…";
         register_openlark_font(new Uint8Array(font));
-        const params = new URLSearchParams(window.location.search);
-        const queryServer = params.get("server");
         const stage = document.getElementById("openlark-stage");
         const canvas = document.getElementById("openlark-canvas");
         const ime = document.getElementById("openlark-ime");
         const toolbar = document.getElementById("openlark-toolbar");
-        const statusDot = document.getElementById("openlark-status-dot");
-        const statusText = document.getElementById("openlark-status-text");
-        const serverInput = document.getElementById("openlark-server-input");
-        const connectBtn = document.getElementById("openlark-connect-btn");
         const exportBtn = document.getElementById("openlark-export-btn");
         const toggleBtn = document.getElementById("openlark-toggle-btn");
 
-        if (queryServer) {
-          serverInput.value = queryServer;
-        }
-
-        const host = await start_openlark_web("openlark-canvas", queryServer || undefined);
+        const host = await start_openlark_web(
+          "openlark-canvas", location.origin,
+          cloud.snapshot ? JSON.stringify(cloud.snapshot) : undefined, cloud.name
+        );
         window.__openlarkHost = host;
 
         let needsRender = true;
         let isComposing = false;
-        let lastConnected = null;
-        let lastSyncStatus = "";
+
 
         const syncImeOverlay = () => {
+          if (document.querySelector("dialog[open]")) return;
           const wants = host.wants_text_input();
           if (wants) {
             const rect = host.ime_cursor_rect();
@@ -213,30 +246,12 @@
               ime.style.top = `${Math.max(0, canvasRect.top + rect[1])}px`;
               ime.style.height = `${Math.max(16, rect[3])}px`;
             }
-            if (document.activeElement !== ime && document.activeElement !== serverInput) {
+            if (document.activeElement !== ime) {
               ime.focus({ preventScroll: true });
             }
           } else if (document.activeElement === ime) {
             ime.blur();
             canvas.focus({ preventScroll: true });
-          }
-        };
-
-        const updateStatusBadge = () => {
-          const connected = host.is_connected();
-          const status = host.sync_status();
-          if (connected !== lastConnected || status !== lastSyncStatus) {
-            lastConnected = connected;
-            lastSyncStatus = status;
-            statusText.textContent = !connected && (!status || status === "离线模式")
-              ? "离线模式 · 刷新前请导出"
-              : status || "已连接";
-            statusDot.classList.remove("connected", "connecting");
-            if (connected) {
-              statusDot.classList.add("connected");
-            } else if (status.includes("连接") || status.includes("重连") || status.includes("同步")) {
-              statusDot.classList.add("connecting");
-            }
           }
         };
 
@@ -269,7 +284,13 @@
         watchDpr();
         syncSize();
         if (!host.render_frame()) throw new Error("OpenLark could not draw its first frame");
+        const onAction = bindCloud(host, cloud);
         splash.remove();
+        // The complete CJK font is deliberately outside the first-frame path.
+        fetch("./fonts/SourceHanSansCN-Regular.otf", { priority: "low" })
+          .then(r => { if (!r.ok) throw new Error("font"); return r.arrayBuffer(); })
+          .then(bytes => { register_openlark_font(new Uint8Array(bytes)); needsRender = true; })
+          .catch(() => console.warn("Full CJK font unavailable"));
 
         // Pointer & wheel events
         canvas.addEventListener("pointerdown", (e) => {
@@ -335,7 +356,7 @@
 
         // Clipboard Paste
         const handlePaste = (e) => {
-          if (document.activeElement === serverInput) return;
+          if (document.querySelector("dialog[open]")) return;
           const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
           if (text) {
             e.preventDefault();
@@ -348,7 +369,7 @@
         // Full Keyboard + Modifiers
         const APP_SHORTCUT_KEYS = new Set(["s", "k", "j", "z", "y", "t", "1", "2", "3", "4", "5", "6", "7", "8"]);
         window.addEventListener("keydown", (e) => {
-          if (document.activeElement === serverInput) return;
+          if (document.querySelector("dialog[open]")) return;
           if (isComposing || e.isComposing || e.keyCode === 229) return;
 
           const hasMod = e.ctrlKey || e.metaKey || e.altKey;
@@ -386,20 +407,6 @@
         toggleBtn.addEventListener("click", () => {
           toolbar.classList.toggle("collapsed");
         });
-        const doConnect = () => {
-          const url = serverInput.value.trim();
-          if (!url) return;
-          host.connect_server(url);
-          needsRender = true;
-          updateStatusBadge();
-        };
-        connectBtn.addEventListener("click", doConnect);
-        serverInput.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            doConnect();
-          }
-        });
         exportBtn.addEventListener("click", () => {
           const jsonText = host.export_active_json();
           const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
@@ -414,12 +421,13 @@
         // Main animation loop: drain async HTTP + WebSocket sync events and render
         const tick = () => {
           const syncedCount = host.poll_sync();
+          const action = host.take_web_action();
+          if (action) onAction(action);
           if (syncedCount > 0 || needsRender) {
             host.render_frame();
             needsRender = false;
             syncImeOverlay();
           }
-          updateStatusBadge();
           requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
@@ -427,8 +435,11 @@
 
       boot().catch((err) => {
         console.error("OpenLark WASM boot failed", err);
+        document.getElementById("openlark-progress").hidden = true;
+        document.getElementById("openlark-retry").hidden = false;
         splash.querySelector("span").textContent =
-          "加载失败，请检查网络和浏览器的图形加速设置后刷新。";
+          err.message === "cloud-unavailable" ? "暂时无法读取云空间，请稍后刷新。"
+          : "加载失败，请检查网络和浏览器的图形加速设置后刷新。";
       });
     </script>
   </body>

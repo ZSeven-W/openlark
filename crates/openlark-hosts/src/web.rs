@@ -8,7 +8,7 @@ use jian_gpu::raw_window_handle::{
 use jian_gpu::{GpuConfig, PhysicalSize};
 use jian_platform::SafeAreaInsets;
 use jian_ui::{Color, Entity, Modifiers, MouseButton, Point2D, WgpuWindowHost};
-use openlark_core::model::NavModule;
+use openlark_core::model::{NavModule, User, Workspace, WorkspaceSnapshot};
 use openlark_ui::OpenLarkAppView;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -34,7 +34,9 @@ pub fn register_openlark_font(bytes: Vec<u8>) -> Result<(), JsValue> {
 #[wasm_bindgen]
 pub async fn start_openlark_web(
     canvas_id: String,
-    server_url: Option<String>,
+    origin: String,
+    saved: Option<String>,
+    account_name: String,
 ) -> Result<OpenLarkWebHost, JsValue> {
     let window = web_sys::window().ok_or_else(|| JsValue::from_str("missing window"))?;
     let document = window
@@ -76,7 +78,45 @@ pub async fn start_openlark_web(
     host.set_clear_color(Color::WHITE);
     host.bind_keys(OpenLarkAppView::default_keybindings());
 
-    let view = OpenLarkAppView::spawn(host.app_mut(), server_url);
+    let mut snapshot = if let Some(text) = saved {
+        serde_json::from_str::<WorkspaceSnapshot>(&text)
+            .map_err(|_| JsValue::from_str("invalid saved workspace"))?
+    } else {
+        WorkspaceSnapshot {
+            user: User {
+                id: 1,
+                name: String::new(),
+                initials: String::new(),
+                email: String::new(),
+                title: String::new(),
+                department: String::new(),
+                created_at: js_sys::Date::new_0().to_iso_string().into(),
+            },
+            workspaces: vec![Workspace {
+                id: 1,
+                name: format!("{account_name} 的空间"),
+                owner_id: 1,
+            }],
+            collaborators: vec![],
+            wiki_spaces: vec![],
+            org_members: vec![],
+            channels: vec![],
+            messages: vec![],
+            notifications: vec![],
+            docs: vec![],
+            doc_contents: vec![],
+            sheets: vec![],
+            bases: vec![],
+            slides: vec![],
+            boards: vec![],
+            ai_turns: vec![],
+            attachments: vec![],
+            noema: Default::default(),
+        }
+    };
+    snapshot.user.initials = account_name.chars().take(1).collect();
+    snapshot.user.name = account_name;
+    let view = OpenLarkAppView::spawn_initial(host.app_mut(), Some(origin), Some(snapshot));
     host.mount_root_view(&view);
 
     Ok(OpenLarkWebHost {
@@ -198,16 +238,14 @@ impl OpenLarkWebHost {
         Some(vec![r.origin.x, r.origin.y, r.size.x, r.size.y])
     }
 
-    pub fn connect_server(&mut self, url: String) -> bool {
-        let trimmed = url.trim().to_string();
-        if trimmed.is_empty() {
-            return false;
-        }
-        self.host.update_entity(&self.view, |v, vcx| {
-            v.connect_server(&trimmed, vcx);
-            vcx.notify();
-        });
-        true
+    pub fn take_web_action(&mut self) -> Option<String> {
+        self.host.update_entity(&self.view, |v, _| {
+            if v.admin_extras.upload_drawer_open {
+                v.admin_extras.upload_drawer_open = false;
+                return Some("files".to_string());
+            }
+            v.web_action.take().map(str::to_string)
+        })
     }
 
     pub fn poll_sync(&mut self) -> u32 {
@@ -219,12 +257,20 @@ impl OpenLarkWebHost {
     }
 
     pub fn is_connected(&self) -> bool {
-        self.host.read_entity(&self.view, |v| v.server_connected)
+        self.host
+            .read_entity(&self.view, |v| v.web_storage || v.server_connected)
     }
 
     pub fn sync_status(&self) -> String {
         self.host
             .read_entity(&self.view, |v| v.live_sync_status.clone())
+    }
+
+    pub fn workspace_json(&self) -> Result<String, JsValue> {
+        self.host.read_entity(&self.view, |v| {
+            serde_json::to_string(&v.snapshot)
+                .map_err(|_| JsValue::from_str("could not serialize workspace"))
+        })
     }
 
     pub fn export_active_json(&self) -> String {
@@ -301,7 +347,7 @@ impl OpenLarkWebHost {
             };
 
             let envelope = json!({
-                "serverConnected": v.server_connected,
+                "serverConnected": v.web_storage || v.server_connected,
                 "serverUrl": v.server_url,
                 "syncStatus": v.live_sync_status,
                 "remotePeers": v.remote_peers,

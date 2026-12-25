@@ -1,14 +1,24 @@
 [package]
 name = "openlark-server"
+default-run = "openlark-server"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 
+[[bin]]
+name = "openlark-web-store"
+path = "src/bin/openlark-web-store/main.rs"
+required-features = ["web-store"]
+
 [features]
 default = []
+web-store = ["dep:mysql", "dep:opendal", "dep:rustls"]
 noema = ["openlark-core/noema"]
 
 [dependencies]
+mysql = { version = "28.0.4", optional = true, default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
+opendal = { version = "0.60", optional = true, default-features = false, features = ["services-oss", "executors-tokio", "http-transport-reqwest-rustls-no-provider", "reqsign-rustcrypto"] }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
 aes-gcm.workspace = true
 axum.workspace = true
 base64.workspace = true

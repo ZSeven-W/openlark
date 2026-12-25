@@ -1,0 +1,32 @@
+#openlark-toolbar [hidden] { display: none }
+#openlark-toolbar { max-width: calc(100vw - 48px); flex-wrap: wrap }
+#openlark-toolbar .toolbar-body { flex-wrap: wrap; min-width: 0 }
+#openlark-attachments {
+  width: min(440px, calc(100vw - 80px));
+  max-height: 70vh;
+  padding: 24px;
+  color: #1f2329;
+  border: 1px solid #e4e7ed;
+  border-radius: 16px;
+  box-shadow: 0 20px 64px #0f172a24;
+  font-size: 14px;
+}
+#openlark-attachments::backdrop { background: #17203355 }
+#openlark-attachments header, #openlark-file-list li {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px
+}
+#openlark-attachments h2 { margin: 0; font-size: 18px }
+#openlark-file-notice, #openlark-file-list span { color: #757c8a; font-size: 12px }
+#openlark-file-list { list-style: none; padding: 0; overflow: auto; max-height: 44vh }
+#openlark-file-list li { padding: 12px 0; border-bottom: 1px solid #ecedf0 }
+#openlark-file-list button { font: inherit; background: none; border: none; cursor: pointer }
+#openlark-file-list button:first-child {
+  color: #1456f0; flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis
+}
+#openlark-file-list button:last-child { color: #b43a31; font-size: 12px }
+#openlark-upload { margin: 12px 0; width: 100% }
+#openlark-progress, #openlark-storage { accent-color: #1456f0; width: min(240px, 68vw); height: 7px }
+#openlark-storage { width: 100% }
+#openlark-usage { margin-bottom: 6px; font-size: 13px; color: #475467 }
+#openlark-retry { background: #1456f0; border-radius: 8px; padding: 10px 18px; color: white; text-decoration: none }
+#openlark-capacity { color: #475467; font-variant-numeric: tabular-nums }

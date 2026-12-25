@@ -1,0 +1,17 @@
+CREATE TABLE IF NOT EXISTS ol_web_spaces (
+  space_id BINARY(32) NOT NULL,
+  revision BIGINT UNSIGNED NOT NULL,
+  sealed_snapshot LONGBLOB NOT NULL,
+  updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (space_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ol_web_files (
+  space_id BINARY(32) NOT NULL,
+  file_id BINARY(16) NOT NULL,
+  sealed_name VARBINARY(1024) NOT NULL,
+  byte_size BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (space_id, file_id),
+  KEY recent (space_id, created_at)
+) ENGINE=InnoDB;

@@ -308,6 +308,8 @@ pub struct OpenLarkAppView {
     pub drive_filter: DriveFilter,
 
     pub server_connected: bool,
+    pub web_storage: bool,
+    pub web_action: Option<&'static str>,
     pub server_url: String,
     pub remote_peers: Vec<RemotePeer>,
     pub live_sync_status: String,
@@ -366,13 +368,24 @@ pub struct OpenLarkAppView {
 impl OpenLarkAppView {
     /// Allocate and initialize `OpenLarkAppView` inside a `jian-ui` `App`.
     pub fn spawn(app: &mut App, server_url: Option<String>) -> Entity<Self> {
+        Self::spawn_initial(app, server_url, None)
+    }
+
+    /// Initialize the editor and all derived state from the same saved workspace.
+    pub fn spawn_initial(
+        app: &mut App,
+        server_url: Option<String>,
+        initial: Option<WorkspaceSnapshot>,
+    ) -> Entity<Self> {
+        let web_storage = initial.is_some();
         #[allow(unused_mut)]
-        let mut snapshot = default_snapshot();
+        let mut snapshot = initial.unwrap_or_else(default_snapshot);
         #[allow(unused_mut)]
         let mut connected = false;
         let resolved_url = server_url
             .clone()
             .unwrap_or_else(|| "http://127.0.0.1:8080".to_string());
+        let server_url = if web_storage { None } else { server_url };
 
         #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
         if let Some(url) = &server_url {
@@ -431,7 +444,7 @@ impl OpenLarkAppView {
         let new_title_input =
             app.new_entity(|_| InputState::new("").with_placeholder("输入新文档/表格/看板标题…"));
         let server_url_input = app.new_entity(|_| {
-            InputState::new(resolved_url.clone()).with_placeholder("http://127.0.0.1:8080")
+            InputState::new(resolved_url.clone()).with_placeholder(resolved_url.clone())
         });
         let invite_email_input =
             app.new_entity(|_| InputState::new("").with_placeholder("输入邮箱邀请协作者"));
@@ -615,6 +628,8 @@ impl OpenLarkAppView {
                 base_mode: BaseViewMode::Grid,
                 drive_filter: DriveFilter::All,
                 server_connected: connected,
+                web_storage,
+                web_action: None,
                 server_url: resolved_url,
                 remote_peers: Vec::new(),
                 live_sync_status: initial_sync_status,
@@ -668,6 +683,13 @@ impl OpenLarkAppView {
                 admin_extras: Default::default(),
                 openpencil,
             };
+            if web_storage {
+                view.admin_extras.upload_queue.items.clear();
+                view.live_sync_status = "ZSeven".to_owned();
+                view.admin_extras.auth.current_display_name = view.snapshot.user.name.clone();
+                view.admin_extras.auth.current_email = view.snapshot.user.email.clone();
+                view.admin_extras.auth.auth_provider = "ZSeven SSO".to_owned();
+            }
             view.reset_doc_collab();
             view.reset_grid_collab();
             if view.server_connected {
@@ -4751,6 +4773,13 @@ impl OpenLarkAppView {
     }
 
     pub fn connect_server(&mut self, url: &str, cx: &mut Context<Self>) {
+        // Never mix a signed-in Web workspace with a manually connected server.
+        if self.web_storage {
+            self.web_action = Some("sync");
+            self.close_connection_settings();
+            cx.notify();
+            return;
+        }
         self.server_url = url.trim().to_string();
         #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
         {

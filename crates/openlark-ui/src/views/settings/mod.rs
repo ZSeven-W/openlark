@@ -438,6 +438,19 @@ pub(super) fn render(
     let nav = navigation(view, page, theme, entity.clone(), compact);
     let contents = match page {
         SettingsPage::General => general::render(view, theme, entity.clone(), content_w),
+        SettingsPage::Account if view.web_storage => {
+            let logout = entity.clone();
+            let manage = entity.clone();
+            v_flex().w_full().gap(14.0)
+                .child(text(view.snapshot.user.name.clone()).size(16.0).color(theme.kit.text_primary))
+                .child(text("ZSeven SSO").size(13.0).color(theme.kit.text_secondary))
+                .child(action("web-account", t(locale, "shell.security_entry"), true, theme, move |_, app| {
+                    manage.update(app, |v, cx| { v.web_action = Some("account"); cx.notify(); });
+                }))
+                .child(action("web-logout", t(locale, "auth.sign_out_btn"), false, theme, move |_, app| {
+                    logout.update(app, |v, cx| { v.web_action = Some("logout"); cx.notify(); });
+                }))
+        }
         SettingsPage::Account => {
             super::overlays::security_content(view, locale, theme, entity.clone())
         }

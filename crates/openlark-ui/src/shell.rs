@@ -1178,7 +1178,7 @@ fn render_openlark_sidebar_inner(
                         .flex_shrink_0()
                         .rounded(999.0)
                         .cursor_pointer()
-                        .bg(if view.server_connected {
+                        .bg(if view.server_connected || view.web_storage {
                             theme.status_done_bg
                         } else {
                             theme.status_todo_bg
@@ -1191,7 +1191,7 @@ fn render_openlark_sidebar_inner(
                             });
                         })
                         .child(div().w(5.5).h(5.5).flex_shrink_0().rounded(999.0).bg(
-                            if view.server_connected {
+                            if view.server_connected || view.web_storage {
                                 theme.kit.success
                             } else {
                                 theme.kit.text_muted
@@ -1200,7 +1200,7 @@ fn render_openlark_sidebar_inner(
                         .child(
                             text(t(
                                 locale,
-                                if view.server_connected {
+                                if view.server_connected || view.web_storage {
                                     "common.connected"
                                 } else {
                                     "common.local_mode"
@@ -1208,7 +1208,7 @@ fn render_openlark_sidebar_inner(
                             ))
                             .size(10.5)
                             .weight(500)
-                            .color(if view.server_connected {
+                            .color(if view.server_connected || view.web_storage {
                                 theme.status_done_fg
                             } else {
                                 theme.status_todo_fg

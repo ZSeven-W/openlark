@@ -239,6 +239,13 @@ pub(super) fn connection(
     entity: Entity<OpenLarkAppView>,
 ) -> Div {
     let l = view.admin_extras.locale;
+    if view.web_storage {
+        return v_flex().id("settings-connection").w_full().gap(14.0)
+            .child(text(t(l, "common.connected")).size(14.0).color(theme.kit.success))
+            .child(text(t(l, "settings.server_url")).size(13.5).color(theme.kit.text_primary))
+            .child(div().p(12.0).rounded(8.0).bg(theme.sidebar_bg)
+                .child(text(view.server_url.clone()).size(14.0).color(theme.kit.text_primary)));
+    }
     let input = view.server_url_input.clone();
     let focus = input.clone();
     let status = t(

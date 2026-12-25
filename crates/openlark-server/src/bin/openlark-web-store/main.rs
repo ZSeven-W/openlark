@@ -1,0 +1,264 @@
+//! Separate Web persistence API. It never exposes the desktop demo workspace.
+mod auth;
+mod db;
+mod files;
+mod vault;
+use axum::{
+    body::Bytes,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+    Json, Router,
+};
+use hmac::{Hmac, Mac};
+use opendal::{services::Oss, Operator};
+use openlark_core::model::WorkspaceSnapshot;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::Sha256;
+use std::{
+    env, fs,
+    net::SocketAddr,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+type Space = [u8; 32];
+type Result<T> = std::result::Result<T, Error>;
+#[derive(Debug)]
+enum Error {
+    Config,
+    Storage,
+    Data,
+    Unauthorized,
+    BadInput,
+    Conflict,
+    Missing,
+    Busy,
+    Quota,
+}
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status = match self {
+            Error::Unauthorized => StatusCode::UNAUTHORIZED,
+            Error::BadInput => StatusCode::BAD_REQUEST,
+            Error::Conflict => StatusCode::CONFLICT,
+            Error::Missing => StatusCode::NOT_FOUND,
+            Error::Quota => StatusCode::INSUFFICIENT_STORAGE,
+            Error::Busy => StatusCode::TOO_MANY_REQUESTS,
+            _ => StatusCode::SERVICE_UNAVAILABLE,
+        };
+        (status, Json(json!({"error":status.as_u16()}))).into_response()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    listen: SocketAddr,
+    mysql_host: String,
+    mysql_port: u16,
+    mysql_db: String,
+    mysql_user: String,
+    mysql_password: String,
+    mysql_ca: Option<String>,
+    #[serde(default)]
+    allow_non_tls_mysql: bool,
+    oss_endpoint: String,
+    oss_bucket: String,
+    oss_id: String,
+    oss_secret: String,
+    vault_key: String,
+    ticket_key: String,
+}
+
+struct Storage {
+    db: db::Db,
+    oss: Operator,
+    vault: vault::Vault,
+    ticket_key: Space,
+    transfers: tokio::sync::Semaphore,
+}
+
+fn secret(value: &str) -> Result<Space> {
+    hex::decode(value)
+        .ok()
+        .and_then(|k| k.try_into().ok())
+        .ok_or(Error::Config)
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn mac(key: &Space, msg: &str) -> Hmac<Sha256> {
+    let mut m = Hmac::<Sha256>::new_from_slice(key).expect("32-byte key");
+    m.update(msg.as_bytes());
+    m
+}
+
+fn ticket(key: &Space, space: &Space) -> String {
+    let data = format!("{}.{}", hex::encode(space), now());
+    format!(
+        "{data}.{}",
+        hex::encode(mac(key, &data).finalize().into_bytes())
+    )
+}
+
+// Only the regional session verifier can issue a short-lived internal ticket.
+// Both gateways replace the request header, and the data hop requires mTLS.
+fn identity(key: &Space, h: &HeaderMap) -> Result<Space> {
+    let value = h
+        .get("x-openlark-ticket")
+        .and_then(|v| v.to_str().ok())
+        .ok_or(Error::Unauthorized)?;
+    let (data, sig) = value.rsplit_once('.').ok_or(Error::Unauthorized)?;
+    mac(key, data)
+        .verify_slice(&hex::decode(sig).map_err(|_| Error::Unauthorized)?)
+        .map_err(|_| Error::Unauthorized)?;
+    let (s, t) = data.split_once('.').ok_or(Error::Unauthorized)?;
+    if now().abs_diff(t.parse::<u64>().map_err(|_| Error::Unauthorized)?) > 120 {
+        return Err(Error::Unauthorized);
+    }
+    secret(s).map_err(|_| Error::Unauthorized)
+}
+
+async fn quota(State(a): State<Arc<Storage>>, h: HeaderMap) -> Result<Json<Value>> {
+    let space = identity(&a.ticket_key, &h)?;
+    Ok(Json(
+        json!({"used":a.db.usage(space).await?,"limit":db::FREE_BYTES}),
+    ))
+}
+
+async fn load(State(a): State<Arc<Storage>>, h: HeaderMap) -> Result<Json<Value>> {
+    let space = identity(&a.ticket_key, &h)?;
+    let used = a.db.usage(space).await?;
+    let Some((rev, encrypted)) = a.db.read(space).await? else {
+        return Ok(Json(
+            json!({"revision":0,"snapshot":null,"used":used,"limit":db::FREE_BYTES}),
+        ));
+    };
+    let clear = a.vault.open(
+        &format!("workspace/{}/{rev}", hex::encode(space)),
+        &encrypted,
+    )?;
+    let snapshot: WorkspaceSnapshot = serde_json::from_slice(&clear).map_err(|_| Error::Data)?;
+    Ok(Json(
+        json!({"revision":rev,"snapshot":snapshot,"used":used,"limit":db::FREE_BYTES}),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Save {
+    revision: u64,
+    snapshot: WorkspaceSnapshot,
+}
+
+async fn save(State(a): State<Arc<Storage>>, h: HeaderMap, body: Bytes) -> Result<Json<Value>> {
+    let space = identity(&a.ticket_key, &h)?;
+    let incoming: Save = serde_json::from_slice(&body).map_err(|_| Error::BadInput)?;
+    let rev = incoming.revision.checked_add(1).ok_or(Error::BadInput)?;
+    let clear = serde_json::to_vec(&incoming.snapshot).map_err(|_| Error::BadInput)?;
+    let encrypted = a
+        .vault
+        .seal(&format!("workspace/{}/{rev}", hex::encode(space)), &clear)?;
+    let used = a.db.write(space, incoming.revision, encrypted).await?;
+    Ok(Json(
+        json!({"revision":rev,"used":used,"limit":db::FREE_BYTES}),
+    ))
+}
+
+async fn serve(listen: SocketAddr, router: Router) -> Result<()> {
+    if !listen.ip().is_loopback() {
+        return Err(Error::Config);
+    }
+    let listener = tokio::net::TcpListener::bind(listen)
+        .await
+        .map_err(|_| Error::Config)?;
+    axum::serve(listener, router)
+        .await
+        .map_err(|_| Error::Storage)
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut args = env::args().skip(1);
+    let mode = args.next().ok_or(Error::Config)?;
+    let raw = fs::read(args.next().ok_or(Error::Config)?).map_err(|_| Error::Config)?;
+    if mode == "sso" {
+        return auth::run(&raw).await;
+    }
+    let cfg: Config = serde_json::from_slice(&raw).map_err(|_| Error::Config)?;
+    let db = db::Db::new(&cfg)?;
+    if mode == "init" {
+        db.initialize().await?;
+        return db.ready().await;
+    }
+    if mode != "store"
+        || !cfg.oss_endpoint.starts_with("https://")
+        || cfg.oss_id.is_empty()
+        || cfg.oss_secret.is_empty()
+    {
+        return Err(Error::Config);
+    }
+    opendal::install_default();
+    let oss = Operator::new(
+        Oss::default()
+            .bucket(&cfg.oss_bucket)
+            .endpoint(&cfg.oss_endpoint)
+            .access_key_id(&cfg.oss_id)
+            .access_key_secret(&cfg.oss_secret)
+            .disable_config_load(),
+    )
+    .map_err(|_| Error::Config)?;
+    let storage = Arc::new(Storage {
+        db,
+        oss,
+        vault: vault::Vault::new(&secret(&cfg.vault_key)?)?,
+        ticket_key: secret(&cfg.ticket_key)?,
+        transfers: tokio::sync::Semaphore::new(4),
+    });
+    storage.db.ready().await?;
+    let app = Router::new()
+        .route("/api/cloud/quota", get(quota))
+        .route(
+            "/readyz",
+            get(|State(a): State<Arc<Storage>>| async move { a.db.ready().await.map(|_| "ok") }),
+        )
+        .route(
+            "/api/cloud/snapshot",
+            get(load)
+                .put(save)
+                .layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+        .route(
+            "/api/cloud/files",
+            get(files::list)
+                .post(files::upload)
+                .layer(DefaultBodyLimit::max(20 * 1024 * 1024)),
+        )
+        .route(
+            "/api/cloud/files/{id}",
+            get(files::download).delete(files::remove),
+        )
+        .with_state(storage);
+    serve(cfg.listen, app).await
+}
+
+#[test]
+fn signed_identity_only() {
+    let mut h = HeaderMap::new();
+    assert!(identity(&[1; 32], &h).is_err());
+    h.insert(
+        "x-openlark-ticket",
+        ticket(&[1; 32], &[2; 32]).parse().unwrap(),
+    );
+    assert_eq!(identity(&[1; 32], &h).unwrap(), [2; 32]);
+    assert!(identity(&[3; 32], &h).is_err());
+}

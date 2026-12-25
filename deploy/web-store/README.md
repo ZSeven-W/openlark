@@ -1,0 +1,32 @@
+# Hosted OpenLark Web
+
+OpenLark Web starts with a ZSeven application SSO session. Signed-out visitors go to the regional ZSeven login before the editor or its fonts are downloaded. The hosted client binds the server address to the page origin. An unreachable cloud service does not open a local demo.
+
+## Build and check
+
+Install the Rust wasm32-unknown-unknown target, the wasm-bindgen CLI matching Cargo.lock, and Python FontTools. The initial font subset contains characters used in the UI. The full font loads after the first frame.
+
+```sh
+scripts/build-web.sh
+cargo build --locked --release -p openlark-server --features web-store --bin openlark-web-store
+cargo test --locked --release -p openlark-server --features web-store --bin openlark-web-store
+```
+
+The optional binary has three modes. Pass the private configuration file as the second argument after the mode. Keep its contents out of the repository, command line, client and logs.
+
+- `init` creates the two tables in the selected MySQL schema. See `crates/openlark-server/src/bin/openlark-web-store/schema.sql`.
+- `store` serves encrypted workspace snapshots and private OSS files on loopback.
+- `sso` runs the regional login and session service on loopback.
+
+SSO configuration uses `listen`, `origin`, `issuer`, `client_id`, `client_secret` and `ticket_key`. Give each regional application an independent secret, with the exact callback at its own `/api/cloud/callback`. The two issuers must use the same authoritative UUID namespace. The 8-hour OpenLark sessions are held in memory and expire at service restart. Session checks and logout also use the SSO origin's own cookie, which is never transferred to OpenLark.
+
+Store configuration uses `listen`, `mysql_host`, `mysql_port`, `mysql_db`, `mysql_user`, `mysql_password`, optional `mysql_ca`, `oss_endpoint`, `oss_bucket`, `oss_id`, `oss_secret`, `ticket_key` and `vault_key`. MySQL verifies TLS by default. The explicit `allow_non_tls_mysql` exception is for deployments where the database has no TLS support. Enable verified TLS when supported. The two independent keys are each 32 random bytes encoded as hex. Only the storage service needs the vault key. Back it up independently, because losing it makes the stored content unreadable.
+
+## Routing and access
+
+- Serve the Web build over HTTPS with WASM MIME support. Configure a script hash for the module in index.html, allow WASM compilation, and allow frames from the matching SSO origin only.
+- Serve `session.html` at the exact SSO path `/openlark/session.html` with no-store, a script hash and a frame-ancestors policy permitting only that region's editor. The page checks `/api/v1/account`, reports only the result of an account comparison, and posts to `/api/v1/auth/logout` only on a logout action for the matching identity. The editor checks on focus, visibility and every 30 seconds while active.
+- Send the four exact paths `/api/cloud/login`, `callback`, `session` and `logout` to the regional session process. Never log callback URLs, request bodies, cookies, or authorization headers. Keep `/verify` private.
+- For snapshot, quota, files and file-by-ID requests, use an internal GET authorization subrequest to `/verify`. Replace the incoming `X-OpenLark-Ticket` with the subrequest response header. Strip browser credentials before proxying to the store. Use mutually authenticated TLS on the cross-region link. Keep the store listener and readiness endpoints private.
+- A first login starts with a personal, empty workspace. The snapshot is saved with optimistic revision checks. A stale write returns 409. Cloud storage covers the serialized workspace model and explicitly uploaded files. It does not provide live collaborative editing.
+- Each account gets 1,073,741,824 bytes across both sites, counting serialized workspace content and file payloads. A transaction locks the account row before accepting growth. An over-limit request returns 507. Downloads, deletions and non-growing changes remain possible. A single file may be up to 20 MiB, and a snapshot request up to 8 MiB. There is no billing flow.

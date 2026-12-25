@@ -194,8 +194,8 @@ pub fn render_home_view(
                 "qa-sync",
                 icons::upload_glyph(22.0),
                 theme.status_rev_bg,
-                "上传与导入",
-                "同步 Rust 后端或导入文档",
+                if view.web_storage { "云空间附件" } else { "上传与导入" },
+                if view.web_storage { "上传、下载和管理文件" } else { "同步 Rust 后端或导入文档" },
                 false,
                 false,
                 compact,
@@ -203,7 +203,11 @@ pub fn render_home_view(
                 move |app| {
                     e_act_sync.update(app, |this, tcx| {
                         this.home_new_menu_open = false;
-                        this.open_settings(crate::views::settings::SettingsPage::Connection, tcx);
+                        if this.web_storage {
+                            this.web_action = Some("files");
+                        } else {
+                            this.open_settings(crate::views::settings::SettingsPage::Connection, tcx);
+                        }
                         tcx.notify();
                     });
                 },
