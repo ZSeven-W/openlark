@@ -331,3 +331,29 @@ body:has(#openlark-stage[hidden]) #openlark-attachments {
     display: none;
   }
 }
+
+.desktop-actions {
+  position: fixed;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+.desktop-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 6px;
+  height: 36px;
+  font-size: 13px;
+  font-weight: 550;
+  color: #1456f0;
+  background: #edf3ff;
+  border-radius: 8px;
+  text-decoration: none;
+}
+.desktop-actions a:first-child { background: #1456f0; color: white; }
+.desktop-actions a:hover { filter: brightness(.94); }
+.desktop-actions.dark-profile a:not(:first-child) { color: #b3ceff; background: #20365b; }

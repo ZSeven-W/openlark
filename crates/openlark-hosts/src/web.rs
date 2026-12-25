@@ -412,6 +412,8 @@ impl OpenLarkWebHost {
             "settings" => "settings-avatar",
             "account" => "web-account-panel",
             "settingsHeader" => "settings-header",
+            "desktop" => "web-desktop-actions",
+            "settingsBody" => "settings-scroll",
             _ => return None,
         };
         let rect = self.host.window().element_bounds(&id.into())?;

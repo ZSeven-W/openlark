@@ -4,6 +4,7 @@
 mod cloud;
 mod cloud_api;
 mod login;
+mod protocol;
 mod screenshot;
 
 use std::path::PathBuf;
@@ -86,7 +87,18 @@ fn parse_args() -> CliArgs {
         doc_id: None,
         screenshot: None,
     };
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("--open-link") {
+        let mut args = args.skip(1);
+        let Some(server) = args.next().as_deref().and_then(protocol::region) else {
+            std::process::exit(2)
+        };
+        if args.next().is_some() {
+            std::process::exit(2)
+        }
+        out.server = Some(server.to_owned());
+        return out;
+    }
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--login-screen" => out.login_screen = true,
@@ -258,6 +270,10 @@ fn main() {
         return;
     }
 
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    if !cfg!(debug_assertions) && cloud_api::Region::hosted(cli.server.as_deref()).is_some() {
+        std::thread::spawn(protocol::register);
+    }
     let event_loop = EventLoop::<()>::with_user_event()
         .build()
         .expect("create winit event loop");

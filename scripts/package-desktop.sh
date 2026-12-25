@@ -37,6 +37,11 @@ case $host in
   <key>CFBundleExecutable</key><string>openlark-desktop</string>
   <key>CFBundleIconFile</key><string>OpenLark</string>
   <key>CFBundleIdentifier</key><string>dev.openlark.desktop</string>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleURLName</key><string>dev.openlark.desktop</string>
+    <key>CFBundleURLSchemes</key><array><string>openlark</string></array>
+  </dict></array>
   <key>CFBundleName</key><string>OpenLark</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>

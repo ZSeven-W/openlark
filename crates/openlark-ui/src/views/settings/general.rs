@@ -203,6 +203,9 @@ pub(super) fn render(
         .id("settings-general")
         .w_full()
         .gap(16.0)
+        .when(view.web_storage && cfg!(target_arch = "wasm32"), |d| {
+            d.child(div().id("web-desktop-actions").w_full().h(44.0).flex_shrink_0())
+        })
         .child(
             text(t(locale, "settings.appearance"))
                 .size(14.0)

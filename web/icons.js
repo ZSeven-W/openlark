@@ -1,5 +1,7 @@
 // Only static SVG paths go through this helper. User-provided names use textContent.
 const paths = {
+  download: "M12 3v12M7 10l5 5 5-5M4 15v5h16v-5",
+  desktop: "M3 4h18v13H3z M12 17v4M8 21h8",
   home: "M3 10 12 3l9 7v10H15v-6H9v6H3Z",
   folder: "M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M3 10h18",
   doc: "M5 3h10l4 4v14H5Z M14 3v5h5M8 12h8m-8 4h6",
