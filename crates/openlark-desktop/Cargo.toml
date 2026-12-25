@@ -13,7 +13,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "linux-native"] }
 rand.workspace = true
 reqwest.workspace = true
-rfd = "0.14.1"
+rfd = "0.17.2"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
