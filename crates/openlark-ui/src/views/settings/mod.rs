@@ -325,6 +325,13 @@ fn footer(
         .gap(10.0)
         .items_center()
         .flex_shrink_0();
+    #[cfg(not(target_arch = "wasm32"))]
+    if page==SettingsPage::General {
+        let update=entity.clone();
+        row=row.child(action("check-update",if l==Locale::EnUs{"Check for updates"}else{"检查更新"},false,theme,move |_,app|{
+            update.update(app,|v,cx|{v.web_action=Some("check-update");v.push_toast(if l==Locale::EnUs{"Checking for updates…"}else{"正在检查更新…"},ToastKind::Info,cx);cx.notify()})
+        })).child(text(concat!("v",env!("CARGO_PKG_VERSION"))).size(12.0).color(theme.kit.text_muted));
+    }
     if page == SettingsPage::AiDesign {
         let reset = entity.clone();
         row = row.child(

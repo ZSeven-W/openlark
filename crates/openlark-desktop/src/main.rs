@@ -6,6 +6,7 @@ mod cloud_api;
 mod login;
 mod protocol;
 mod screenshot;
+mod updater;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -285,6 +286,7 @@ fn main() {
         host: None,
         view: None,
         cloud: None,
+        updater: updater::Updater::default(),
         last_presenter_mode: false,
         last_caret_blink: true,
         last_cursor: CursorStyle::Default,
@@ -333,6 +335,7 @@ struct DesktopApp {
     host: Option<WgpuWindowHost>,
     view: Option<Entity<OpenLarkAppView>>,
     cloud: Option<cloud::Cloud>,
+    updater: updater::Updater,
     last_presenter_mode: bool,
     last_caret_blink: bool,
     last_cursor: CursorStyle,
@@ -717,6 +720,28 @@ impl ApplicationHandler for DesktopApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(host) = self.host.as_mut() {
+            let manual = self.view.as_ref().is_some_and(|view| {
+                host.update_entity(view, |v, _| {
+                    if v.web_action == Some("check-update") {
+                        v.web_action = None;
+                        true
+                    } else {
+                        false
+                    }
+                })
+            });
+            let clean = !self.updater.ready()
+                || self
+                    .cloud
+                    .as_ref()
+                    .is_none_or(|c| c.safe_to_restart(host, self.view.as_ref()));
+            if self.updater.poll(manual, clean) {
+                host.detach_surface();
+                event_loop.exit();
+                return;
+            }
+        }
         if let (Some(cloud), Some(host)) = (self.cloud.as_mut(), self.host.as_mut()) {
             let (redraw, quit) = cloud.poll(host, &mut self.view);
             if quit {

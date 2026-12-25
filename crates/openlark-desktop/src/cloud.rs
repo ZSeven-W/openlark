@@ -204,6 +204,14 @@ impl Cloud {
     fn dirty(&self, host: &WgpuWindowHost, view: &View) -> bool {
         host.read_entity(view, |v| self.base.as_deref() != Some(&v.snapshot))
     }
+    pub fn safe_to_restart(&self, host: &WgpuWindowHost, view: Option<&View>) -> bool {
+        self.locked.is_none()
+            && !self.sign_out
+            && !self.closing
+            && self.work.is_none()
+            && view.is_none_or(|v| !self.dirty(host, v))
+    }
+
     pub fn can_close(&mut self, host: &mut WgpuWindowHost, view: Option<&View>) -> bool {
         let Some(view) = view else {
             return self.locked.is_none() || confirm("仍有未同步的修改。确认放弃并退出？");
