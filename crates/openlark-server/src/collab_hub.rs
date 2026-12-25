@@ -701,24 +701,43 @@ impl CollabHub {
         user_name: String,
         metrics: Arc<MetricsRegistry>,
     ) {
-        metrics.ws_active_connections.fetch_add(1, Ordering::Relaxed);
-        let conn_id = self.alloc_conn_id();
-        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let (peer, rx) = self.subscribe_sheet(sheet_id, user_id, user_name).await;
+        self.serve_subscribed_sheet(socket, sheet_id, peer, rx, metrics).await;
+    }
 
-        {
-            let mut rooms = self.sheet_rooms.write().await;
-            let room = rooms.entry(sheet_id).or_default();
-            room.insert(
-                conn_id,
-                JsonPeer {
-                    conn_id,
-                    user_id,
-                    name: user_name.clone(),
-                    tx: tx.clone(),
-                },
-            );
+    pub(crate) async fn subscribe_sheet(
+        &self,
+        sheet_id: u64,
+        user_id: u64,
+        name: String,
+    ) -> (JsonPeer, mpsc::UnboundedReceiver<String>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let peer = JsonPeer { conn_id: self.alloc_conn_id(), user_id, name, tx };
+        let mut rooms = self.sheet_rooms.write().await;
+        rooms.entry(sheet_id).or_default().insert(peer.conn_id, peer.clone());
+        (peer, rx)
+    }
+
+    pub(crate) async fn leave_sheet(&self, sheet_id: u64, conn_id: u64) {
+        let mut rooms = self.sheet_rooms.write().await;
+        if let Some(room) = rooms.get_mut(&sheet_id) {
+            room.remove(&conn_id);
+            if room.is_empty() {
+                rooms.remove(&sheet_id);
+            }
         }
+    }
 
+    pub(crate) async fn serve_subscribed_sheet(
+        &self,
+        socket: WebSocket,
+        sheet_id: u64,
+        peer: JsonPeer,
+        mut rx: mpsc::UnboundedReceiver<String>,
+        metrics: Arc<MetricsRegistry>,
+    ) {
+        let JsonPeer { conn_id, user_id, name: user_name, tx } = peer;
+        metrics.ws_active_connections.fetch_add(1, Ordering::Relaxed);
         let (mut sink, mut stream) = socket.split();
         loop {
             tokio::select! {
@@ -766,15 +785,7 @@ impl CollabHub {
             }
         }
 
-        {
-            let mut rooms = self.sheet_rooms.write().await;
-            if let Some(room) = rooms.get_mut(&sheet_id) {
-                room.remove(&conn_id);
-                if room.is_empty() {
-                    rooms.remove(&sheet_id);
-                }
-            }
-        }
+        self.leave_sheet(sheet_id, conn_id).await;
         metrics.ws_active_connections.fetch_sub(1, Ordering::Relaxed);
     }
 

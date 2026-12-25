@@ -6559,9 +6559,16 @@ async fn ws_sheet_sync(
     };
     let hub = state.collab_hub.clone();
     let metrics = state.metrics.clone();
-    ws.on_upgrade(move |socket| async move {
-        hub.serve_sheet_ws(socket, id, ctx.user.id, ctx.user.name, metrics)
-            .await;
+    // An HTTP writer can run as soon as the client sees the 101. Register
+    // before returning it so early revisions wait in this connection's queue.
+    let (peer, rx) = hub.subscribe_sheet(id, ctx.user.id, ctx.user.name).await;
+    let conn_id = peer.conn_id;
+    let cleanup = hub.clone();
+    ws.on_failed_upgrade(move |_| {
+        tokio::spawn(async move { cleanup.leave_sheet(id, conn_id).await });
+    })
+    .on_upgrade(move |socket| async move {
+        hub.serve_subscribed_sheet(socket, id, peer, rx, metrics).await;
     })
 }
 
