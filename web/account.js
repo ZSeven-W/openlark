@@ -140,10 +140,23 @@ export function accountPanel(cloud, openSpaces) {
       inline.classList.toggle("dark-profile", host.dark_mode());
       const modal = host.web_anchor("settingsHeader");
       const controls = modal && host.web_anchor("cloudControls");
-      const visible = controls && (controls[0] < modal[0] || controls[1] >= modal[1] + modal[3] - 1);
+      const avatar = modal && host.web_anchor("settings");
+      const signOutRect = modal && host.web_anchor("signOut");
+      // The first offscreen layout may still have the canvas default size.
+      // Fail closed until both the frame and the actual dialog are mounted.
+      const inside = (a) => a && a[0] >= 0 && a[1] >= 0 && a[2] > 0 && a[3] > 0 &&
+        a[0] + a[2] <= innerWidth + 1 && a[1] + a[3] <= innerHeight + 1;
+      const sidebar = controls && inside(avatar) && inside(signOutRect) &&
+        Math.abs(controls[0] + controls[2] + 1 - modal[0]) <= 2 &&
+        controls[1] >= modal[1] + modal[3] && controls[1] + controls[3] <= avatar[1] + 1;
+      const compact = controls && !avatar && !signOutRect &&
+        controls[0] >= modal[0] && controls[0] + controls[2] <= modal[0] + modal[2] + 1 &&
+        controls[1] >= modal[1] + modal[3] - 1;
+      const visible = !document.getElementById("openlark-home") && inside(modal) &&
+        inside(controls) && (sidebar || compact);
       if (!visible && !toolbar.hidden) resetLaunch();
       place(toolbar, visible ? controls : null);
-      const signOut = visible && host.web_anchor("signOut");
+      const signOut = visible && sidebar && signOutRect;
       if (signOut) {
         if (logout.parentNode !== document.body) document.body.append(logout);
         place(logout, signOut);

@@ -106,6 +106,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
   const home = document.getElementById("openlark-home");
   home.dispatchEvent(new Event("exit-home"));
   home.remove();
+  profile.align(host);
   loader.hide();
   canvas.focus({ preventScroll: true });
   performance.mark("openlark-editor-ready");

@@ -406,6 +406,10 @@ impl OpenLarkWebHost {
 
     /// CSS-pixel anchors for the profile and avatars, including compact layouts.
     pub fn web_anchor(&self, name: &str) -> Option<Vec<f32>> {
+        if matches!(name, "cloudControls" | "signOut" | "settings" | "account" | "settingsHeader")
+            && !self.host.read_entity(&self.view, |v| v.admin_extras.settings.is_some()) {
+            return None;
+        }
         let id = match name {
             "sidebar" => "sb-user-av",
             "header" => "hdr-peer-self",

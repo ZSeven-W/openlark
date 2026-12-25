@@ -382,3 +382,8 @@ body:has(#openlark-stage[hidden]) #openlark-logout-btn { display: none; }
 #install-hint a { color: var(--accent); text-decoration: none; }
 #openlark-toolbar #install-hint button { padding-left: 6px; font-size: 16px; }
 #save-warning { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: #fff1dc; color: #733e12; padding: 10px 18px; z-index: 34; border-radius: 8px; font-size: 13px; }
+
+body:has(#openlark-home) #openlark-toolbar,
+body:has(#openlark-home) #openlark-logout-btn,
+body:has(#openlark-home) #profile-inline,
+body:has(#openlark-home) .anchor-avatar { display: none !important; }
