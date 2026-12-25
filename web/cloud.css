@@ -51,72 +51,6 @@ body {
   caret-color: transparent;
   z-index: 10;
 }
-#openlark-toolbar {
-  position: fixed;
-  right: 12px;
-  bottom: 12px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(31, 35, 41, 0.12);
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.1);
-  backdrop-filter: blur(8px);
-  font-size: 12px;
-  color: #1f2329;
-  z-index: 30;
-}
-#openlark-toolbar.collapsed .toolbar-body {
-  display: none;
-}
-.toolbar-body {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: #9ca3af;
-  flex-shrink: 0;
-}
-.status-dot.connected {
-  background: #10b981;
-}
-.status-dot.connecting {
-  background: #f59e0b;
-}
-.toolbar-btn {
-  padding: 4px 10px;
-  border-radius: 6px;
-  border: 1px solid #d0d3d6;
-  background: #ffffff;
-  color: #1f2329;
-  font-size: 12px;
-  cursor: pointer;
-}
-.toolbar-btn.primary {
-  background: #1456f0;
-  border-color: #1456f0;
-  color: #ffffff;
-}
-.toolbar-btn:hover {
-  opacity: 0.9;
-}
-#openlark-toolbar [hidden] {
-  display: none;
-}
-#openlark-toolbar {
-  max-width: calc(100vw - 48px);
-  flex-wrap: wrap;
-}
-#openlark-toolbar .toolbar-body {
-  flex-wrap: wrap;
-  min-width: 0;
-}
 #openlark-attachments {
   width: min(440px, calc(100vw - 80px));
   max-height: 70vh;
@@ -202,4 +136,11 @@ body {
 #openlark-capacity {
   color: #475467;
   font-variant-numeric: tabular-nums;
+}
+#openlark-attachments .toolbar-btn {
+  background: white;
+  border: 1px solid #d0d3d6;
+  border-radius: 6px;
+  color: #1f2329;
+  padding: 4px 10px;
 }

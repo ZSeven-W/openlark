@@ -310,6 +310,7 @@ pub struct OpenLarkAppView {
     pub server_connected: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub hosted: crate::views::settings::hosted::HostedPanel,
+    pub(crate) knowledge_model: crate::views::knowledge_model::KnowledgeModel,
     pub web_storage: bool,
     pub web_action: Option<&'static str>,
     pub server_url: String,
@@ -632,6 +633,7 @@ impl OpenLarkAppView {
                 server_connected: connected,
                 #[cfg(not(target_arch = "wasm32"))]
                 hosted: Default::default(),
+                knowledge_model: Default::default(),
                 web_storage,
                 web_action: None,
                 server_url: resolved_url,
@@ -4027,6 +4029,10 @@ impl OpenLarkAppView {
     }
 
     pub fn ask_ai(&mut self, question: &str, cx: &mut Context<Self>) {
+        if self.knowledge_model.busy() {
+            self.push_toast(crate::i18n::t(self.admin_extras.locale, "settings.running"), ToastKind::Info, cx);
+            return;
+        }
         let q = question.trim();
         if q.is_empty() {
             return;
@@ -4043,7 +4049,7 @@ impl OpenLarkAppView {
         #[allow(unused_mut)]
         let mut resp: Option<WorkspaceAskResponse> = None;
         #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
-        if self.server_connected {
+        if self.server_connected && self.knowledge_model.config.is_none() {
             if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
                 if let Ok(remote_resp) = client.ask_workspace(q) {
                     resp = Some(remote_resp);
@@ -4051,7 +4057,7 @@ impl OpenLarkAppView {
             }
         }
         #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
-        if self.server_connected {
+        if self.server_connected && self.knowledge_model.config.is_none() {
             if let Some(bridge) = &self.wasm_http {
                 bridge.ask_workspace(q.to_string());
                 let ai_handle = self.ai_input.clone();
@@ -4102,13 +4108,15 @@ impl OpenLarkAppView {
                 ask_workspace_local(&self.snapshot, q)
             }
         });
-        self.snapshot.ai_turns.push(AiTurn {
+        let answer = AiTurn {
             id: next_id + 1,
             role: "assistant".to_string(),
             content: final_resp.answer,
             citations: final_resp.citations,
             created_at: "刚刚".to_string(),
-        });
+        };
+        self.start_knowledge(q, &answer);
+        self.snapshot.ai_turns.push(answer);
         let ai_handle = self.ai_input.clone();
         cx.update_entity(&ai_handle, |inp, icx| {
             inp.set_value("");
@@ -4986,7 +4994,7 @@ impl OpenLarkAppView {
             all(target_arch = "wasm32", feature = "wasm-http")
         ))]
         {
-            let mut processed: u32 = u32::from(self.poll_design_request(cx));
+            let mut processed: u32 = u32::from(self.poll_design_request(cx)) + u32::from(self.poll_knowledge(cx));
             let mut changed = processed > 0;
 
             #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]

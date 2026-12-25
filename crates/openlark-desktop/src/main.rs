@@ -641,7 +641,31 @@ impl ApplicationHandler for DesktopApp {
                         _ => None,
                     };
                     if let Some(k) = key_name {
-                        host.key_down(&k, self.modifiers, event.repeat);
+                        let paste = if cfg!(target_os = "macos") {
+                            Modifiers::META
+                        } else {
+                            Modifiers::CONTROL
+                        };
+                        if k.eq_ignore_ascii_case("v")
+                            && self.modifiers == paste
+                            && !event.repeat
+                            && self.view.as_ref().is_some_and(|v| {
+                                host.read_entity(v, |editor| {
+                                    editor.model_field_focused(host.window(), host.app())
+                                })
+                            })
+                        {
+                            if let Ok(value) =
+                                arboard::Clipboard::new().and_then(|mut c| c.get_text())
+                            {
+                                let value = value.trim();
+                                if value.len() <= 8192 && !value.chars().any(char::is_control) {
+                                    host.text_input(value);
+                                }
+                            }
+                        } else {
+                            host.key_down(&k, self.modifiers, event.repeat);
+                        }
                         want_redraw = true;
                     } else if !self
                         .modifiers

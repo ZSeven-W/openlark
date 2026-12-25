@@ -273,18 +273,6 @@ a:focus-visible {
 .account-content .leave-account:hover {
   background: var(--red);
 }
-#openlark-toolbar .exit {
-  color: #aa3636;
-  border: none;
-  background: transparent;
-  order: 2;
-}
-#openlark-toolbar .exit:hover {
-  background: #fff0ef;
-}
-body:has(#profile-inline:not([hidden])) #openlark-toolbar {
-  visibility: hidden;
-}
 .signing-out #openlark-stage,
 .signing-out .ol-profile {
   pointer-events: none;
@@ -312,11 +300,6 @@ body:has(#profile-inline:not([hidden])) #openlark-toolbar {
 body:has(#openlark-stage[hidden]) #openlark-attachments {
   display: none !important;
 }
-@media (min-width: 851px) {
-  #openlark-stage:has([data-home-ready]:not(.folded)) #openlark-logout-btn {
-    display: none;
-  }
-}
 .account-links {
   display: flex;
   align-items: center;
@@ -332,28 +315,70 @@ body:has(#openlark-stage[hidden]) #openlark-attachments {
   }
 }
 
-.desktop-actions {
+#openlark-toolbar {
   position: fixed;
-  z-index: 12;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  box-sizing: border-box;
+  gap: 6px;
+  padding: 6px 17px 10px;
+  background: transparent;
+  font-size: 12px;
+}
+#openlark-toolbar button { padding: 0; color: inherit; background: transparent; border: none; font: inherit; }
+#openlark-toolbar button:hover { color: var(--accent); }
+.cloud-line, .cloud-controls, .toolbar-body, #openlark-desktop, #install-hint {
   display: flex;
   align-items: center;
-  gap: 8px;
-  pointer-events: auto;
-}
-.desktop-actions a {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 1;
   gap: 6px;
-  height: 36px;
-  font-size: 13px;
-  font-weight: 550;
-  color: #1456f0;
-  background: #edf3ff;
-  border-radius: 8px;
-  text-decoration: none;
 }
-.desktop-actions a:first-child { background: #1456f0; color: white; }
-.desktop-actions a:hover { filter: brightness(.94); }
-.desktop-actions.dark-profile a:not(:first-child) { color: #b3ceff; background: #20365b; }
+.cloud-line { font-weight: 550; }
+#openlark-status-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: #df952d; flex: none; }
+.status-dot.connected { background: #10aa78; }
+#openlark-toolbar #openlark-capacity { align-self: flex-start; color: var(--dim); }
+#sidebar-usage { height: 4px; width: 100%; accent-color: var(--accent); border: none; border-radius: 3px; }
+#sidebar-usage::-webkit-progress-bar { background: var(--line); border-radius: 3px; }
+#sidebar-usage::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
+.cloud-controls, .toolbar-body { justify-content: space-between; min-height: 26px; }
+#openlark-toolbar #openlark-toggle-btn { color: var(--accent); }
+#openlark-toggle-btn::after { content: ""; display: inline-block; height: 5px; width: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(225deg); margin: 0 0 0 6px; }
+#openlark-toggle-btn[aria-expanded=false]::after { transform: rotate(45deg); margin-bottom: 3px; }
+#openlark-logout-btn, #openlark-toolbar #openlark-logout-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  padding: 0;
+  background: transparent;
+  color: #68758a;
+  cursor: pointer;
+}
+#openlark-logout-btn.beside-avatar { position: fixed; z-index: 32; }
+#openlark-logout-btn.dark-profile { color: #b5c1d7; }
+#openlark-logout-btn:hover, #openlark-toolbar #openlark-logout-btn:hover {
+  background: #ffebee;
+  color: #b42b40;
+}
+.signing-out #openlark-logout-btn { pointer-events: none; }
+body:has(#openlark-stage[hidden]) #openlark-logout-btn { display: none; }
+#openlark-toolbar::after {
+  content: "";
+  position: absolute;
+  inset: auto 16px 0;
+  height: 1px;
+  background: var(--line);
+}
+#openlark-toolbar #openlark-toggle-btn { display: inline-flex; gap: 5px; align-items: center; font-weight: 500; }
+#openlark-desktop { color: var(--accent); justify-content: center; background: var(--sheet); text-decoration: none; font-weight: 550; border: 1px solid var(--line); border-radius: 7px; min-height: 31px; }
+#openlark-desktop:hover { background: var(--soft); }
+#openlark-toolbar.collapsed .toolbar-body,
+#openlark-toolbar:not(.collapsed) #openlark-desktop { display: none; }
+#install-hint { position: absolute; inset: auto 8px 43px; padding: 10px; background: var(--sheet); box-shadow: 0 3px 20px #12234226; border: 1px solid var(--line); border-radius: 9px; gap: 1px; justify-content: center; font-size: 11.5px; }
+#install-hint a { color: var(--accent); text-decoration: none; }
+#openlark-toolbar #install-hint button { padding-left: 6px; font-size: 16px; }
+#save-warning { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: #fff1dc; color: #733e12; padding: 10px 18px; z-index: 34; border-radius: 8px; font-size: 13px; }

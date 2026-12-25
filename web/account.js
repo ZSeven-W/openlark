@@ -1,3 +1,4 @@
+import { desktopLink } from "./desktop.js";
 import { avatarURL, issuer } from "./session.js";
 import { icon } from "./icons.js";
 
@@ -17,16 +18,11 @@ const place = (element, rect) => {
 export function accountPanel(cloud, openSpaces) {
   const dialog = $("profile-dialog");
   const inline = $("profile-inline");
-  // Keep native links in the settings dialog only. Anchor clicks retain the
-  // browser's user gesture. No session or document identifiers enter the URI.
-  const desktop = document.createElement("div");
-  desktop.className = "ol-profile desktop-actions";
-  desktop.hidden = true;
-  const global = location.hostname === "ol.zseven.tech";
-  desktop.innerHTML = `
-    <a href="openlark://open/${global ? "global" : "cn"}">${icon("desktop",16)}打开桌面版</a>
-    <a href="https://www.zseven.${global ? "tech" : "cn"}/openlark#download" target="_blank" rel="noopener noreferrer">${icon("download",16)}下载桌面版</a>`;
-  document.body.append(desktop);
+  const toolbar = $("openlark-toolbar");
+  const logout = $("openlark-logout-btn");
+  const buttonRow = toolbar.querySelector(".cloud-controls");
+  logout.innerHTML = icon("logout", 17);
+  const resetLaunch = desktopLink($("openlark-desktop"), $("install-hint"));
   const panel = document.createElement("div");
   panel.className = "account-content";
   panel.innerHTML = `
@@ -143,10 +139,21 @@ export function accountPanel(cloud, openSpaces) {
       panel.querySelector("[data-spaces]").hidden = Boolean(rect);
       inline.classList.toggle("dark-profile", host.dark_mode());
       const modal = host.web_anchor("settingsHeader");
-      const desktopRect = modal && host.web_anchor("desktop");
-      const visible = desktopRect && desktopRect[1] >= modal[1] + modal[3] - 1;
-      place(desktop, visible ? desktopRect : null);
-      desktop.classList.toggle("dark-profile", host.dark_mode());
+      const controls = modal && host.web_anchor("cloudControls");
+      const visible = controls && (controls[0] < modal[0] || controls[1] >= modal[1] + modal[3] - 1);
+      if (!visible && !toolbar.hidden) resetLaunch();
+      place(toolbar, visible ? controls : null);
+      const signOut = visible && host.web_anchor("signOut");
+      if (signOut) {
+        if (logout.parentNode !== document.body) document.body.append(logout);
+        place(logout, signOut);
+      } else if (logout.parentNode !== buttonRow) {
+        buttonRow.append(logout);
+        logout.removeAttribute("style");
+      }
+      logout.classList.toggle("beside-avatar", Boolean(signOut));
+      logout.classList.toggle("dark-profile", host.dark_mode());
+      toolbar.classList.toggle("dark-profile", host.dark_mode());
       for (const node of anchors) {
         const name = node.dataset.avatar;
         place(node, modal && name !== "settings" ? null : host.web_anchor(name));

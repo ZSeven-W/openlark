@@ -29,6 +29,7 @@ pub fn render_ai_panel(
     let locale = view.admin_extras.locale;
     let (extra_pl, extra_pr) =
         super::top_band_extra_insets(window, profile.mode != LayoutMode::Expanded, 96.0);
+    let e_model = entity.clone();
     let e_p0 = entity.clone();
     let e_p1 = entity.clone();
     let e_p2 = entity.clone();
@@ -106,7 +107,7 @@ pub fn render_ai_panel(
                                 .rounded(999.0)
                                 .bg(theme.active_bg)
                                 .child(
-                                    text("Rust RAG + Noema")
+                                    text(view.knowledge_model.label())
                                         .size(11.0)
                                         .weight(600)
                                         .color(theme.kit.accent),
@@ -147,6 +148,19 @@ pub fn render_ai_panel(
                     h_flex()
                         .gap(6.0)
                         .items_center()
+                        .child(icons::icon_button(
+                            "knowledge-configure",
+                            icons::settings(16.0, theme.kit.text_secondary),
+                            30.0,
+                            theme.hover_bg,
+                            move |_, _, app| {
+                                e_model.update(app, |v, cx| {
+                                    v.workspace_ai_open = false;
+                                    v.ai_drawer_open = false;
+                                    v.open_settings(crate::views::settings::SettingsPage::Knowledge, cx);
+                                });
+                            },
+                        ).a11y_label("配置知识库问答模型"))
                         .when(has_conversation, |d| {
                             d.child(
                                 Button::new("ai-clear-btn", t(locale, "common.clear"))

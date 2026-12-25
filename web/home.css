@@ -765,18 +765,6 @@
     flex-wrap: wrap;
     gap: 10px;
   }
-  #openlark-toolbar {
-    max-width: calc(100vw - 20px);
-    right: 10px;
-    bottom: 10px;
-    justify-content: end;
-  }
-  #openlark-status-text {
-    max-width: 34vw;
-  }
-  #openlark-toolbar .toolbar-body {
-    order: 3;
-  }
   #loading-editor {
     bottom: 106px;
   }
@@ -790,9 +778,4 @@
 }
 #openlark-home.folded .rail {
   z-index: 45;
-}
-@media (max-width: 850px) {
-  #openlark-stage:has(#openlark-home.folded) #openlark-toolbar {
-    visibility: hidden;
-  }
 }

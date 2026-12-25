@@ -87,6 +87,10 @@ cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data
 cargo run --release -p openlark-desktop -- --server http://127.0.0.1:8080
 ```
 
+在网页版打开「设置」，点击「打开桌面版」可唤起已安装的 OpenLark。如未能打开，请使用随后出现的下载链接。在 macOS 上把应用拖入「应用程序」。在 Windows 和 Linux 上先手动启动一次解压后的程序，注册 `openlark://` 链接。登录确认在系统浏览器中完成。
+
+「设置 → 知识库问答」默认仅检索。要使用自己的模型，选择 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages，填写地址、模型名称和密钥，点击「启用模型」。支持 HTTPS 或回环地址，可以填写含 `/v1` 的服务地址或完整接口路径。网页端要求服务允许来自当前站点的跨域请求。问题与匹配的文档片段将直接发送给所选服务，密钥仅保留在当前会话。切换协议或修改服务地址时请重新输入密钥。可随时切回「改用检索」。
+
 ### 2. 协同服务端
 
 ```bash

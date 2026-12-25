@@ -5,6 +5,7 @@ pub(super) fn render(
     theme: OpenLarkTheme,
     entity: Entity<OpenLarkAppView>,
     width: f32,
+    compact_settings: bool,
 ) -> Div {
     let locale = view.admin_extras.locale;
     let dark = matches!(
@@ -203,8 +204,8 @@ pub(super) fn render(
         .id("settings-general")
         .w_full()
         .gap(16.0)
-        .when(view.web_storage && cfg!(target_arch = "wasm32"), |d| {
-            d.child(div().id("web-desktop-actions").w_full().h(44.0).flex_shrink_0())
+        .when(compact_settings && view.web_storage && cfg!(target_arch = "wasm32"), |d| {
+            d.child(div().id("web-cloud-controls").w_full().h(146.0).flex_shrink_0())
         })
         .child(
             text(t(locale, "settings.appearance"))

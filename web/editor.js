@@ -139,7 +139,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
       }
       if (
         document.activeElement !== ime &&
-        !document.activeElement.closest(".ol-profile, #openlark-toolbar")
+        !document.activeElement.closest(".ol-profile, #openlark-toolbar, #openlark-logout-btn")
       ) {
         ime.focus({ preventScroll: true });
       }
@@ -276,7 +276,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
   ]);
   window.addEventListener("keydown", (e) => {
     if (document.querySelector("dialog[open]") || suspended) return;
-    if (e.target.closest?.(".ol-profile, #openlark-toolbar") && ["Enter", " "].includes(e.key))
+    if (e.target.closest?.(".ol-profile, #openlark-toolbar, #openlark-logout-btn") && ["Enter", " "].includes(e.key))
       return;
     if (isComposing || e.isComposing || e.keyCode === 229) return;
 

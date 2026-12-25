@@ -7,7 +7,7 @@ license-file.workspace = true
 [features]
 default = []
 native-http = ["openlark-core/native-http", "dep:reqwest", "dep:tokio"]
-wasm-http = ["openlark-core/wasm-http", "dep:reqwest", "dep:wasm-bindgen-futures"]
+wasm-http = ["openlark-core/wasm-http", "dep:reqwest", "dep:wasm-bindgen-futures", "dep:wasm-bindgen", "dep:web-sys"]
 
 [dependencies]
 base64.workspace = true
@@ -30,6 +30,8 @@ tokio = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json"], optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["Window","AbortSignal","Headers","RequestInit","RequestCredentials","RequestRedirect","Response"] }
 wasm-bindgen-futures = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

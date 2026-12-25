@@ -1,6 +1,7 @@
 //! App-wide preferences. The editor and document shortcuts open the same pages.
 mod design;
 mod general;
+mod knowledge;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hosted;
 #[cfg(not(target_arch = "wasm32"))]
@@ -32,6 +33,7 @@ pub enum SettingsPage {
     Account,
     Connection,
     AiDesign,
+    Knowledge,
 }
 
 impl SettingsPage {
@@ -44,6 +46,11 @@ impl SettingsPage {
                 Self::Account => "shell.security_entry",
                 Self::Connection if short => "settings.network_short",
                 Self::Connection => "settings.network",
+                Self::Knowledge => return match (locale, short) {
+                    (Locale::ZhCn, true) => "问答",
+                    (Locale::ZhCn, false) => "知识库问答",
+                    (Locale::EnUs, _) => "Q&A",
+                },
                 Self::AiDesign => "op.harness_short",
             },
         )
@@ -54,6 +61,7 @@ impl SettingsPage {
             Self::General => "settings-nav-general",
             Self::Account => "settings-nav-account",
             Self::Connection => "settings-nav-connection",
+            Self::Knowledge => "settings-nav-knowledge",
             Self::AiDesign => "settings-nav-ai",
         }
     }
@@ -65,9 +73,23 @@ pub struct SettingsState {
     pub(super) scroll_y: f32,
     focus: FocusHandle,
     design: Option<DesignDraft>,
+    knowledge: Option<DesignDraft>,
+    protocol: crate::views::knowledge_model::Protocol,
 }
 
 impl OpenLarkAppView {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn model_field_focused(&self, window: &Window, app: &App) -> bool {
+        let Some(settings) = &self.admin_extras.settings else { return false };
+        let draft = match settings.page {
+            SettingsPage::Knowledge => settings.knowledge.as_ref(),
+            SettingsPage::AiDesign => settings.design.as_ref(),
+            _ => None,
+        };
+        draft.is_some_and(|d| [&d.key, &d.model, &d.endpoint].iter()
+            .any(|input| window.is_focused(input.read(app).focus_handle())))
+    }
+
     pub fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         self.account_menu_open = false;
         self.mobile_drawer_open = false;
@@ -82,9 +104,17 @@ impl OpenLarkAppView {
                 scroll_y: 0.0,
                 focus: FocusHandle::new(),
                 design: None,
+                knowledge: None,
+                protocol: self.knowledge_model.config.as_ref().map(|c|c.protocol).unwrap_or_default(),
             });
         settings.page = page;
         settings.scroll_y = 0.0;
+        if page == SettingsPage::Knowledge && settings.knowledge.is_none() {
+            settings.knowledge = Some(knowledge::draft(&self.knowledge_model, cx));
+        }
+        if let Some(draft) = settings.knowledge.as_mut() {
+            draft.reveal = false;
+        }
         if page == SettingsPage::AiDesign && settings.design.is_none() {
             settings.design = Some(DesignDraft::new(&self.openpencil.harness, cx));
         }
@@ -139,6 +169,7 @@ fn navigation(
         SettingsPage::General,
         SettingsPage::Account,
         SettingsPage::Connection,
+        SettingsPage::Knowledge,
         SettingsPage::AiDesign,
     ] {
         let active = page == item;
@@ -151,6 +182,7 @@ fn navigation(
             SettingsPage::General => icons::settings(17.0, ink),
             SettingsPage::Account => icons::lock(true, 17.0, ink),
             SettingsPage::Connection => icons::cloud_check(18.0, ink),
+            SettingsPage::Knowledge => icons::brain(18.0, ink),
             SettingsPage::AiDesign => icons::sparkles(18.0, ink),
         };
         let e = entity.clone();
@@ -208,6 +240,9 @@ fn navigation(
         )
         .child(list)
         .child(div().flex_1())
+        .when(view.web_storage && cfg!(target_arch = "wasm32"), |d| {
+            d.child(div().id("web-cloud-controls").w_full().h(146.0).flex_shrink_0())
+        })
         .child(
             h_flex()
                 .w_full()
@@ -218,7 +253,7 @@ fn navigation(
                 .child(
                     v_flex()
                         .flex_1()
-                        .min_w(0.0)
+                        .min_w(0.0).overflow_hidden()
                         .gap(2.0)
                         .child(
                             text(user.name.clone())
@@ -231,7 +266,10 @@ fn navigation(
                                 .size(11.5)
                                 .color(theme.kit.text_muted),
                         ),
-                ),
+                )
+                .when(view.web_storage && cfg!(target_arch = "wasm32"), |d| {
+                    d.child(div().id("settings-sign-out").w(28.0).h(28.0).flex_shrink_0())
+                })
         )
 }
 
@@ -311,6 +349,9 @@ fn footer(
                 ),
         );
     }
+    if page == SettingsPage::Knowledge {
+        return knowledge::footer(row.child(div().flex_1()), theme, entity, l, view.knowledge_model.config.is_some());
+    }
     row = row.child(div().flex_1()).child(action(
         "settings-cancel",
         t(
@@ -386,7 +427,7 @@ pub(super) fn render(
     let locale = view.admin_extras.locale;
     let safe = window.display_metrics().effective_safe_area();
     let w = (profile.viewport_width - safe.left - safe.right - 24.0).clamp(230.0, 810.0);
-    let compact = w < 675.0;
+    let compact = w < 675.0 || (cfg!(target_arch = "wasm32") && profile.viewport_height - safe.top - safe.bottom < 528.0);
     let h = (profile.viewport_height - safe.top - safe.bottom - 32.0)
         .clamp(210.0, if compact { 762.0 } else { 532.0 });
     let pad = if compact { 16.0 } else { 28.0 };
@@ -445,7 +486,7 @@ pub(super) fn render(
         );
     let nav = navigation(view, page, theme, entity.clone(), compact);
     let contents = match page {
-        SettingsPage::General => general::render(view, theme, entity.clone(), content_w),
+        SettingsPage::General => general::render(view, theme, entity.clone(), content_w, compact),
         // The Web profile shares the same account controls and current quota
         // with the pre-editor home. It occupies the actual layout slot below.
         #[cfg(target_arch = "wasm32")]
@@ -456,6 +497,7 @@ pub(super) fn render(
             super::overlays::security_content(view, locale, theme, entity.clone())
         }
         SettingsPage::Connection => general::connection(view, theme, entity.clone()),
+        SettingsPage::Knowledge => knowledge::render(view, theme, entity.clone(), content_w, window, cx),
         SettingsPage::AiDesign => design::render(
             settings.design.as_ref().unwrap(),
             locale,

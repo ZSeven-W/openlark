@@ -3354,6 +3354,7 @@ fn render_workspace_ai_dialog(
 ) -> Dialog {
     let e_ai_dismiss = entity.clone();
     let e_ai_close = entity.clone();
+    let e_model = entity.clone();
     let e_ai_clear = entity.clone();
     let e_ai_scroll = entity.clone();
     let e_ai_p1 = entity.clone();
@@ -3725,7 +3726,7 @@ fn render_workspace_ai_dialog(
                                                 .items_center()
                                                 .justify_center()
                                                 .child(
-                                                    text("Rust RAG + Noema")
+                                                    text(view.knowledge_model.label())
                                                         .size(10.5)
                                                         .weight(600)
                                                         .color(theme.kit.accent),
@@ -3733,11 +3734,10 @@ fn render_workspace_ai_dialog(
                                         ),
                                 )
                                 .child(
-                                    text(format!(
-                                        "Indexed {} workspace items · {} Noema memories",
-                                        indexed_count,
-                                        view.snapshot.noema.active_memory_count()
-                                    ))
+                                    text(match locale {
+                                            Locale::ZhCn => format!("已索引 {indexed_count} 项内容 · {} 条记忆", view.snapshot.noema.active_memory_count()),
+                                            Locale::EnUs => format!("Indexed {indexed_count} items · {} memories", view.snapshot.noema.active_memory_count()),
+                                        })
                                         .size(11.5)
                                         .color(theme.kit.text_muted),
                                 ),
@@ -3747,6 +3747,19 @@ fn render_workspace_ai_dialog(
                     h_flex()
                         .gap(6.0)
                         .items_center()
+                        .child(icons::icon_button(
+                            "knowledge-configure",
+                            icons::settings(16.0, theme.kit.text_secondary),
+                            30.0,
+                            theme.hover_bg,
+                            move |_, _, app| {
+                                e_model.update(app, |v, cx| {
+                                    v.workspace_ai_open = false;
+                                    v.ai_drawer_open = false;
+                                    v.open_settings(crate::views::settings::SettingsPage::Knowledge, cx);
+                                });
+                            },
+                        ).a11y_label("配置知识库问答模型"))
                         .when(has_conversation, |d| {
                             d.child(
                                 Button::new("ws-ai-clear", t(locale, "common.clear"))

@@ -8,6 +8,7 @@ pub(crate) mod editor_header;
 pub(crate) mod editor_menu;
 pub mod home;
 pub mod knowledge_graph;
+pub(crate) mod knowledge_model;
 pub mod op_canvas;
 mod op_drag;
 pub mod op_scene;

@@ -34,20 +34,30 @@
         spellcheck="false"
         aria-label="OpenLark IME Input"
       ></textarea>
-      <div id="openlark-toolbar" hidden class="collapsed">
-        <span id="openlark-status-dot" class="status-dot" title="同步状态"></span>
-        <span id="openlark-status-text" role="status">正在同步…</span>
-        <button id="openlark-capacity" type="button" class="toolbar-btn">1 GB</button>
-        <div class="toolbar-body">
-          <button id="openlark-files-btn" class="toolbar-btn" type="button" hidden>附件</button>
-          <button id="openlark-save-btn" class="toolbar-btn primary" type="button" hidden>保存</button>
-          <button id="openlark-export-btn" class="toolbar-btn" type="button">导出 JSON</button>
+      <div id="openlark-toolbar" hidden class="ol-profile collapsed">
+        <div class="cloud-line">
+          <span id="openlark-status-dot" class="status-dot"></span>
+          <span id="openlark-status-text" role="status">正在同步…</span>
         </div>
-        <button id="openlark-logout-btn" class="toolbar-btn exit" type="button">退出登录</button>
-        <button id="openlark-toggle-btn" class="toolbar-btn" type="button" title="展开/收起服务连接栏">
-          服务
-        </button>
+        <button id="openlark-capacity" type="button" title="管理附件">1 GB</button>
+        <progress id="sidebar-usage" aria-label="云空间用量"></progress>
+        <div class="cloud-controls">
+          <button id="openlark-toggle-btn" type="button" aria-controls="cloud-tools" aria-expanded="false">云空间</button>
+          <button id="openlark-logout-btn" type="button" aria-label="退出登录" title="退出登录"></button>
+        </div>
+        <div class="toolbar-body" id="cloud-tools">
+          <button id="openlark-files-btn" type="button" hidden>附件</button>
+          <button id="openlark-save-btn" type="button" hidden>保存</button>
+          <button id="openlark-export-btn" type="button">导出 JSON</button>
+        </div>
+        <a id="openlark-desktop">打开桌面版</a>
+        <div id="install-hint" hidden role="status">
+          <span>没有打开？</span>
+          <a target="_blank" rel="noopener noreferrer">下载桌面版</a>
+          <button type="button" aria-label="关闭下载提示">×</button>
+        </div>
       </div>
+      <div id="save-warning" role="alert" hidden></div>
     </div>
 
     <dialog id="openlark-attachments">

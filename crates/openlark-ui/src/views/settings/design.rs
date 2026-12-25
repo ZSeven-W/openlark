@@ -11,9 +11,9 @@ pub(super) struct DesignDraft {
     preset: BuiltinAgentPresetKey,
     kind: BuiltinAgentKind,
     name: Entity<InputState>,
-    endpoint: Entity<InputState>,
-    model: Entity<InputState>,
-    key: Entity<InputState>,
+    pub(super) endpoint: Entity<InputState>,
+    pub(super) model: Entity<InputState>,
+    pub(super) key: Entity<InputState>,
     pub(super) picking: bool,
     provider_scroll: f32,
     pub(super) reveal: bool,
@@ -106,7 +106,7 @@ fn edit(entity: &Entity<OpenLarkAppView>, app: &mut App, change: impl FnOnce(&mu
             .admin_extras
             .settings
             .as_mut()
-            .and_then(|s| s.design.as_mut())
+            .and_then(|s| if s.page == SettingsPage::Knowledge {s.knowledge.as_mut()} else {s.design.as_mut()})
         {
             change(draft);
             cx.notify();
@@ -132,7 +132,7 @@ fn section(name: &'static str, theme: OpenLarkTheme) -> Div {
     )
 }
 
-fn key_field(
+pub(super) fn key_field(
     draft: &DesignDraft,
     locale: Locale,
     theme: OpenLarkTheme,
@@ -270,7 +270,7 @@ fn choose(
             .admin_extras
             .settings
             .as_mut()
-            .and_then(|s| s.design.as_mut())
+            .and_then(|s| if s.page == SettingsPage::Knowledge {s.knowledge.as_mut()} else {s.design.as_mut()})
         {
             draft.choose(preset, kind, cx.app_mut());
             cx.notify();

@@ -179,6 +179,9 @@ export function bindCloud(cloud, profile) {
           : (used / 1048576).toFixed(1) + " MB";
     const text = size + " / " + limit / 1073741824 + " GB";
     $("capacity").textContent = text;
+    const meter = document.getElementById("sidebar-usage");
+    meter.max = limit;
+    meter.value = used;
     $("usage").textContent = "已用 " + text + " · 文档与附件共用";
     $("storage").max = limit;
     $("storage").value = used;
@@ -186,8 +189,10 @@ export function bindCloud(cloud, profile) {
   const refreshQuota = async () => capacity(await (await api("quota")).json());
   capacity(cloud);
   for (const id of ["save-btn", "logout-btn", "files-btn"]) $(id).hidden = false;
-  $("toolbar").hidden = false;
-  $("toggle-btn").onclick = () => $("toolbar").classList.toggle("collapsed");
+  $("toggle-btn").onclick = () => {
+    const closed = $("toolbar").classList.toggle("collapsed");
+    $("toggle-btn").setAttribute("aria-expanded", String(!closed));
+  };
   $("save-btn").hidden = true;
   $("export-btn").hidden = true;
   $("export-btn").onclick = () => {
@@ -201,6 +206,7 @@ export function bindCloud(cloud, profile) {
   $("toggle-btn").title = cloud.name;
   const show = (str, ok) => {
     status.textContent = str;
+    if (ok) document.getElementById("save-warning").hidden = true;
     dot.className = ok ? "status-dot connected" : "status-dot connecting";
   };
 
@@ -233,7 +239,10 @@ export function bindCloud(cloud, profile) {
         413: "工作区过大，请导出备份",
         507: "1 GB 空间已满，请清理附件",
       };
-      show(msg[e.status] || "保存失败，稍后重试", false);
+      const warning = document.getElementById("save-warning");
+      warning.textContent = msg[e.status] || "保存失败，稍后重试";
+      warning.hidden = false;
+      show(warning.textContent, false);
     } finally {
       busy = false;
     }
