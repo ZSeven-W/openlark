@@ -1310,24 +1310,13 @@ fn render_openlark_sidebar_inner(
                 .child(
                     h_flex()
                         .id("sb-lang-btn")
-                        .w(44.0)
-                        .h(24.0)
-                        .flex_shrink_0()
-                        .rounded(6.0)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme.hover_bg))
-                        .on_click(move |_, _, app| {
-                            e_lang.update(app, |v, cx| {
-                                v.admin_extras.toggle_locale();
-                                cx.notify();
-                            });
+                        .w(28.0).h(24.0).items_center().justify_center()
+                        .rounded(6.0).cursor_pointer().hover(|s|s.bg(theme.hover_bg))
+                        .a11y_label(t(locale,"settings.language"))
+                        .on_click(move |_,_,app|{
+                            e_lang.update(app,|v,cx|v.pick_language(cx));
                         })
-                        .child(icons::CenteredTextElement::new(
-                            locale.switch_label(),
-                            10.5,
-                            600,
-                            muted,
-                        )),
+                        .child(icons::globe(15.0, muted)),
                 )
                 .child(
                     h_flex()
@@ -1494,16 +1483,12 @@ fn render_mobile_header(
                         .cursor_pointer()
                         .on_click(move |_, _, app| {
                             e_lang.update(app, |this, tcx| {
-                                this.admin_extras.toggle_locale();
+                                this.pick_language(tcx);
                                 tcx.notify();
                             });
                         })
-                        .child(
-                            text(locale.switch_label())
-                                .size(11.0)
-                                .weight(600)
-                                .color(theme.kit.accent),
-                        ),
+                        .a11y_label(t(locale,"settings.language"))
+                        .child(icons::globe(15.0,theme.kit.text_secondary)),
                 )
                 .child(icons::icon_button(
                     "mob-search",

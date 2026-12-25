@@ -308,10 +308,10 @@ impl MenuList {
         );
         self.row(
             "hdr-lang-btn",
-            icons::list_view(16.0, ink),
-            locale.switch_label(),
+            icons::globe(16.0, ink),
+            t(locale, "settings.language"),
             Normal,
-            |v, _, _| v.admin_extras.toggle_locale(),
+            |v, _, cx| v.pick_language(cx),
         );
     }
 

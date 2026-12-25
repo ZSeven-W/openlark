@@ -1,3 +1,5 @@
+import { changeLanguage, currentLanguage, languagePicker, t } from "./language.js";
+import { setupFiles } from "./attachments.js";
 import { exportArchive } from "./migration.js";
 import { issuer, sso } from "./session.js";
 // Web-only persistence. The native collaboration client remains an independent mode.
@@ -74,91 +76,6 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
 
-function setupFiles(refreshQuota, retrySave) {
-  const fileInput = $("upload");
-  const dialog = $("attachments");
-  const list = $("file-list");
-  const notice = $("file-notice");
-  const failed = (e) => {
-    if (e.status === 507) {
-      notice.textContent = "空间已满，请删除不再需要的附件。";
-      return;
-    }
-    notice.textContent = e.status === 401 ? "请重新登录" : "附件操作失败，请稍后重试";
-  };
-  const render = async () => {
-    list.replaceChildren();
-    notice.textContent = "正在读取附件…";
-    const files = await (await api("files")).json();
-    notice.textContent = files.length ? "" : "还没有附件";
-    for (const file of files) {
-      const row = document.createElement("li");
-      const get = document.createElement("button");
-      get.type = "button";
-      get.textContent = file.name;
-      get.title = file.name;
-      const path = "files/" + encodeURIComponent(file.id);
-      get.onclick = async () => {
-        try {
-          download(await (await api(path)).blob(), file.name);
-        } catch (e) {
-          failed(e);
-        }
-      };
-      const size = document.createElement("span");
-      size.textContent = Math.ceil(file.size / 1024) + " KB";
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.textContent = "删除";
-      remove.onclick = async () => {
-        if (!confirm("永久删除附件「" + file.name + "」？")) return;
-        try {
-          await api(path, { method: "DELETE" });
-          await refreshQuota();
-          await render();
-          retrySave();
-        } catch (e) {
-          failed(e);
-        }
-      };
-      row.append(get, size, remove);
-      list.append(row);
-    }
-  };
-  $("files-btn").onclick = () => {
-    dialog.showModal();
-    refreshQuota().catch(failed);
-    render().catch(failed);
-  };
-  fileInput.onchange = async () => {
-    const file = fileInput.files[0];
-    if (!file) return;
-    fileInput.value = "";
-    if (file.size > 20 * 1024 * 1024) {
-      notice.textContent = "每个附件最多 20 MB";
-      return;
-    }
-    fileInput.disabled = true;
-    notice.textContent = "正在上传…";
-    try {
-      await api("files", {
-        method: "POST",
-        headers: {
-          "X-OpenLark-Name": encodeURIComponent(file.name),
-          "Content-Type": "application/octet-stream",
-        },
-        body: file,
-      });
-      await refreshQuota();
-      await render();
-    } catch (e) {
-      failed(e);
-    } finally {
-      fileInput.disabled = false;
-    }
-  };
-}
-
 export function bindCloud(cloud, profile) {
   let host,
     busy = false,
@@ -183,7 +100,8 @@ export function bindCloud(cloud, profile) {
     const meter = document.getElementById("sidebar-usage");
     meter.max = limit;
     meter.value = used;
-    $("usage").textContent = "已用 " + text + " · 文档与附件共用";
+    $("usage").textContent = text;
+    $("attachments").classList.toggle("almost-full", used >= limit * 0.9);
     $("storage").max = limit;
     $("storage").value = used;
   }
@@ -203,10 +121,11 @@ export function bindCloud(cloud, profile) {
         "openlark-active-export.json",
       );
   };
-  $("toggle-btn").textContent = "云空间";
+  $("toggle-btn").textContent = t("云空间");
   $("toggle-btn").title = cloud.name;
   const show = (str, ok) => {
-    status.textContent = str;
+    status.dataset.label = str;
+    status.textContent = t(str);
     if (ok) document.getElementById("save-warning").hidden = true;
     dot.className = ok ? "status-dot connected" : "status-dot connecting";
   };
@@ -365,7 +284,7 @@ export function bindCloud(cloud, profile) {
     }
   };
   $("logout-btn").onclick = logout;
-  setupFiles(refreshQuota, () => {
+  setupFiles(api, download, refreshQuota, () => {
     full = false;
     save();
   });
@@ -380,9 +299,20 @@ export function bindCloud(cloud, profile) {
     if (name === "files") $("files-btn").click();
     if (name === "account") location.assign(issuer + "/account");
     if (name === "profile") profile.open();
+    if (name === "language") languagePicker(host, waitForChanges);
   }
+  window.addEventListener("openlark-language", () => {
+    $("toggle-btn").textContent = t("云空间");
+    if (status.dataset.label) status.textContent = t(status.dataset.label);
+  });
   return {
     action,
+    languageChanged(code) {
+      if (currentLanguage() !== code) changeLanguage(code).catch(() => {
+        host?.set_language(currentLanguage());
+        window.dispatchEvent(new Event("openlark-redraw"));
+      });
+    },
     capacity,
     waitForChanges,
     flag(...args) {

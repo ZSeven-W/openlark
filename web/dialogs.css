@@ -1,0 +1,168 @@
+/* Native dialogs stay in the top layer, above the editor and account modal. */
+.cloud-dialog, .cloud-dialog * { box-sizing: border-box; }
+.cloud-dialog {
+  width: min(500px, 100vw - 32px);
+  max-height: min(780px, 100dvh - 36px);
+  margin: auto;
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 18px 64px #0a214526, 0 2px 7px #1720330d;
+}
+.cloud-dialog::backdrop { background: #11224354; backdrop-filter: blur(2px); }
+.cloud-dialog header, .file-quota > div, .list-heading, #openlark-file-list li,
+#openlark-file-empty, #openlark-file-notice, .cloud-dialog .pick-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cloud-dialog form { margin: 0; }
+.cloud-dialog header form { margin-left: auto; }
+.cloud-dialog h2, .cloud-dialog h3 { margin: 0; font-weight: 620; letter-spacing: -.02em; }
+.cloud-dialog h2 { font-size: 18px; line-height: 1.35; }
+.cloud-dialog h3 { font-size: 14px; }
+.cloud-dialog i, .cloud-dialog .dismiss, .cloud-dialog .file-action {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  font-style: normal;
+}
+.cloud-dialog .dismiss, .cloud-dialog .file-action {
+  color: var(--dim);
+  border-radius: 7px;
+  width: 30px;
+  height: 30px;
+}
+.cloud-dialog .dismiss:hover, .cloud-dialog .file-action:hover { background: var(--soft); color: var(--accent); }
+.cloud-dialog .file-heading-mark {
+  background: var(--soft);
+  color: var(--accent);
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  margin-right: 2px;
+}
+.cloud-dialog .file-quota { margin: 21px 0 18px; }
+.file-quota > div { font-size: 13px; font-weight: 540; }
+.file-quota i { color: var(--dim); }
+#openlark-usage { margin-left: auto; font-size: 12px; font-weight: 560; font-variant-numeric: tabular-nums; }
+#openlark-storage {
+  appearance: none;
+  display: block;
+  border: 0;
+  border-radius: 6px;
+  background: var(--line);
+  width: 100%;
+  height: 6px;
+  margin: 10px 0 6px;
+  overflow: hidden;
+  --bar-color: var(--accent);
+}
+.almost-full #openlark-storage { --bar-color: var(--warn); }
+#openlark-storage::-webkit-progress-bar { background: var(--line); }
+#openlark-storage::-webkit-progress-value { border-radius: 6px; background: var(--bar-color); }
+#openlark-storage:not([value="0"])::-webkit-progress-value { min-width: 3px; }
+#openlark-storage::-moz-progress-bar { border-radius: 6px; background: var(--bar-color); }
+.cloud-dialog small { font-weight: 400; color: var(--dim); font-size: 12px; }
+#openlark-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 158px;
+  padding: 18px 14px;
+  gap: 5px;
+  border-radius: 13px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--soft) 76%, var(--sheet));
+  transition: background .16s, border-color .16s;
+}
+#openlark-drop:is(:hover, .dragging, :focus-visible) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--sheet));
+}
+.upload-art { margin: -2px 0 3px; filter: drop-shadow(0 5px 5px #2151de18); transition: transform .18s; }
+#openlark-drop:is(:hover,.dragging) .upload-art { transform: translateY(-3px); }
+#openlark-drop > * { pointer-events: none; }
+#openlark-drop .pick-label { gap: 5px; flex-wrap: wrap; justify-content: center; font-size: 14px; }
+#openlark-drop b, .drop-label { color: var(--accent); font-weight: 600; }
+#openlark-drop .drop-label, #openlark-drop.dragging .pick-label { display: none; }
+#openlark-drop.dragging .drop-label { display: block; }
+.cloud-dialog button:disabled { opacity: .62; cursor: progress; }
+#openlark-file-notice { font-size: 12px; color: var(--dim); margin-top: 12px; }
+#openlark-file-notice[data-state="error"] { color: var(--warn); }
+#openlark-file-notice[data-state="success"] { color: var(--good); }
+#openlark-file-notice:not([data-state="error"]) .retry-files { display: none; }
+#openlark-file-notice .retry-files { margin-left: auto; color: var(--accent); }
+.cloud-dialog .list-heading { margin: 21px 0 8px; }
+#openlark-file-count {
+  font-size: 11px;
+  border-radius: 6px;
+  padding: 2px 6px;
+  min-width: 20px;
+  text-align: center;
+  background: var(--soft);
+  color: var(--dim);
+}
+#openlark-file-empty { justify-content: center; color: var(--dim); min-height: 54px; font-size: 13px; }
+#openlark-file-list {
+  padding: 0;
+  margin: 0 -6px;
+  max-height: min(34dvh, 285px);
+  list-style: none;
+  overflow: auto;
+}
+#openlark-file-list li { padding: 10px 6px; border-radius: 8px; gap: 4px; }
+#openlark-file-list li:hover { background: var(--soft); }
+.file-symbol { margin-right: 7px; color: #2864e0; background: #e8f0ff; width: 34px; height: 36px; border-radius: 9px; }
+.file-symbol.image { color: #774ad0; background: #f0eaff; }
+.file-symbol.sheet { color: #12845c; background: #dcf7ec; }
+.file-symbol.archive { color: #b96918; background: #fff0d9; }
+.file-symbol.pdf { color: #d24945; background: #ffeded; }
+.file-details { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.file-details bdi { font-size: 13px; font-weight: 540; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-details small { font-size: 11px; font-variant-numeric: tabular-nums; }
+.cloud-dialog .file-action.trash:hover { background: var(--red); color: var(--warn); }
+#openlark-remove-file { width: min(370px, 100vw - 32px); }
+#openlark-remove-file p { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; color: var(--dim); }
+#openlark-remove-file form { display: flex; justify-content: end; gap: 8px; margin-top: 20px; }
+#openlark-remove-file button { border-radius: 7px; padding: 7px 15px; font-size: 13px; background: var(--soft); }
+#openlark-remove-file button[value=delete] { background: #cf3747; color: white; }
+
+#language-dialog { width: min(536px, 100vw - 30px); }
+.language-grid { margin-top: 19px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+.language-grid button {
+  display: flex;
+  min-height: 39px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 13px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.language-grid button:hover { background: var(--soft); }
+.language-grid [aria-pressed="true"] { background: var(--soft); color: var(--accent); font-weight: 610; }
+.language-grid [aria-pressed="true"]:focus { outline: none; }
+.language-grid [aria-pressed="true"]:focus-visible { outline: 2px solid var(--accent); }
+#language-dialog [role="status"] { color: var(--warn); margin-bottom: 0; }
+#language-dialog [role="status"]:empty { display: none; }
+#openlark-home .rail-tools { gap: 1px; }
+#openlark-home .rail-tools .tool { width: 26px; min-width: 26px; }
+#openlark-home .direct-logout { min-width: 27px; font-size: 0; gap: 0; }
+#openlark-home .quick small, #openlark-home .quick b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 530px) {
+  .cloud-dialog { padding: 17px; border-radius: 15px; }
+  .language-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #openlark-drop { min-height: 140px; }
+  #openlark-drop .pick-label span { display: none; }
+  #openlark-file-list { max-height: 31dvh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .upload-art, #openlark-drop { transition: none; }
+}

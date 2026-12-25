@@ -1,5 +1,10 @@
 // Only static SVG paths go through this helper. User-provided names use textContent.
 const paths = {
+  globe: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c-5.5 5.5-5.5 14.5 0 20 5.5-5.5 5.5-14.5 0-20Z",
+  check: "M4 12l5 5L20 6",
+  paperclip: "M20 11 11 20a6 6 0 1 1-8-9l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l8-8",
+  image: "M4 4h16v16H4Zm0 12 5-5 4 4 3-3 4 4M16 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z",
+  archive: "M3 3h18v5H3zM5 8v13h14V8M10 12h4",
   download: "M12 3v12M7 10l5 5 5-5M4 15v5h16v-5",
   desktop: "M3 4h18v13H3z M12 17v4M8 21h8",
   home: "M3 10 12 3l9 7v10H15v-6H9v6H3Z",

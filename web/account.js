@@ -1,3 +1,4 @@
+import { localize } from "./language.js";
 import { desktopLink } from "./desktop.js";
 import { avatarURL, issuer } from "./session.js";
 import { icon } from "./icons.js";
@@ -42,6 +43,7 @@ export function accountPanel(cloud, openSpaces) {
     <button type="button" class="account-row leave-account">
       <span>${icon("logout", 20)}</span><div><b>退出登录</b><small>同时退出当前浏览器中的 ZSeven 账号</small></div>${icon("right", 16)}
     </button>`;
+  localize(panel, true);
   panel.querySelector(".identity-name strong").textContent = cloud.name;
   panel.querySelector("[data-manage]").href = issuer + "/account";
   panel.querySelector("[data-files]").onclick = () => $("openlark-files-btn").click();

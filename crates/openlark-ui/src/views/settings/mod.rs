@@ -103,6 +103,21 @@ impl OpenLarkAppView {
         Some((email,password))
     }
 
+    pub(crate) fn pick_language(&mut self, cx: &mut Context<Self>) {
+        if !self.web_storage {
+            self.admin_extras.toggle_locale();
+        } else if cfg!(target_arch = "wasm32") {
+            self.web_action = Some("language");
+        } else {
+            self.open_settings(SettingsPage::General, cx);
+            if let Some(s) = self.admin_extras.settings.as_mut() {
+                s.language_open = true;
+                s.scroll_y = 240.0;
+            }
+        }
+        cx.notify();
+    }
+
     pub fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         self.account_menu_open = false;
         self.mobile_drawer_open = false;

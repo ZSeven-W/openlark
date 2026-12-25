@@ -1,3 +1,4 @@
+import { initLanguage, t } from "./language.js";
 import { openCloud, bindCloud, readWorkspace } from "./cloud.js";
 import { accountPanel } from "./account.js";
 import { mountHome } from "./home.js";
@@ -23,7 +24,7 @@ function progressBox() {
       meter.removeAttribute("value");
       $("load-title").textContent = label;
       $("load-percent").textContent = "";
-      back.textContent = "取消";
+      back.textContent = t("取消");
       back.onclick = () => {
         cancel();
         hide();
@@ -31,7 +32,7 @@ function progressBox() {
     },
     progress(percent) {
       meter.value = percent;
-      $("load-percent").textContent = percent >= 100 ? "正在渲染" : percent + "%";
+      $("load-percent").textContent = percent >= 100 ? t("正在渲染") : percent + "%";
     },
     preview(text) {
       if (!text?.trim()) return;
@@ -43,7 +44,7 @@ function progressBox() {
       meter.hidden = true;
       retry.hidden = !again;
       retry.onclick = again;
-      back.textContent = "关闭";
+      back.textContent = t("关闭");
       back.onclick = hide;
       $("load-title").textContent = message;
       $("load-percent").textContent = "";
@@ -58,19 +59,19 @@ function progressBox() {
 async function start() {
   const splash = $("openlark-boot");
   const label = splash.querySelector("span");
-  const cloud = await openCloud();
+  const [cloud] = await Promise.all([openCloud(), initLanguage()]);
   if (!cloud) {
     const reason = new URLSearchParams(location.search).get("cloud");
     if (!["signed-out", "login-failed"].includes(reason)) {
-      label.textContent = "正在前往 ZSeven 登录…";
+      label.textContent = t("正在前往 ZSeven 登录…");
       location.replace("/api/cloud/login");
       return;
     }
-    label.textContent = reason === "signed-out" ? "已退出登录" : "登录未完成，请重试";
+    label.textContent = reason === "signed-out" ? t("已退出登录") : t("登录未完成，请重试");
     $("openlark-progress").hidden = true;
     const retry = $("openlark-retry");
     retry.href = "/api/cloud/login";
-    retry.textContent = "使用 ZSeven 登录";
+    retry.textContent = t("使用 ZSeven 登录");
     retry.hidden = false;
     return;
   }
@@ -79,7 +80,7 @@ async function start() {
     if (window.__openlarkHost) {
       window.__openlarkHost.launch("spaces", "");
       window.dispatchEvent(new Event("openlark-redraw"));
-    } else enter({ action: "spaces", value: "", view: "home", label: "切换工作区" });
+    } else enter({ action: "spaces", value: "", view: "home", label: t("切换工作区") });
   });
   const ui = bindCloud(cloud, profile);
   let version = 0;
@@ -88,7 +89,7 @@ async function start() {
     if (entering || !ui.active()) return;
     const id = ++version;
     const current = () => version === id && ui.active();
-    loader.show(selection.label || "打开编辑器", () => {
+    loader.show(selection.label || t("打开编辑器"), () => {
       ++version;
     });
     const data = readWorkspace().then((workspace) => {
@@ -125,7 +126,7 @@ async function start() {
       if (!current()) return;
       const stale = String(e.message).includes("文件已变更");
       loader.error(
-        stale ? e.message : "加载失败，请检查网络和图形加速设置",
+        stale ? e.message : t("加载失败，请检查网络和图形加速设置"),
         stale ? () => location.reload() : () => enter(selection),
       );
     } finally {
@@ -140,5 +141,5 @@ async function start() {
 start().catch(() => {
   $("openlark-progress").hidden = true;
   $("openlark-retry").hidden = false;
-  $("openlark-boot").querySelector("span").textContent = "暂时无法打开云空间，请重试。";
+  $("openlark-boot").querySelector("span").textContent = t("暂时无法打开云空间，请重试。");
 });

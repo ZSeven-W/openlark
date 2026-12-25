@@ -82,7 +82,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
     cloud.snapshot ? JSON.stringify(cloud.snapshot) : undefined,
     cloud.name,
   );
-  try { host.set_language(localStorage.getItem("openlark.language") || "zh-CN"); } catch {}
+  host.set_language(document.documentElement.lang || "zh-CN");
   let language = host.language();
   let suspended = false;
   const draw = () => {
@@ -90,7 +90,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
     const nextLanguage = host.language();
     if (nextLanguage !== language) {
       language = nextLanguage;
-      try { localStorage.setItem("openlark.language", language); } catch {}
+      ui.languageChanged(language);
     }
     profile.align(host);
   };

@@ -1,3 +1,4 @@
+import { t } from "./language.js";
 import { icon } from "./icons.js";
 
 // Browsers don't expose an application inventory. Only suggest the installer
@@ -5,7 +6,12 @@ import { icon } from "./icons.js";
 export function desktopLink(link, prompt) {
   const global = location.hostname === "ol.zseven.tech";
   link.href = `openlark://open/${global ? "global" : "cn"}`;
-  link.innerHTML = icon("desktop", 15) + "打开桌面版";
+  const label = () => {
+    link.innerHTML = icon("desktop", 15);
+    link.append(document.createTextNode(t("打开桌面版")));
+  };
+  label();
+  window.addEventListener("openlark-language", label);
   prompt.querySelector("a").href =
     `https://www.zseven.${global ? "tech" : "cn"}/openlark#download`;
   let timer;

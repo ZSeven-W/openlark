@@ -9,10 +9,13 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/src/pkg" "$tmp/static/pkg" "$tmp/static/fonts" "$out/assets"
 cp web/*.js "$tmp/src/"
+for locale in web/labels/*.json; do
+  cp "$locale" "$tmp/static/ui-${locale##*/}"
+done
 cp "$input"/pkg/{openlark_hosts.js,modules.js} "$tmp/src/pkg/"
 cp "$input"/pkg/*.wasm "$tmp/static/pkg/"
 cp "$input"/fonts/*.{otf,txt} "$tmp/static/fonts/"
-cat web/cloud.css web/home.css web/account.css >"$tmp/src/app.css"
+cat web/cloud.css web/home.css web/account.css web/dialogs.css >"$tmp/src/app.css"
 bun build "$tmp/src/app.js" "$tmp/src/editor.js" "$tmp/src/app.css" \
   --target browser --format esm --minify --outdir "$tmp/static"
 python3 - "$tmp/static" "$out" <<'PY'
@@ -33,7 +36,7 @@ shutil.copytree(source,dest/'assets'/version,dirs_exist_ok=True)
 PY
 cp assets/brand/openlark-mark.svg "$out/"
 assets="$out/assets/$(cat "$out/bundle-id")"
-for f in "$assets"/*.js "$assets"/*.css "$assets"/pkg/*.wasm "$assets"/fonts/*.otf; do
+for f in "$assets"/*.json "$assets"/*.js "$assets"/*.css "$assets"/pkg/*.wasm "$assets"/fonts/*.otf; do
   origin="$input/${f#"$assets"/}"
   if [[ -f "$origin.gz" ]] && cmp -s "$origin" "$f"; then
     cp "$origin.gz" "$f.gz"

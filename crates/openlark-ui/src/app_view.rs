@@ -928,13 +928,14 @@ impl OpenLarkAppView {
     }
 
     pub fn home_kind_filter_label(&self) -> &'static str {
+        let locale = self.admin_extras.locale;
         match self.home_kind_filter.as_str() {
-            "doc" => "文档",
-            "sheet" => "表格",
-            "base" => "多维表格",
-            "board" => "画板",
-            "slides" => "幻灯片",
-            _ => "所有类型",
+            "doc" => locale.text("文档","Docs"),
+            "sheet" => locale.text("表格","Sheets"),
+            "base" => locale.text("多维表格","Base"),
+            "board" => locale.text("画板","Whiteboard"),
+            "slides" => locale.text("幻灯片","Slides"),
+            _ => locale.text("所有类型","All types"),
         }
     }
 

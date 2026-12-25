@@ -61,12 +61,45 @@
       <div id="save-warning" role="alert" hidden></div>
     </div>
 
-    <dialog id="openlark-attachments">
-      <header><h2>云空间附件</h2><form method="dialog"><button class="toolbar-btn">关闭</button></form></header>
-      <p id="openlark-usage"></p><progress id="openlark-storage" max="1" value="0"></progress>
-      <ul id="openlark-file-list"></ul>
-      <p id="openlark-file-notice" role="status"></p>
-      <label>上传附件（单个文件最多 20 MB）<input id="openlark-upload" type="file" /></label>
+    <dialog id="openlark-attachments" class="ol-profile cloud-dialog" aria-labelledby="attachment-heading">
+      <header>
+        <i class="file-heading-mark"></i><h2 id="attachment-heading">云空间附件</h2>
+        <form method="dialog"><button class="dismiss" aria-label="关闭" type="submit"></button></form>
+      </header>
+      <section class="file-quota">
+        <div><i class="quota-icon"></i><span>已用空间</span><strong id="openlark-usage"></strong></div>
+        <progress id="openlark-storage" max="1" value="0" aria-label="云空间用量"></progress>
+        <small>文档与附件共用</small>
+      </section>
+      <input id="openlark-upload" type="file" multiple hidden />
+      <button id="openlark-drop" type="button">
+        <svg class="upload-art" width="76" height="58" viewBox="0 0 76 58" fill="none" aria-hidden="true">
+          <path d="M9 23a4 4 0 0 1 4-4h15l6 5h28a4 4 0 0 1 4 4v21H9z" fill="#3771F4"/>
+          <rect width="29" height="36" x="20" y="10" rx="4" fill="#BCD4FF" transform="rotate(-12 20 10)"/>
+          <rect width="30" height="36" x="33" y="4" rx="4" fill="#DAE8FF" stroke="#8DB4FC" transform="rotate(10 33 4)"/>
+          <rect x="24" y="9" width="29" height="33" rx="4" fill="#FFF" stroke="#9DBFFD"/>
+          <path d="M31 16h15m-15 5h9" stroke="#93B8FF" stroke-width="2" stroke-linecap="round"/>
+          <path d="M8 30a3 3 0 0 1 3-3h54a3 3 0 0 1 3 3l-3.4 19a5 5 0 0 1-5 4H16.4a5 5 0 0 1-5-4z" fill="#568BFC"/>
+          <path d="M38 46V33m-5 5 5-5 5 5" stroke="#fff" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M8 10v6m-3-3h6M67 17v4m-2-2h4" stroke="#89ACFE" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+        <span class="pick-label"><b>选择文件</b><span>或拖放到这里</span></span>
+        <strong class="drop-label">松开即可上传</strong>
+        <small>单个文件最多 20 MB</small>
+      </button>
+      <div id="openlark-file-notice" role="status" hidden><span></span><button class="retry-files" type="button">重试</button></div>
+      <div class="list-heading"><h3>我的附件</h3><span id="openlark-file-count">0</span></div>
+      <div id="openlark-file-empty" hidden><i class="empty-icon"></i><span>还没有附件</span></div>
+      <ul id="openlark-file-list" aria-label="我的附件" hidden></ul>
+    </dialog>
+    <dialog id="openlark-remove-file" class="ol-profile cloud-dialog" aria-labelledby="delete-heading">
+      <h2 id="delete-heading">永久删除此附件？</h2><p dir="auto"></p>
+      <form method="dialog"><button value="cancel" autofocus>取消</button><button value="delete">删除</button></form>
+    </dialog>
+    <dialog id="language-dialog" class="ol-profile cloud-dialog" aria-labelledby="language-heading">
+      <header><h2 id="language-heading">界面语言</h2><form method="dialog"><button class="dismiss" aria-label="关闭"></button></form></header>
+      <div class="language-grid"></div>
+      <p role="status"></p>
     </dialog>
     <dialog id="profile-dialog" class="ol-profile" aria-labelledby="profile-heading">
       <header><h2 id="profile-heading">账号与安全</h2><button aria-label="关闭" class="dismiss"></button></header>

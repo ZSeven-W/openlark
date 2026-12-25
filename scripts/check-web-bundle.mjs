@@ -10,6 +10,20 @@ const assets = join(root, "assets", version);
 const shell = readFileSync(join(root, "index.html"), "utf8");
 assert.ok(shell.includes("assets/" + version + "/app.js"));
 assert.doesNotMatch(shell, /\.wasm|\.otf|editor\.js/);
+// Simplified Chinese uses inline strings. Other languages load one small
+// same-origin JSON asset on demand, independently from the editor.
+const locales = ["zh-TW", "en-US", "ja", "ko", "fr", "es", "de", "pt", "it", "nl", "pl", "ru", "hi", "tr", "th", "vi", "id"];
+const keys = Object.keys(JSON.parse(readFileSync(join(assets, "ui-en-US.json"), "utf8"))).sort();
+for (const locale of locales) {
+  const path = join(assets, "ui-" + locale + ".json");
+  const bytes = readFileSync(path);
+  assert.ok(bytes.equals(gunzipSync(readFileSync(path + ".gz"))));
+  const translations = JSON.parse(bytes);
+  assert.deepEqual(Object.keys(translations).sort(), keys, locale);
+  assert.ok(Object.values(translations).every((value) => typeof value === "string" && value.trim()), locale);
+}
+assert.match(shell, /id="language-dialog"/);
+assert.match(shell, /id="openlark-upload" type="file" multiple hidden/);
 const files = readdirSync(join(assets, "pkg")).filter((f) => f.endsWith(".wasm"));
 assert.equal(files.length, 8);
 function compile(name) {

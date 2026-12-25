@@ -719,6 +719,13 @@ pub fn trash(size: f32, color: Color) -> SvgIcon {
     )
 }
 
+pub fn globe(size: f32, color: Color) -> SvgIcon {
+    SvgIcon::new(size, vec![IconLayer::Stroke {
+        d:"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c-5.5 5.5-5.5 14.5 0 20 5.5-5.5 5.5-14.5 0-20Z",
+        color,width:1.65,
+    }])
+}
+
 pub fn search(size: f32, color: Color) -> SvgIcon {
     SvgIcon::new(
         size,

@@ -1,3 +1,4 @@
+import { localize, t } from "./language.js";
 import { icon } from "./icons.js";
 
 const types = {
@@ -34,11 +35,20 @@ const esc = (s) =>
 const glyph = (kind) =>
   `<span class="file-glyph f-${kind in types ? esc(kind) : "doc"}">${icon(kind in types ? kind : "doc", 15)}</span>`;
 const tool = (key, label, symbol, active = false) =>
-  `<button class="tool ${active ? "is-on" : ""}" type="button" data-event="${key}" title="${label}" aria-label="${label}">${icon(symbol, 16)}</button>`;
+  `<button class="tool ${active ? "is-on" : ""}" type="button" data-event="${key}" title="${esc(t(label))}" aria-label="${esc(t(label))}">${icon(symbol, 16)}</button>`;
 
 export function mountHome(root, cloud, enter, ui) {
+  const refreshLanguage = () => {
+    const fresh = root.cloneNode(false);
+    root.dispatchEvent(new Event("exit-home"));
+    root.replaceWith(fresh);
+    mountHome(fresh, cloud, enter, ui);
+    window.dispatchEvent(new Event("openlark-avatar"));
+  };
+  window.addEventListener("openlark-home-language", refreshLanguage, { once: true });
+  root.addEventListener("exit-home", () => window.removeEventListener("openlark-home-language", refreshLanguage), { once:true });
   const $ = (sel) => root.querySelector(sel);
-  const workspace = cloud.workspaces[0]?.name || cloud.name + " 的空间";
+  const workspace = cloud.workspaces[0]?.name || cloud.name;
   const nav = (keys) =>
     keys.map((k) => `<button data-nav="${k}">${icon(k)}${sections[k]}</button>`).join("");
   const dropdown = Object.entries(types)
@@ -62,8 +72,8 @@ export function mountHome(root, cloud, enter, ui) {
           <button data-event="server" class="online">已连接</button>
         </div>
         <div class="rail-tools">${tool("files", "云空间附件", "cloud")}${tool("profile", "账号与安全", "shield")}
-          ${tool("theme", "切换主题", "moon")}${tool("settings", "设置", "settings")}
-          <button data-event="logout" class="direct-logout">${icon("logout", 15)}退出登录</button>
+          ${tool("language", "界面语言", "globe")}${tool("theme", "切换主题", "moon")}${tool("settings", "设置", "settings")}
+          <button data-event="logout" class="direct-logout" aria-label="退出登录" title="退出登录">${icon("logout", 15)}退出登录</button>
         </div>
       </footer>
     </aside>
@@ -78,7 +88,7 @@ export function mountHome(root, cloud, enter, ui) {
         ${card("new", "plus", "新建", "新建文档、表格或画板")}
         ${card("files", "cloud", "云空间附件", "上传、下载和管理文件")}
         ${card("templates", "grid", "模板库", "选择结构化模板快速开始")}
-        ${card("memory", "wiki", "知识库与记忆", Number(cloud.memoryCount || 0) + " 条皮层记忆 · PageIndex")}
+        ${card("memory", "wiki", "知识库与记忆", Number(cloud.memoryCount || 0) + " " + esc(t("记忆")) + " · PageIndex")}
       </div>
       <section class="pins"></section>
       <div class="list-tools">
@@ -99,6 +109,7 @@ export function mountHome(root, cloud, enter, ui) {
       <div class="notice" role="status" hidden></div>
     </main>
     <div class="new-menu" hidden>${dropdown}</div>`;
+  localize(root);
   const search = $("input"),
     menu = $(".new-menu"),
     results = $(".docs");
@@ -120,9 +131,9 @@ export function mountHome(root, cloud, enter, ui) {
   function draw() {
     const docs = cloud.docs.filter((d) => !d.trashed && d.kind !== "folder");
     const pins = docs.filter((d) => d.pinned);
-    $(".home-top h1").textContent = sections[section];
+    $(".home-top h1").textContent = t(sections[section]);
     $(".home-top small").textContent =
-      `${workspace} · ${docs.length} 篇文档 · ${cloud.memoryCount ?? 0} 条 Noema 皮层记忆`;
+      `${workspace} · ${docs.length} ${t("文档")} · ${cloud.memoryCount ?? 0} Noema ${t("记忆")}`;
     $(".quick-grid").hidden = section !== "home";
     for (const el of root.querySelectorAll("[data-nav]"))
       el.classList.toggle("selected", el.dataset.nav === section);
@@ -132,11 +143,11 @@ export function mountHome(root, cloud, enter, ui) {
         .map((d) => fileLink(d, "rail-link"))
         .join("");
     $(".rail-docs").innerHTML = `
-      <details open><summary>置顶文档 · ${pins.length}</summary>${railLinks(pins) || "<small>暂无置顶文档</small>"}</details>
-      <details open><summary>我的文档库</summary>${railLinks(cloud.docs.filter((d) => !d.trashed))}</details>`;
+      <details open><summary>${esc(t("置顶文档"))} · ${pins.length}</summary>${railLinks(pins) || `<small>${esc(t("暂无置顶文档"))}</small>`}</details>
+      <details open><summary>${esc(t("我的文档库"))}</summary>${railLinks(cloud.docs.filter((d) => !d.trashed))}</details>`;
     $(".pins").hidden = section !== "home" || !pins.length;
     $(".pins").innerHTML =
-      `<button class="pin-label" data-event="collapse">${icon(collapsed ? "right" : "down", 14)} 置顶文档 <span>${pins.length}</span></button>
+      `<button class="pin-label" data-event="collapse">${icon(collapsed ? "right" : "down", 14)} ${esc(t("置顶文档"))} <span>${pins.length}</span></button>
       <div class="pin-list" ${collapsed ? "hidden" : ""}>${pins
         .slice(0, 6)
         .map(
@@ -167,23 +178,23 @@ export function mountHome(root, cloud, enter, ui) {
     $('[data-event="grid"]').classList.toggle("is-on", grid);
     $(".batch").hidden = !selected.size;
     $(".batch").innerHTML =
-      `已选择 ${selected.size} 项<button data-event="star">收藏</button><button data-event="pin">置顶</button>
-      <button data-event="trash">移至回收站</button><button data-event="clear">取消选择</button>`;
+      `${esc(t("已选择"))} ${selected.size}<button data-event="star">${esc(t("收藏"))}</button><button data-event="pin">${esc(t("置顶"))}</button>
+      <button data-event="trash">${esc(t("移至回收站"))}</button><button data-event="clear">${esc(t("取消选择"))}</button>`;
     results.classList.toggle("as-grid", grid);
     if (!docs.length) {
-      results.innerHTML = `<div class="empty">${icon(q ? "search" : "doc", 26)}<p>${q || kind ? "没有符合条件的文档" : tab === "star" ? "还没有收藏的文档" : tab === "recent" ? "还没有最近访问的文档" : "暂无文档"}</p>
-        ${q || kind ? '<button data-event="reset">清除筛选</button>' : '<button data-create="doc">＋ 新建文档</button>'}</div>`;
+      results.innerHTML = `<div class="empty">${icon(q ? "search" : "doc", 26)}<p>${q || kind ? esc(t("没有符合条件的文档")) : tab === "star" ? esc(t("还没有收藏的文档")) : tab === "recent" ? esc(t("还没有最近访问的文档")) : esc(t("暂无文档"))}</p>
+        ${q || kind ? `<button data-event="reset">${esc(t("清除筛选"))}</button>` : `<button data-create="doc">＋ ${esc(t("新建文档"))}</button>`}</div>`;
       return;
     }
     const rows = docs.slice(0, limit);
     results.innerHTML = `<div class="doc-list">
-      <div class="doc-head"><input type="checkbox" aria-label="全选当前列表" data-all ${rows.every((d) => selected.has(String(d.id))) ? "checked" : ""}><span>标题</span>
-        <span class="loc">位置</span><span class="owner">所有者</span><span class="created">创建时间</span><span class="updated">最近更新</span><span>操作</span>
+      <div class="doc-head"><input type="checkbox" aria-label="${esc(t("全选当前列表"))}" data-all ${rows.every((d) => selected.has(String(d.id))) ? "checked" : ""}><span>${esc(t("标题"))}</span>
+        <span class="loc">${esc(t("位置"))}</span><span class="owner">${esc(t("所有者"))}</span><span class="created">${esc(t("创建时间"))}</span><span class="updated">${esc(t("最近更新"))}</span><span>${esc(t("操作"))}</span>
       </div>
       ${rows
         .map(
           (d) => `<div class="doc-row" data-id="${d.id}">
-        <input type="checkbox" aria-label="选择 ${esc(d.title)}" ${selected.has(String(d.id)) ? "checked" : ""}>
+        <input type="checkbox" aria-label="${esc(t("选择"))} ${esc(d.title)}" ${selected.has(String(d.id)) ? "checked" : ""}>
         ${fileLink(d, "title-link")}<span class="loc">${esc(d.location)}</span><span class="owner">${esc(d.creatorName)}</span>
         <span class="created">${esc(d.createdAt)}</span><span class="updated">${esc(d.updatedAt)}</span>
         <div class="row-controls">${tool("star", d.starred ? "取消收藏" : "收藏", "star", d.starred)}
@@ -192,7 +203,7 @@ export function mountHome(root, cloud, enter, ui) {
         </div></div>`,
         )
         .join("")}</div>
-      ${docs.length > limit ? '<button class="more" data-event="more">加载更多</button>' : ""}`;
+      ${docs.length > limit ? `<button class="more" data-event="more">${esc(t("加载更多"))}</button>` : ""}`;
   }
   function reset() {
     tab = "recent";
@@ -207,7 +218,7 @@ export function mountHome(root, cloud, enter, ui) {
     const flag = { star: "starred", pin: "pinned", trash: "trashed" }[event];
     const ids = id ? [id] : [...selected];
     if (pending || !ids.length) return;
-    if (event === "trash" && !confirm("将所选文档移至回收站？")) return;
+    if (event === "trash" && !confirm(t("将所选文档移至回收站？"))) return;
     pending = true;
     root.setAttribute("aria-busy", "true");
     try {
@@ -219,7 +230,7 @@ export function mountHome(root, cloud, enter, ui) {
     } catch (e) {
       $(".notice").hidden = false;
       $(".notice").textContent =
-        e.status === 507 ? "云空间已满，请清理附件。" : "目录已变更或网络中断，请刷新再试。";
+        e.status === 507 ? t("云空间已满，请清理附件。") : t("目录已变更或网络中断，请刷新再试。");
     } finally {
       pending = false;
       root.removeAttribute("aria-busy");
@@ -289,20 +300,20 @@ export function mountHome(root, cloud, enter, ui) {
         "create",
         create,
         create === "folder" ? "drive" : create === "board" ? "whiteboard" : create,
-        "新建" + types[create],
+        t("新建") + " " + t(types[create]),
       );
     if (["pin", "star", "trash"].includes(event)) return flags(event, row);
     if (["rename", "copy", "share"].includes(event))
       return open(event, row, event === "share" ? pick(row).kind : "home", b.title);
-    if (["profile", "logout", "files"].includes(event)) return ui.action(event);
+    if (["profile", "logout", "files", "language"].includes(event)) return ui.action(event);
     if (event === "settings" || event === "server")
-      return open("settings", event === "server" ? "connection" : "general", "home", "设置");
+      return open("settings", event === "server" ? "connection" : "general", "home", t("设置"));
     if (["templates", "theme", "memory", "ask"].includes(event))
       return open(
         event,
         "",
         event === "memory" ? "wiki" : "home",
-        b.title || b.querySelector("b")?.textContent || "正在打开",
+        b.title || b.querySelector("b")?.textContent || t("正在打开"),
       );
     if (event === "collapse") {
       collapsed = !collapsed;
