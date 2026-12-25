@@ -438,19 +438,9 @@ pub(super) fn render(
     let nav = navigation(view, page, theme, entity.clone(), compact);
     let contents = match page {
         SettingsPage::General => general::render(view, theme, entity.clone(), content_w),
-        SettingsPage::Account if view.web_storage => {
-            let logout = entity.clone();
-            let manage = entity.clone();
-            v_flex().w_full().gap(14.0)
-                .child(text(view.snapshot.user.name.clone()).size(16.0).color(theme.kit.text_primary))
-                .child(text("ZSeven SSO").size(13.0).color(theme.kit.text_secondary))
-                .child(action("web-account", t(locale, "shell.security_entry"), true, theme, move |_, app| {
-                    manage.update(app, |v, cx| { v.web_action = Some("account"); cx.notify(); });
-                }))
-                .child(action("web-logout", t(locale, "auth.sign_out_btn"), false, theme, move |_, app| {
-                    logout.update(app, |v, cx| { v.web_action = Some("logout"); cx.notify(); });
-                }))
-        }
+        // The Web profile shares the same account controls and current quota
+        // with the pre-editor home. It occupies the actual layout slot below.
+        SettingsPage::Account if view.web_storage => div(),
         SettingsPage::Account => {
             super::overlays::security_content(view, locale, theme, entity.clone())
         }
@@ -500,8 +490,14 @@ pub(super) fn render(
     kit.radius_lg = 14.0;
     kit.border_strong = theme.kit.border;
     kit.overlay_backdrop = Color::rgba_u8(20, 28, 45, 0.32);
+    let content = div().w_full().flex_1().min_h(0.0);
+    let content = if view.web_storage && page == SettingsPage::Account {
+        content.id("web-account-panel")
+    } else {
+        content.child(body)
+    };
     let details = right
-        .child(div().w_full().flex_1().min_h(0.0).child(body))
+        .child(content)
         .child(div().w_full().h(1.0).bg(theme.kit.border))
         .child(row);
     div().child(

@@ -3,9 +3,17 @@
 <title>ZSeven</title>
 <script>
 "use strict";
-// Served by the SSO origin only. Never share SSO cookies or profile data.
+// Only the verified editor may receive the matching account’s HTTPS avatar.
 const editor = location.origin.replace("://sso.", "://ol.");
-const post = (id, status) => parent.postMessage({ type: "openlark-sso", id, status }, editor);
+const post = (id, status, avatar = null) => parent.postMessage({ type: "openlark-sso", id, status, avatar }, editor);
+function avatarURL(value) {
+  if (typeof value !== "string" || !value || value.length > 2048 || /[\x00-\x1f\x7f]/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" && !url.username && !url.password && !url.hash) return url.href;
+  } catch {}
+  return null;
+}
 window.addEventListener("message", async event => {
   if (parent === window || event.source !== parent || event.origin !== editor) return;
   const { type, id, action, account } = event.data || {};
@@ -22,7 +30,7 @@ window.addEventListener("message", async event => {
     const digest = await crypto.subtle.digest("SHA-256", identity);
     const actual = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
     if (actual !== account) return post(id, "changed");
-    if (action === "check") return post(id, "active");
+    if (action === "check") return post(id, "active", avatarURL(profile.avatar_url));
     const r = await fetch("/api/v1/auth/logout", {
       ...options, method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
     });

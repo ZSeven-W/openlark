@@ -1,0 +1,346 @@
+import init, { register_openlark_font, start_openlark_web } from "./pkg/openlark_hosts.js";
+import { routes, sizes } from "./pkg/modules.js";
+
+const parts = new Map();
+let preparation;
+let notify = () => {};
+const received = new Map();
+function update(part, count) {
+  received.set(part, count);
+  notify(
+    Math.floor(
+      100 *
+        Math.min(
+          1,
+          [...received.values()].reduce((a, b) => a + b, 0) /
+            [...received.keys()].reduce((a, k) => a + sizes[k], 0),
+        ),
+    ),
+  );
+}
+
+async function fetchPart(part) {
+  update(part, 0);
+  const response = await fetch(new URL("./pkg/" + part + ".wasm", import.meta.url), {
+    signal: AbortSignal.timeout(240000),
+  });
+  if (!response.ok) throw new Error("无法下载编辑器组件");
+  const reader = response.clone().body.getReader();
+  (async () => {
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      update(part, total);
+    }
+  })().catch(() => {});
+  return response;
+}
+
+function ensure(part) {
+  if (!part) return Promise.resolve();
+  if (!parts.has(part)) {
+    const pending =
+      part === "core"
+        ? init({ module_or_path: fetchPart(part) })
+        : Promise.all([ensure("core"), WebAssembly.compileStreaming(fetchPart(part))]).then(
+            ([primary, module]) => WebAssembly.instantiate(module, { primary }),
+          );
+    parts.set(part, pending);
+    pending.catch(() => parts.delete(part));
+  }
+  return parts.get(part);
+}
+
+export function prepare(view, progress) {
+  notify = progress;
+  if (!preparation) {
+    preparation = Promise.all([
+      ensure("core"),
+      fetch(new URL("./fonts/SourceHanSansCN-UI.otf", import.meta.url), {
+        signal: AbortSignal.timeout(60000),
+      }).then((r) => {
+        if (!r.ok) throw new Error("无法加载字体");
+        return r.arrayBuffer();
+      }),
+    ]).then(([, bytes]) => register_openlark_font(new Uint8Array(bytes)));
+    preparation.catch(() => {
+      preparation = null;
+    });
+  }
+  return Promise.all([preparation, ensure(routes[view])]);
+}
+
+export async function openEditor(cloud, selection, ui, profile, loader, isCurrent) {
+  const stage = document.getElementById("openlark-stage");
+  const canvas = document.getElementById("openlark-canvas");
+  const ime = document.getElementById("openlark-ime");
+  const host = await start_openlark_web(
+    "openlark-canvas",
+    location.origin,
+    cloud.snapshot ? JSON.stringify(cloud.snapshot) : undefined,
+    cloud.name,
+  );
+  let suspended = false;
+  const draw = () => {
+    if (!host.render_frame()) throw new Error("无法绘制编辑器");
+    profile.align(host);
+  };
+  let saved;
+  try {
+    saved = host.workspace_json();
+    if (!host.launch(selection.action, selection.value)) throw new Error("文件已变更，请刷新目录");
+    await ensure(routes[host.view_key()]);
+    if (!isCurrent()) {
+      host.free();
+      return;
+    }
+    draw();
+  } catch (err) {
+    host.free();
+    throw err;
+  }
+  window.__openlarkHost = host;
+  ui.attach(host, cloud, saved);
+  const home = document.getElementById("openlark-home");
+  home.dispatchEvent(new Event("exit-home"));
+  home.remove();
+  loader.hide();
+  canvas.focus({ preventScroll: true });
+  performance.mark("openlark-editor-ready");
+  fetch(new URL("./fonts/SourceHanSansCN-Regular.otf", import.meta.url), { priority: "low" })
+    .then((r) => {
+      if (!r.ok) throw new Error("font");
+      return r.arrayBuffer();
+    })
+    .then((bytes) => {
+      register_openlark_font(new Uint8Array(bytes));
+      needsRender = true;
+    })
+    .catch(() => console.warn("Full CJK font unavailable"));
+
+  let needsRender = true;
+  window.addEventListener("openlark-redraw", () => {
+    needsRender = true;
+  });
+  let isComposing = false;
+
+  const syncImeOverlay = () => {
+    if (document.querySelector("dialog[open]") || suspended) return;
+    const wants = host.wants_text_input();
+    if (wants) {
+      const rect = host.ime_cursor_rect();
+      if (rect && rect.length === 4) {
+        const canvasRect = canvas.getBoundingClientRect();
+        ime.style.left = `${Math.max(0, canvasRect.left + rect[0])}px`;
+        ime.style.top = `${Math.max(0, canvasRect.top + rect[1])}px`;
+        ime.style.height = `${Math.max(16, rect[3])}px`;
+      }
+      if (
+        document.activeElement !== ime &&
+        !document.activeElement.closest(".ol-profile, #openlark-toolbar")
+      ) {
+        ime.focus({ preventScroll: true });
+      }
+    } else if (document.activeElement === ime) {
+      ime.blur();
+      canvas.focus({ preventScroll: true });
+    }
+  };
+
+  const syncSize = () => {
+    const rect = stage.getBoundingClientRect();
+    const w = Math.max(1, rect.width || window.innerWidth);
+    const h = Math.max(1, rect.height || window.innerHeight);
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    host.resize(w, h, dpr);
+    needsRender = true;
+  };
+
+  const resizeObserver = new ResizeObserver(() => syncSize());
+  resizeObserver.observe(stage);
+  window.addEventListener("resize", syncSize);
+
+  // Watch HiDPI / zoom DPR transitions across monitors
+  let dprMedia = null;
+  const watchDpr = () => {
+    if (dprMedia) {
+      dprMedia.removeEventListener("change", onDprChange);
+    }
+    dprMedia = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    dprMedia.addEventListener("change", onDprChange);
+  };
+  const onDprChange = () => {
+    syncSize();
+    watchDpr();
+  };
+  watchDpr();
+  syncSize();
+  draw();
+
+  // Pointer & wheel events
+  canvas.addEventListener("pointerdown", (e) => {
+    if (suspended) return;
+    const rect = canvas.getBoundingClientRect();
+    host.on_pointer_down(e.clientX - rect.left, e.clientY - rect.top);
+    needsRender = true;
+    syncImeOverlay();
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (suspended) return;
+    const rect = canvas.getBoundingClientRect();
+    host.on_pointer_move(e.clientX - rect.left, e.clientY - rect.top);
+    if (e.buttons !== 0) {
+      needsRender = true;
+    }
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (suspended) return;
+    const rect = canvas.getBoundingClientRect();
+    host.on_pointer_up(e.clientX - rect.left, e.clientY - rect.top);
+    needsRender = true;
+    syncImeOverlay();
+  });
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      if (suspended) return;
+      const rect = canvas.getBoundingClientRect();
+      host.on_wheel(e.clientX - rect.left, e.clientY - rect.top, -e.deltaX, -e.deltaY);
+      needsRender = true;
+    },
+    { passive: false },
+  );
+
+  // IME Composition & Text Input
+  ime.addEventListener("compositionstart", () => {
+    isComposing = true;
+    host.set_preedit("");
+    needsRender = true;
+  });
+  ime.addEventListener("compositionupdate", (e) => {
+    isComposing = true;
+    host.set_preedit(e.data || "");
+    needsRender = true;
+  });
+  ime.addEventListener("compositionend", (e) => {
+    isComposing = false;
+    host.set_preedit("");
+    const committed = e.data || ime.value || "";
+    ime.value = "";
+    if (committed) {
+      host.on_text_input(committed);
+    }
+    needsRender = true;
+  });
+  ime.addEventListener("input", () => {
+    if (isComposing) return;
+    const val = ime.value;
+    if (val) {
+      ime.value = "";
+      host.on_text_input(val);
+      needsRender = true;
+    }
+  });
+
+  // Clipboard Paste
+  const handlePaste = (e) => {
+    if (document.querySelector("dialog[open]") || suspended) return;
+    const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    if (text) {
+      e.preventDefault();
+      host.on_text_input(text);
+      needsRender = true;
+    }
+  };
+  window.addEventListener("paste", handlePaste);
+
+  // Full Keyboard + Modifiers
+  const APP_SHORTCUT_KEYS = new Set([
+    "s",
+    "k",
+    "j",
+    "z",
+    "y",
+    "t",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+  ]);
+  window.addEventListener("keydown", (e) => {
+    if (document.querySelector("dialog[open]") || suspended) return;
+    if (e.target.closest?.(".ol-profile, #openlark-toolbar") && ["Enter", " "].includes(e.key))
+      return;
+    if (isComposing || e.isComposing || e.keyCode === 229) return;
+
+    const hasMod = e.ctrlKey || e.metaKey || e.altKey;
+    const lower = (e.key || "").toLowerCase();
+
+    // Let native paste event deliver clipboard text cleanly
+    if ((e.ctrlKey || e.metaKey) && lower === "v") {
+      return;
+    }
+
+    if (
+      (hasMod && APP_SHORTCUT_KEYS.has(lower)) ||
+      e.key === "Tab" ||
+      e.key === "Backspace" ||
+      e.key === "ArrowUp" ||
+      e.key === "ArrowDown" ||
+      e.key === "ArrowLeft" ||
+      e.key === "ArrowRight"
+    ) {
+      e.preventDefault();
+    }
+
+    // When IME textarea is focused and typing plain printable characters, let `input` deliver text
+    const isPrintable = e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (document.activeElement === ime && isPrintable) {
+      return;
+    }
+
+    host.on_key_event(e.key, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey);
+    needsRender = true;
+    syncImeOverlay();
+  });
+
+  // A click/key handler may change routes. Never call an unloaded renderer.
+  let previous = host.view_key();
+  const tick = async () => {
+    const syncedCount = host.poll_sync();
+    const action = host.take_web_action();
+    if (action) ui.action(action);
+    const view = host.view_key();
+    if (syncedCount > 0 || needsRender || view !== previous) {
+      if (view !== previous && routes[view] && !parts.has(routes[view])) {
+        suspended = true;
+        try {
+          notify = loader.progress;
+          loader.show("加载组件", () => {
+            host.switch_module(previous);
+          });
+          await ensure(routes[view]);
+        } catch {
+          host.switch_module(previous);
+          loader.error("组件加载失败，已返回上一页");
+        } finally {
+          suspended = false;
+          loader.hideProgress();
+        }
+      }
+      previous = host.view_key();
+      draw();
+      needsRender = false;
+      syncImeOverlay();
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}

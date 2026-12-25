@@ -4,7 +4,7 @@ OpenLark Web starts with a ZSeven application SSO session. Signed-out visitors g
 
 ## Build and check
 
-Install the Rust wasm32-unknown-unknown target, the wasm-bindgen CLI matching Cargo.lock, and Python FontTools. The initial font subset contains characters used in the UI. The full font loads after the first frame.
+Install the Rust wasm32-unknown-unknown target, the wasm-bindgen CLI matching Cargo.lock, Python FontTools, Bun, Node.js and Binaryen (tested with version 129). The content-addressed Web bundle has a standalone HTML/JS home. The server returns only directory metadata on the authenticated `GET /api/cloud/snapshot?view=home` request. Selecting a file or an editing tool starts the core and the corresponding view module. The initial font subset contains characters used in the UI. The full font loads after the first frame.
 
 ```sh
 scripts/build-web.sh
@@ -24,8 +24,8 @@ Store configuration uses `listen`, `mysql_host`, `mysql_port`, `mysql_db`, `mysq
 
 ## Routing and access
 
-- Serve the Web build over HTTPS with WASM MIME support. Configure a script hash for the module in index.html, allow WASM compilation, and allow frames from the matching SSO origin only.
-- Serve `session.html` at the exact SSO path `/openlark/session.html` with no-store, a script hash and a frame-ancestors policy permitting only that region's editor. The page checks `/api/v1/account`, reports only the result of an account comparison, and posts to `/api/v1/auth/logout` only on a logout action for the matching identity. The editor checks on focus, visibility and every 30 seconds while active.
+- Serve the Web build over HTTPS with WASM MIME support. Keep index.html revalidated and serve the versioned assets under `/assets/<bundle-id>/` with immutable caching. Retain older asset directories so already open tabs can still load their chunks. Allow same-origin scripts, WASM compilation, HTTPS profile images and frames from the matching SSO origin only.
+- Serve `session.html` at the exact SSO path `/openlark/session.html` with no-store, a script hash and a frame-ancestors policy permitting only that region's editor. The page checks `/api/v1/account`, reports the comparison result and, only on a match, the validated HTTPS avatar URL, and posts to `/api/v1/auth/logout` only on a logout action for the matching identity. The editor checks on focus, visibility and every 30 seconds while active.
 - Send the four exact paths `/api/cloud/login`, `callback`, `session` and `logout` to the regional session process. Never log callback URLs, request bodies, cookies, or authorization headers. Keep `/verify` private.
 - For snapshot, quota, files and file-by-ID requests, use an internal GET authorization subrequest to `/verify`. Replace the incoming `X-OpenLark-Ticket` with the subrequest response header. Strip browser credentials before proxying to the store. Use mutually authenticated TLS on the cross-region link. Keep the store listener and readiness endpoints private.
 - A first login starts with a personal, empty workspace. The snapshot is saved with optimistic revision checks. A stale write returns 409. Cloud storage covers the serialized workspace model and explicitly uploaded files. It does not provide live collaborative editing.

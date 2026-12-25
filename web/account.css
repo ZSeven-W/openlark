@@ -1,0 +1,333 @@
+[hidden] {
+  display: none !important;
+}
+button,
+input,
+select {
+  font-family: inherit;
+}
+button {
+  cursor: pointer;
+}
+svg {
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #437aff;
+  outline-offset: 2px;
+}
+[data-avatar] {
+  position: relative;
+  width: 30px;
+  aspect-ratio: 1;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  display: inline-grid;
+  place-items: center;
+  background: #235af2;
+  color: white;
+  font-weight: 600;
+}
+[data-avatar] img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: white;
+}
+.anchor-avatar {
+  position: fixed;
+  pointer-events: none;
+  z-index: 3;
+  font-size: 12px;
+}
+.anchor-avatar:not(:has(img)) {
+  visibility: hidden;
+}
+.ol-profile {
+  --ink: #1b2335;
+  --dim: #667286;
+  --accent: #2057ed;
+  --line: #e5e9f1;
+  --soft: #f4f7ff;
+  --sheet: #fff;
+  --good: #087954;
+  --green: #e7f7f1;
+  --warn: #bd373b;
+  --red: #fff0ef;
+  color: var(--ink);
+  background: var(--sheet);
+  font-size: 14px;
+  text-align: left;
+}
+.ol-profile.dark-profile {
+  --ink: #f2f5fc;
+  --dim: #aebbd1;
+  --accent: #81a6ff;
+  --line: #364054;
+  --soft: #25314a;
+  --sheet: #181e2b;
+  --good: #6cdbb3;
+  --green: #133b32;
+  --warn: #ff9995;
+  --red: #42262c;
+}
+#profile-inline {
+  position: fixed;
+  z-index: 12;
+  overflow: auto;
+  overscroll-behavior: contain;
+  container-type: inline-size;
+}
+#profile-dialog {
+  padding: 0;
+  width: min(480px, calc(100% - 28px));
+  max-height: 90dvh;
+  border: 0;
+  border-radius: 18px;
+  box-shadow: 0 22px 76px #101e3a35;
+  container-type: inline-size;
+}
+#profile-dialog::backdrop {
+  background: #121c324d;
+}
+#profile-dialog header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 22px 22px 2px 26px;
+}
+#profile-dialog h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 630;
+}
+.ol-profile button {
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: inherit;
+}
+.ol-profile .dismiss {
+  width: 32px;
+  height: 32px;
+  color: var(--dim);
+  border-radius: 8px;
+}
+.ol-profile .dismiss:hover {
+  background: var(--soft);
+}
+.account-content {
+  padding: 6px 26px 14px;
+  display: grid;
+  gap: 12px;
+}
+#profile-dialog-body .account-content {
+  padding-block: 16px 24px;
+}
+.identity,
+.account-row,
+.usage-card > div,
+.usage-card b,
+.usage-card button,
+.identity-check {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.identity {
+  padding: 5px 0 9px;
+}
+.identity [data-avatar] {
+  width: 56px;
+  font-size: 22px;
+  box-shadow:
+    0 0 0 3px var(--sheet),
+    0 0 0 4px var(--line);
+}
+.identity-name {
+  flex: 1;
+  min-width: 0;
+  margin-left: 4px;
+}
+.identity-name strong {
+  display: block;
+  font-size: 20px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.identity-name span {
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--dim);
+}
+.identity-check {
+  gap: 4px;
+  font-size: 12px;
+  color: var(--good);
+  background: var(--green);
+  border-radius: 24px;
+  padding: 5px 9px;
+  flex: none;
+}
+.usage-card {
+  padding: 14px 16px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+  margin-bottom: 2px;
+}
+.usage-card > div {
+  justify-content: space-between;
+}
+.usage-card b {
+  gap: 7px;
+  font-weight: 600;
+}
+.usage-card b svg,
+.usage-card button {
+  color: var(--accent);
+}
+.usage-card button {
+  gap: 2px;
+  font-size: 12px;
+}
+.usage-card [data-usage] {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+.usage-card progress {
+  margin: 13px 0 10px;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  border-radius: 6px;
+  display: block;
+  overflow: hidden;
+  accent-color: var(--accent);
+}
+.usage-card progress::-webkit-progress-bar {
+  background: #889bcc36;
+}
+.usage-card progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 6px;
+  min-width: 3px;
+}
+.account-content small {
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.55;
+  display: block;
+}
+.account-content .account-row {
+  width: 100%;
+  box-sizing: border-box;
+  background: none;
+  text-decoration: none;
+  color: var(--ink);
+  text-align: left;
+  padding: 9px 8px;
+  gap: 12px;
+  border-radius: 10px;
+}
+.account-row:hover,
+.account-row:focus-visible {
+  background: var(--soft);
+}
+.account-row span {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 11px;
+  color: var(--accent);
+  background: var(--soft);
+  display: grid;
+  place-items: center;
+}
+.account-row div {
+  flex: 1;
+}
+.account-row b {
+  display: block;
+  font-size: 14px;
+  font-weight: 560;
+  margin-bottom: 4px;
+}
+.account-row > svg {
+  color: var(--dim);
+}
+.account-content .leave-account b,
+.leave-account span {
+  color: var(--warn);
+}
+.account-content .leave-account span,
+.account-content .leave-account:hover {
+  background: var(--red);
+}
+#openlark-toolbar .exit {
+  color: #aa3636;
+  border: none;
+  background: transparent;
+  order: 2;
+}
+#openlark-toolbar .exit:hover {
+  background: #fff0ef;
+}
+body:has(#profile-inline:not([hidden])) #openlark-toolbar {
+  visibility: hidden;
+}
+.signing-out #openlark-stage,
+.signing-out .ol-profile {
+  pointer-events: none;
+}
+@container (max-width:400px) {
+  .account-content {
+    padding-inline: 16px;
+    gap: 7px;
+  }
+  .identity [data-avatar] {
+    width: 44px;
+  }
+  .identity-name strong {
+    font-size: 17px;
+  }
+  .identity-check {
+    padding: 4px 6px;
+  }
+  .account-content .account-row {
+    padding-inline: 2px;
+  }
+}
+
+#openlark-stage[hidden] ~ .ol-profile,
+body:has(#openlark-stage[hidden]) #openlark-attachments {
+  display: none !important;
+}
+@media (min-width: 851px) {
+  #openlark-stage:has([data-home-ready]:not(.folded)) #openlark-logout-btn {
+    display: none;
+  }
+}
+.account-links {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.usage-card .account-links {
+  justify-content: flex-end;
+  gap: 12px;
+}
+@container (max-width:360px) {
+  .usage-card small {
+    display: none;
+  }
+}

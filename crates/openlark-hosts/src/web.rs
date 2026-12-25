@@ -357,6 +357,99 @@ impl OpenLarkWebHost {
         })
     }
 
+    /// Apply a selection made on the lightweight, authenticated Web home.
+    /// Resolve IDs against the current snapshot, never against a row index.
+    pub fn launch(&mut self, action: &str, value: &str) -> bool {
+        use openlark_ui::{app_view::WikiTab, views::settings::SettingsPage};
+        self.host.update_entity(&self.view, |v, cx| {
+            match action {
+                "open" | "share" | "rename" | "copy" => {
+                    let Ok(id) = value.parse::<u64>() else {
+                        return false;
+                    };
+                    if !v.snapshot.docs.iter().any(|d| d.id == id && !d.trashed) {
+                        return false;
+                    }
+                    match action {
+                        "rename" => v.open_rename_dialog(id, cx),
+                        "copy" => v.duplicate_doc(id, cx),
+                        _ => {
+                            v.open_doc(id, cx);
+                            v.share_drawer_open = action == "share";
+                        }
+                    }
+                }
+                "create"
+                    if matches!(
+                        value,
+                        "doc" | "sheet" | "base" | "slides" | "board" | "folder"
+                    ) =>
+                {
+                    v.create_new_item("", value, cx);
+                    if value == "folder" {
+                        v.switch_module(NavModule::Drive);
+                    }
+                }
+                "module" => {
+                    let Some(module) = NavModule::from_slug(value) else {
+                        return false;
+                    };
+                    v.switch_module(module);
+                }
+                "templates" => v.template_dialog_open = true,
+                "ask" => v.workspace_ai_open = true,
+                "theme" => v.cycle_theme(),
+                "spaces" => v.account_menu_open = true,
+                "memory" => {
+                    v.wiki_tab = if v.snapshot.noema.pending_candidate_count() > 0 {
+                        WikiTab::Hippocampus
+                    } else {
+                        WikiTab::Cortex
+                    };
+                    v.switch_module(NavModule::Wiki);
+                }
+                "settings" => v.open_settings(
+                    match value {
+                        "connection" => SettingsPage::Connection,
+                        "account" => SettingsPage::Account,
+                        _ => SettingsPage::General,
+                    },
+                    cx,
+                ),
+                _ => return false,
+            }
+            cx.notify();
+            true
+        })
+    }
+
+    /// The JS scheduler loads this view's render functions before presenting it.
+    pub fn view_key(&self) -> String {
+        self.host
+            .read_entity(&self.view, |v| v.active_module.slug().to_owned())
+    }
+
+    /// CSS-pixel anchors for the profile and avatars, including compact layouts.
+    pub fn web_anchor(&self, name: &str) -> Option<Vec<f32>> {
+        let id = match name {
+            "sidebar" => "sb-user-av",
+            "header" => "hdr-peer-self",
+            "settings" => "settings-avatar",
+            "account" => "web-account-panel",
+            "settingsHeader" => "settings-header",
+            _ => return None,
+        };
+        let rect = self.host.window().element_bounds(&id.into())?;
+        Some(vec![rect.origin.x, rect.origin.y, rect.size.x, rect.size.y])
+    }
+
+    pub fn dark_mode(&self) -> bool {
+        use jian_kit::ThemeMode;
+        self.host.read_entity(&self.view, |v| {
+            matches!(v.theme_mode, ThemeMode::Dark | ThemeMode::HighContrastDark)
+        })
+    }
+
     pub fn switch_module(&mut self, slug: String) {
         if let Some(m) = NavModule::from_slug(&slug) {
             self.host.update_entity(&self.view, |v, vcx| {

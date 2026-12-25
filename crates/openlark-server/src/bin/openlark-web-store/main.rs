@@ -5,7 +5,7 @@ mod files;
 mod vault;
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
@@ -134,22 +134,65 @@ async fn quota(State(a): State<Arc<Storage>>, h: HeaderMap) -> Result<Json<Value
     ))
 }
 
-async fn load(State(a): State<Arc<Storage>>, h: HeaderMap) -> Result<Json<Value>> {
+#[derive(Deserialize)]
+struct LoadQuery {
+    view: Option<String>,
+}
+
+// The authenticated home only needs navigation metadata. Do not put document
+// bodies, cell values, conversations, or personal profile data in this response.
+fn home_index(snapshot: Option<&WorkspaceSnapshot>, revision: u64, used: u64) -> Value {
+    let docs = snapshot.map(|s| s.docs.as_slice()).unwrap_or_default();
+    let workspaces = snapshot
+        .map(|s| s.workspaces.as_slice())
+        .unwrap_or_default();
+    json!({
+        "revision": revision, "used": used, "limit": db::FREE_BYTES,
+        "docs": docs, "workspaces": workspaces,
+        "memoryCount": snapshot.map_or(0, |s| s.noema.active_memories().len()),
+    })
+}
+
+async fn load(
+    State(a): State<Arc<Storage>>,
+    h: HeaderMap,
+    Query(query): Query<LoadQuery>,
+) -> Result<Json<Value>> {
     let space = identity(&a.ticket_key, &h)?;
     let used = a.db.usage(space).await?;
-    let Some((rev, encrypted)) = a.db.read(space).await? else {
-        return Ok(Json(
-            json!({"revision":0,"snapshot":null,"used":used,"limit":db::FREE_BYTES}),
-        ));
+    let (revision, snapshot) = match a.db.read(space).await? {
+        Some((rev, encrypted)) => {
+            let clear = a.vault.open(
+                &format!("workspace/{}/{rev}", hex::encode(space)),
+                &encrypted,
+            )?;
+            let snapshot: WorkspaceSnapshot =
+                serde_json::from_slice(&clear).map_err(|_| Error::Data)?;
+            (rev, Some(snapshot))
+        }
+        None => (0, None),
     };
-    let clear = a.vault.open(
-        &format!("workspace/{}/{rev}", hex::encode(space)),
-        &encrypted,
-    )?;
-    let snapshot: WorkspaceSnapshot = serde_json::from_slice(&clear).map_err(|_| Error::Data)?;
-    Ok(Json(
-        json!({"revision":rev,"snapshot":snapshot,"used":used,"limit":db::FREE_BYTES}),
-    ))
+    match query.view.as_deref() {
+        Some("home") => Ok(Json(home_index(snapshot.as_ref(), revision, used))),
+        None => Ok(Json(json!({
+            "revision": revision,"snapshot":snapshot,"used":used,"limit":db::FREE_BYTES
+        }))),
+        _ => Err(Error::BadInput),
+    }
+}
+
+#[test]
+fn index_is_read_only_metadata_for_existing_and_new_accounts() {
+    let mut snapshot = openlark_core::seed::default_snapshot();
+    snapshot.doc_contents[0].markdown = "private body".repeat(50000);
+    let index = home_index(Some(&snapshot), 8, 690000);
+    assert_eq!(index["docs"].as_array().unwrap().len(), snapshot.docs.len());
+    assert_eq!(index["revision"], 8);
+    assert_eq!(index["used"], 690000);
+    assert!(index.get("snapshot").is_none());
+    assert!(index.get("sheets").is_none());
+    assert!(!index.to_string().contains("private body"));
+    assert_eq!(home_index(None, 0, 0)["docs"], json!([]));
 }
 
 #[derive(Deserialize)]

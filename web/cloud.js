@@ -29,14 +29,40 @@ export async function openCloud() {
   }
   if (!session.account) return null;
   headers["X-OpenLark-Account"] = session.account;
-  if (await sso("check", session.account) !== "active") {
+  // The session cookie and account header protect the index. Only present
+  // it once the SSO frame has confirmed this is still the same account.
+  const [state, index] = await Promise.all([
+    sso("check", session.account),
+    api("snapshot?view=home").then((r) => r.json()),
+  ]);
+  if (state !== "active") {
     await api("logout", { method: "POST" });
     return null;
   }
+  // A rolling deployment can still have a storage node on the old response.
+  const { revision, used, limit, memoryCount } = index;
+  const docs = index.docs ?? index.snapshot?.docs ?? (revision === 0 ? [] : null);
+  if (!Array.isArray(docs)) throw new Error("Invalid workspace directory");
+  return {
+    ...session,
+    revision,
+    used,
+    limit,
+    memoryCount,
+    docs,
+    workspaces: index.workspaces ?? index.snapshot?.workspaces ?? [],
+  };
+}
+
+export async function readWorkspace() {
   const saved = await (await api("snapshot")).json();
-  if (!Number.isSafeInteger(saved.revision) || saved.revision < 0 ||
-      (saved.revision > 0 && !saved.snapshot)) throw new Error("Invalid cloud workspace");
-  return { ...saved, ...session };
+  if (
+    !Number.isSafeInteger(saved.revision) ||
+    saved.revision < 0 ||
+    (saved.revision > 0 && !saved.snapshot)
+  )
+    throw new Error("Invalid cloud workspace");
+  return saved;
 }
 
 function download(blob, name) {
@@ -53,7 +79,10 @@ function setupFiles(refreshQuota, retrySave) {
   const list = $("file-list");
   const notice = $("file-notice");
   const failed = (e) => {
-    if (e.status === 507) { notice.textContent = "空间已满，请删除不再需要的附件。"; return; }
+    if (e.status === 507) {
+      notice.textContent = "空间已满，请删除不再需要的附件。";
+      return;
+    }
     notice.textContent = e.status === 401 ? "请重新登录" : "附件操作失败，请稍后重试";
   };
   const render = async () => {
@@ -69,8 +98,11 @@ function setupFiles(refreshQuota, retrySave) {
       get.title = file.name;
       const path = "files/" + encodeURIComponent(file.id);
       get.onclick = async () => {
-        try { download(await (await api(path)).blob(), file.name); }
-        catch (e) { failed(e); }
+        try {
+          download(await (await api(path)).blob(), file.name);
+        } catch (e) {
+          failed(e);
+        }
       };
       const size = document.createElement("span");
       size.textContent = Math.ceil(file.size / 1024) + " KB";
@@ -84,7 +116,9 @@ function setupFiles(refreshQuota, retrySave) {
           await refreshQuota();
           await render();
           retrySave();
-        } catch (e) { failed(e); }
+        } catch (e) {
+          failed(e);
+        }
       };
       row.append(get, size, remove);
       list.append(row);
@@ -108,24 +142,42 @@ function setupFiles(refreshQuota, retrySave) {
     try {
       await api("files", {
         method: "POST",
-        headers: { "X-OpenLark-Name": encodeURIComponent(file.name), "Content-Type": "application/octet-stream" },
+        headers: {
+          "X-OpenLark-Name": encodeURIComponent(file.name),
+          "Content-Type": "application/octet-stream",
+        },
         body: file,
       });
       await refreshQuota();
       await render();
-    } catch (e) { failed(e); }
-    finally { fileInput.disabled = false; }
+    } catch (e) {
+      failed(e);
+    } finally {
+      fileInput.disabled = false;
+    }
   };
 }
 
-export function bindCloud(host, cloud) {
+export function bindCloud(cloud, profile) {
+  let host,
+    busy = false,
+    blocked = false,
+    full = false,
+    timer,
+    revision,
+    saved;
   const status = $("status-text");
   const dot = $("status-dot");
-  const initial = host.workspace_json();
+  const changed = () => host && saved !== host.workspace_json();
   function capacity({ used, limit }) {
-    const size = used < 1024 ? used + " B" : used < 1048576
-      ? Math.ceil(used / 1024) + " KB" : (used / 1048576).toFixed(1) + " MB";
-    const text = size + " / " + (limit / 1073741824) + " GB";
+    profile.capacity(used, limit);
+    const size =
+      used < 1024
+        ? used + " B"
+        : used < 1048576
+          ? Math.ceil(used / 1024) + " KB"
+          : (used / 1048576).toFixed(1) + " MB";
+    const text = size + " / " + limit / 1073741824 + " GB";
     $("capacity").textContent = text;
     $("usage").textContent = "已用 " + text + " · 文档与附件共用";
     $("storage").max = limit;
@@ -134,18 +186,27 @@ export function bindCloud(host, cloud) {
   const refreshQuota = async () => capacity(await (await api("quota")).json());
   capacity(cloud);
   for (const id of ["save-btn", "logout-btn", "files-btn"]) $(id).hidden = false;
+  $("toolbar").hidden = false;
+  $("toggle-btn").onclick = () => $("toolbar").classList.toggle("collapsed");
+  $("save-btn").hidden = true;
+  $("export-btn").hidden = true;
+  $("export-btn").onclick = () => {
+    if (host)
+      download(
+        new Blob([host.export_active_json()], { type: "application/json" }),
+        "openlark-active-export.json",
+      );
+  };
   $("toggle-btn").textContent = "云空间";
   $("toggle-btn").title = cloud.name;
   const show = (str, ok) => {
     status.textContent = str;
     dot.className = ok ? "status-dot connected" : "status-dot connecting";
   };
-  let revision = cloud.revision;
-  let saved = revision ? initial : null;
-  let busy = false, blocked = false, full = false, timer;
+
   const save = async () => {
     clearTimeout(timer);
-    if (busy || blocked || full) return;
+    if (!host || busy || blocked || full) return;
     const current = host.workspace_json();
     if (current === saved) return;
     busy = true;
@@ -154,7 +215,7 @@ export function bindCloud(host, cloud) {
       const res = await api("snapshot", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: '{"revision":' + revision + ',"snapshot":' + current + '}',
+        body: '{"revision":' + revision + ',"snapshot":' + current + "}",
       });
       const result = await res.json();
       if (result.revision !== revision + 1) throw new Error("Invalid revision");
@@ -173,9 +234,12 @@ export function bindCloud(host, cloud) {
         507: "1 GB 空间已满，请清理附件",
       };
       show(msg[e.status] || "保存失败，稍后重试", false);
-    } finally { busy = false; }
+    } finally {
+      busy = false;
+    }
   };
   const schedule = () => {
+    if (!host) return;
     full = false;
     clearTimeout(timer);
     timer = setTimeout(save, 1100);
@@ -183,13 +247,25 @@ export function bindCloud(host, cloud) {
   for (const event of ["pointerup", "input", "keyup", "paste", "compositionend"]) {
     window.addEventListener(event, schedule);
   }
-  setInterval(() => { if (!document.hidden) save(); }, 8000);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) save(); });
-  window.addEventListener("beforeunload", (e) => {
-    if (busy || saved !== host.workspace_json()) { e.preventDefault(); e.returnValue = true; }
+  setInterval(() => {
+    if (!document.hidden) save();
+  }, 8000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) save();
   });
-  window.addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
-  $("save-btn").onclick = () => { full = false; save(); };
+  window.addEventListener("beforeunload", (e) => {
+    if (busy || changed()) {
+      e.preventDefault();
+      e.returnValue = true;
+    }
+  });
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) location.reload();
+  });
+  $("save-btn").onclick = () => {
+    full = false;
+    save();
+  };
   let leaving = false;
   const leave = async (reason) => {
     if (leaving) return;
@@ -197,8 +273,9 @@ export function bindCloud(host, cloud) {
     blocked = true;
     // Discard the local authenticated view as soon as the SSO account changes.
     document.getElementById("openlark-stage").hidden = true;
-    try { await api("logout", { method: "POST" }); }
-    catch (e) {
+    try {
+      await api("logout", { method: "POST" });
+    } catch (e) {
       if (e.status !== 401) {
         document.getElementById("openlark-stage").hidden = false;
         show("会话同步失败，请刷新", false);
@@ -206,7 +283,7 @@ export function bindCloud(host, cloud) {
         return;
       }
     }
-    saved = host.workspace_json();
+    saved = host?.workspace_json();
     location.replace(reason === "changed" ? "/" : "/?cloud=signed-out");
   };
   let checking = false;
@@ -216,35 +293,105 @@ export function bindCloud(host, cloud) {
     try {
       const session = await (await api("session")).json();
       if (session.account !== cloud.account) {
-        saved = host.workspace_json();
+        saved = host?.workspace_json();
         location.replace("/");
         return;
       }
       const state = await sso("check", cloud.account);
       if (state !== "active") await leave(state);
-    } catch { show("无法验证账号，正在重试", false); }
-    finally { checking = false; }
+    } catch {
+      show("无法验证账号，正在重试", false);
+    } finally {
+      checking = false;
+    }
   };
   window.addEventListener("focus", check);
   document.addEventListener("visibilitychange", check);
   setInterval(check, 30000);
-  $("logout-btn").onclick = async () => {
-    await save();
-    if (busy) return;
-    if (saved !== host.workspace_json() && !confirm("尚有修改未保存，确定退出并放弃修改？")) return;
+  let loggingOut = false;
+  let updating;
+  async function waitForChanges() {
+    if (updating) await updating;
+  }
+  const logout = async () => {
+    if (loggingOut || leaving) return;
+    loggingOut = true;
+    document.body.classList.add("signing-out");
     try {
+      // Serialize a pending write with logout, including any edits queued
+      // while the earlier write was in flight.
+      await waitForChanges();
+      while (busy) await new Promise((done) => setTimeout(done, 60));
+      await save();
+      if (changed() && !confirm("尚有修改未保存，确定退出并放弃修改？")) return;
       const state = await sso("logout", cloud.account);
       await leave(state);
-    } catch { show("ZSeven 退出失败，请重试", false); }
+    } catch {
+      show("ZSeven 退出失败，请重试", false);
+    } finally {
+      document.body.classList.remove("signing-out");
+      loggingOut = false;
+    }
   };
-  setupFiles(refreshQuota, () => { full = false; save(); });
+  $("logout-btn").onclick = logout;
+  setupFiles(refreshQuota, () => {
+    full = false;
+    save();
+  });
   $("capacity").onclick = () => $("files-btn").click();
   show("已连接云空间", true);
-  if (!revision) save();
-  return (action) => {
-    if (action === "sync") { $("save-btn").click(); check(); }
-    if (action === "logout") $("logout-btn").click();
-    if (action === "files") $("files-btn").click();
-    if (action === "account") location.assign(issuer + "/account");
+  function action(name) {
+    if (name === "sync") {
+      $("save-btn").click();
+      check();
+    }
+    if (name === "logout") logout();
+    if (name === "files") $("files-btn").click();
+    if (name === "account") location.assign(issuer + "/account");
+    if (name === "profile") profile.open();
+  }
+  return {
+    action,
+    capacity,
+    waitForChanges,
+    flag(...args) {
+      updating = changeFlags(...args).finally(() => {
+        updating = null;
+      });
+      return updating;
+    },
+    active: () => !leaving && !loggingOut,
+    attach(editor, workspace, baseline) {
+      host = editor;
+      revision = workspace.revision;
+      saved = baseline;
+      capacity(workspace);
+      $("save-btn").hidden = false;
+      $("export-btn").hidden = false;
+      if (changed()) save();
+    },
   };
+}
+
+// Lightweight directory actions still use the same authenticated revision check
+// as the editor. Never send the metadata projection as a workspace replacement.
+async function changeFlags(index, ids, flag, value) {
+  if (!["pinned", "starred", "trashed"].includes(flag)) throw new Error("Unsupported change");
+  const { snapshot, revision } = await readWorkspace();
+  if (!snapshot || revision !== index.revision) throw new Error("Workspace changed");
+  const selected = new Set(ids);
+  for (const doc of snapshot.docs) {
+    if (!selected.has(String(doc.id))) continue;
+    doc[flag] = value;
+    if (flag === "trashed") {
+      doc.deletedAt = value ? new Date().toISOString() : null;
+      if (value) doc.pinned = false;
+    }
+  }
+  const reply = await api("snapshot", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ snapshot, revision }),
+  });
+  return { ...(await reply.json()), docs: snapshot.docs };
 }

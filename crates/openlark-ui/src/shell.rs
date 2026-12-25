@@ -1148,7 +1148,11 @@ fn render_openlark_sidebar_inner(
                         .cursor_pointer()
                         .on_click(move |_, _, app| {
                             e_acc.update(app, |v, cx| {
-                                v.account_menu_open = !v.account_menu_open;
+                                if v.web_storage {
+                                    v.web_action = Some("profile");
+                                } else {
+                                    v.account_menu_open = !v.account_menu_open;
+                                }
                                 cx.notify();
                             });
                         })

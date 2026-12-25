@@ -1,0 +1,798 @@
+#openlark-home {
+  --ink: #202530;
+  --mid: #606979;
+  --dim: #788291;
+  --primary: #1c55eb;
+  --line: #e8ebf0;
+  --rail: #f6f7f9;
+  --tint: #eaf1ff;
+  --card: #fff;
+  --hover: #f5f8fe;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  z-index: 4;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 13px;
+}
+#openlark-home * {
+  box-sizing: border-box;
+}
+#openlark-home :where(button) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  padding: 0;
+  border: 0;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#openlark-home small {
+  color: var(--dim);
+  font-size: 12px;
+}
+#openlark-home b {
+  font-weight: 550;
+}
+#openlark-home button:hover {
+  color: var(--primary);
+}
+#openlark-home .tool {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  justify-content: center;
+  flex: none;
+  color: var(--mid);
+}
+#openlark-home .tool:hover,
+#openlark-home .tool.is-on {
+  background: var(--tint);
+  color: var(--primary);
+}
+#openlark-home .rail {
+  display: flex;
+  flex-direction: column;
+  width: 252px;
+  background: var(--rail);
+  border-right: 1px solid var(--line);
+  padding: 10px;
+  flex: none;
+}
+.rail header,
+.rail-person,
+.rail-tools,
+.rail-search,
+.rail-search label,
+.home-top,
+.list-tools,
+.view-buttons,
+.tabs,
+.row-controls,
+.batch {
+  display: flex;
+  align-items: center;
+}
+.rail header {
+  padding: 0 5px;
+  height: 35px;
+  gap: 9px;
+  font-size: 16px;
+}
+.rail header button {
+  margin-left: auto;
+}
+.rail-search {
+  margin: 10px 2px 12px;
+  gap: 8px;
+}
+.rail-search label {
+  color: var(--dim);
+  border-radius: 8px;
+  background: var(--card);
+  padding: 0 9px;
+  height: 34px;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--line);
+}
+.rail-search label:focus-within {
+  border-color: var(--primary);
+}
+.rail-search input {
+  width: 0;
+  flex: 1;
+  outline: none;
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+.rail-search kbd {
+  background: var(--rail);
+  border-radius: 4px;
+  font-family: inherit;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+#openlark-home .rail-search .tool {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--primary);
+}
+.rail nav {
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#openlark-home .rail nav button {
+  min-height: 32px;
+  width: 100%;
+  padding: 0 12px;
+  border-radius: 7px;
+  margin: 1px 0;
+  gap: 10px;
+  position: relative;
+}
+.rail nav button:hover {
+  background: var(--line);
+}
+#openlark-home .rail nav button.selected {
+  color: var(--primary);
+  background: var(--tint);
+  font-weight: 550;
+}
+.rail nav button.selected::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  height: 16px;
+  width: 3px;
+  border-radius: 3px;
+  background: currentColor;
+}
+.rail nav svg {
+  color: var(--mid);
+}
+.rail nav button.selected svg {
+  color: inherit;
+}
+.rail nav hr {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  margin: 8px 0;
+}
+.rail details {
+  margin: 11px 0;
+}
+.rail summary {
+  padding: 5px 12px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--dim);
+}
+.rail summary::before {
+  content: "›";
+  display: inline-block;
+  width: 13px;
+}
+.rail details[open] summary::before {
+  transform: rotate(90deg);
+  transform-origin: 20% 50%;
+}
+.rail details small {
+  display: block;
+  margin: 6px 13px;
+}
+.rail-link > span:last-child,
+.rail-person b,
+.pin-list span,
+.title-link > span:last-child,
+.doc-row > span,
+.quick span,
+.quick small {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rail footer {
+  margin-top: 7px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.rail-person {
+  padding: 6px 8px;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.rail-person button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.rail-person [data-avatar] {
+  width: 24px;
+  font-size: 11px;
+}
+#openlark-home .online {
+  border-radius: 30px;
+  font-size: 11px;
+  color: #108561;
+  background: #e3f8ef;
+  gap: 4px;
+  padding: 3px 7px;
+}
+.online::before {
+  content: "";
+  border-radius: 50%;
+  height: 6px;
+  width: 6px;
+  background: #0dbc74;
+}
+.rail-tools {
+  padding: 3px 6px;
+  gap: 3px;
+}
+#openlark-home .direct-logout {
+  color: var(--mid);
+  margin-left: auto;
+  font-size: 12px;
+  padding: 6px;
+  gap: 5px;
+  border-radius: 6px;
+}
+#openlark-home .direct-logout:hover {
+  background: #fff1ef;
+  color: #c43a34;
+}
+#openlark-home main {
+  min-width: 0;
+  flex: 1;
+  padding: 20px 36px 88px;
+  overflow: auto;
+}
+.home-top {
+  gap: 12px;
+  margin-bottom: 22px;
+  min-height: 46px;
+}
+.home-top h1 {
+  font-size: 22px;
+  margin: 0 0 2px;
+  font-weight: 620;
+  line-height: 1.3;
+}
+#openlark-home .home-top .ask {
+  margin-left: auto;
+  border: 1px solid #dad3ff;
+  background: #f1eeff;
+  color: #6351eb;
+  height: 33px;
+  padding: 0 13px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+#openlark-home .mobile-me,
+#openlark-home .home-top .tool,
+#openlark-home .rail-cover {
+  display: none;
+}
+#openlark-home.folded .rail {
+  display: none;
+}
+#openlark-home.folded .home-top .tool {
+  display: flex;
+}
+.quick-grid,
+.pin-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+#openlark-home .quick {
+  min-width: 0;
+  border: 1px solid var(--line);
+  height: 72px;
+  border-radius: 11px;
+  padding: 0 16px;
+  gap: 12px;
+}
+#openlark-home .quick:hover,
+.pin-list > div:hover {
+  background: var(--hover);
+  border-color: #cddcff;
+}
+.quick small,
+.pin-list small {
+  display: block;
+  font-size: 11.5px;
+  margin-top: 3px;
+}
+.quick i {
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  color: #235af2;
+  background: #eaf0ff;
+}
+.quick i svg {
+  stroke-width: 2.1;
+}
+.quick:nth-child(2) i {
+  color: #f87814;
+  background: #fff2df;
+}
+.quick:nth-child(3) i {
+  color: #13a665;
+  background: #def8eb;
+}
+.quick:last-child i {
+  color: #7653ee;
+  background: #eeeaff;
+}
+.quick > svg {
+  margin-left: auto;
+  color: var(--dim);
+}
+#openlark-home .pin-label {
+  padding: 20px 0 12px;
+  font-size: 12.5px;
+  color: var(--mid);
+}
+.pin-label span {
+  display: grid;
+  place-items: center;
+  background: var(--rail);
+  border: 1px solid var(--line);
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+}
+.pin-list {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.pin-list > div {
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 15px;
+  height: 60px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.pin-list button:first-child {
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+}
+.pin-list small {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.file-glyph {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  color: #fff;
+  background: #376afd;
+}
+.file-glyph svg {
+  stroke-width: 2;
+  width: 13px;
+  height: 13px;
+}
+#openlark-home .rail nav .file-glyph svg {
+  color: white;
+}
+.rail-link .file-glyph {
+  width: 14px;
+  height: 14px;
+}
+.rail-link .file-glyph svg {
+  width: 10px;
+  height: 10px;
+}
+.f-sheet {
+  background: #09b26d;
+}
+.f-base {
+  background: #804deb;
+}
+.f-folder {
+  background: #ffb21d;
+}
+.f-board {
+  background: #00a987;
+}
+.f-slides {
+  background: #ff7625;
+}
+.list-tools {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  margin: 20px 0 18px;
+  gap: 10px;
+}
+.tabs {
+  gap: 26px;
+  overflow: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+#openlark-home .tabs button {
+  height: 40px;
+  color: var(--mid);
+  border-bottom: 2px solid transparent;
+  padding: 4px 0 0;
+}
+#openlark-home .tabs button.selected {
+  border-bottom-color: var(--primary);
+  color: var(--primary);
+  font-weight: 550;
+}
+.view-buttons {
+  gap: 3px;
+}
+.view-buttons select {
+  height: 31px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--mid);
+  margin-right: 6px;
+  padding: 0 7px;
+  font-size: 12px;
+}
+.doc-list {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.doc-head,
+.doc-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 22px minmax(145px, 1fr) 11% 9% 11% 10% 168px;
+  column-gap: 8px;
+  padding: 0 15px;
+}
+.doc-head {
+  height: 39px;
+  font-size: 12px;
+  color: var(--dim);
+  background: var(--rail);
+}
+.doc-row {
+  min-height: 53px;
+  border-top: 1px solid var(--line);
+}
+.doc-row > span {
+  font-size: 12px;
+  color: var(--mid);
+}
+#openlark-home button.title-link {
+  min-height: 51px;
+  gap: 10px;
+  min-width: 0;
+}
+.doc-row:hover {
+  background: var(--hover);
+}
+.docs input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  margin: 0;
+}
+#openlark-home .row-controls .tool {
+  color: #758095;
+}
+#openlark-home .row-controls button:hover,
+#openlark-home .row-controls .is-on {
+  color: var(--primary);
+  background: var(--tint);
+}
+#openlark-home .row-controls [data-event="star"].is-on {
+  color: #f59c08;
+  background: none;
+}
+.row-controls .is-on svg {
+  fill: currentColor;
+}
+.as-grid .doc-head,
+.as-grid .doc-row > .owner,
+.as-grid .doc-row > .created,
+.as-grid .doc-row > .updated {
+  display: none;
+}
+.as-grid .doc-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
+  border: 0;
+  gap: 14px;
+}
+.as-grid .doc-row {
+  grid-template-columns: 18px 1fr;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 15px;
+  gap: 6px;
+}
+.as-grid .doc-row > .loc {
+  grid-column: 2;
+}
+.as-grid .row-controls {
+  grid-column: 1/-1;
+  justify-content: end;
+}
+.batch,
+.notice {
+  border-radius: 9px;
+  background: var(--tint);
+  padding: 10px 16px;
+  color: var(--primary);
+  gap: 16px;
+  margin: 10px 0;
+}
+.empty {
+  border-radius: 12px;
+  background: var(--rail);
+  border: 1px solid var(--line);
+  color: var(--dim);
+  padding: 54px 20px;
+  text-align: center;
+}
+#openlark-home .empty button,
+.more {
+  margin: 12px auto 0;
+  border-radius: 7px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  padding: 8px 13px;
+  color: var(--ink);
+}
+.new-menu,
+#loading-editor {
+  position: fixed;
+  z-index: 42;
+  box-shadow:
+    0 8px 35px #1f34501c,
+    0 2px 6px #1f34500c;
+  border: 1px solid #e5e9f0;
+  background: #fff;
+  border-radius: 12px;
+}
+.new-menu {
+  padding: 6px;
+  width: 188px;
+  max-height: 80dvh;
+  overflow: auto;
+}
+#openlark-home .new-menu button {
+  width: 100%;
+  padding: 10px;
+  border-radius: 6px;
+  font-size: 14px;
+  gap: 12px;
+}
+.new-menu button:hover {
+  background: var(--tint);
+}
+#loading-editor {
+  right: 14px;
+  bottom: 66px;
+  max-width: calc(100vw - 28px);
+  width: 360px;
+  box-sizing: border-box;
+  padding: 16px 18px;
+  color: #242c3d;
+  font-size: 13px;
+}
+.load-meta,
+.load-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.load-meta strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.load-meta span {
+  white-space: nowrap;
+  color: #657184;
+  font-size: 12px;
+}
+#load-progress {
+  width: 100%;
+  height: 6px;
+  display: block;
+  margin: 12px 0;
+  accent-color: #1759ff;
+  border: none;
+}
+#open-preview {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: min(26vh, 215px);
+  font-size: 14px;
+  line-height: 1.7;
+  padding: 12px 0;
+  border-top: 1px solid #edf0f5;
+  overflow-wrap: anywhere;
+}
+.load-actions {
+  justify-content: end;
+  margin-top: 9px;
+}
+.load-actions button {
+  background: none;
+  border: none;
+  color: #2b5cec;
+  font-size: 13px;
+}
+@media (max-width: 1170px) {
+  .doc-head,
+  .doc-row {
+    grid-template-columns: 20px minmax(130px, 1fr) 13% 14% 168px;
+  }
+  .doc-list .owner,
+  .doc-list .created {
+    display: none;
+  }
+  #openlark-home main {
+    padding-inline: 22px;
+  }
+  .tabs {
+    gap: 16px;
+  }
+  #openlark-home .quick {
+    padding-inline: 11px;
+    gap: 9px;
+  }
+}
+@media (max-width: 1020px) {
+  .quick-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pin-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .doc-head,
+  .doc-row {
+    grid-template-columns: 20px minmax(125px, 1fr) 16% 168px;
+  }
+  .doc-list .loc {
+    display: none;
+  }
+  .list-tools {
+    flex-wrap: wrap-reverse;
+  }
+}
+@media (max-width: 850px) {
+  #openlark-home .home-top .tool,
+  #openlark-home .mobile-me {
+    display: flex;
+  }
+  #openlark-home .rail {
+    display: none;
+  }
+  #openlark-home.folded .rail {
+    display: flex;
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 7;
+    box-shadow: 8px 0 30px #1d284110;
+  }
+  #openlark-home.folded .rail-cover {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: #121c3240;
+    z-index: 6;
+  }
+  #openlark-home main {
+    padding: 12px 16px 110px;
+  }
+  .home-top {
+    margin-bottom: 15px;
+  }
+}
+@media (max-width: 640px) {
+  .quick-grid {
+    gap: 8px;
+  }
+  .quick small,
+  .home-top small,
+  .doc-list .updated,
+  .quick > svg {
+    display: none;
+  }
+  .quick i {
+    height: 30px;
+    width: 30px;
+  }
+  #openlark-home .quick {
+    height: 55px;
+  }
+  .pin-list {
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+  .pin-list > div {
+    height: 51px;
+  }
+  .doc-head,
+  .doc-row {
+    grid-template-columns: 18px 1fr auto;
+    padding-inline: 9px;
+  }
+  .doc-row {
+    grid-template-columns: 18px minmax(0, 1fr);
+    padding: 3px 10px;
+  }
+  .doc-row .row-controls {
+    grid-column: 2;
+    padding: 0 0 4px;
+  }
+  #openlark-home button.title-link {
+    min-height: 35px;
+  }
+  .tabs {
+    gap: 16px;
+  }
+  .tabs button {
+    font-size: 12px;
+  }
+  .batch {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  #openlark-toolbar {
+    max-width: calc(100vw - 20px);
+    right: 10px;
+    bottom: 10px;
+    justify-content: end;
+  }
+  #openlark-status-text {
+    max-width: 34vw;
+  }
+  #openlark-toolbar .toolbar-body {
+    order: 3;
+  }
+  #loading-editor {
+    bottom: 106px;
+  }
+}
+
+.rail-search:focus-within kbd {
+  display: none;
+}
+#openlark-home[aria-busy] button {
+  cursor: progress;
+}
+#openlark-home.folded .rail {
+  z-index: 45;
+}
+@media (max-width: 850px) {
+  #openlark-stage:has(#openlark-home.folded) #openlark-toolbar {
+    visibility: hidden;
+  }
+}
