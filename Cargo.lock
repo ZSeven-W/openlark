@@ -2141,9 +2141,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jian-a11y"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72655225b49fcffc010a3b685e4cc807bf4aee48ce18ef119dfa68b4d16509ae"
+checksum = "1196637320d90a6ffae25d766ae3f9bd993129bffadb0f427a1461aeb79bd3ee"
 dependencies = [
  "accesskit",
  "jian-core",
@@ -2153,9 +2153,9 @@ dependencies = [
 
 [[package]]
 name = "jian-core"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d63043c9966d4b25d78fc354089c1dce131f753dc81ab55963afb7dbe0478cf3"
+checksum = "dc277414f35fd55a8eb201f141e7641123256dea3b59f55b1a00fdeff115d54d"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2179,9 +2179,9 @@ dependencies = [
 
 [[package]]
 name = "jian-gpu"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a719f0d64b7968a52920be1ee2e3cc3cd643de87c25763ab7749eb1c3fa70806"
+checksum = "0fd4301294806f97dd6fde395227cd796a8b3594d37b5cd17030c120ba3cbfc1"
 dependencies = [
  "pollster",
  "raw-window-handle",
@@ -2191,9 +2191,9 @@ dependencies = [
 
 [[package]]
 name = "jian-kit"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2490702b03680fbca39f71b22a37eac01f775da1adaf89c8a29a54fd07029817"
+checksum = "58ee0cf8b9bf61dfa05358f1d85f9bcec96ee2eadf6c219aeb0d48f7248106d9"
 dependencies = [
  "jian-a11y",
  "jian-core",
@@ -2206,9 +2206,9 @@ dependencies = [
 
 [[package]]
 name = "jian-ops-schema"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f5b5e981e624ba9c15ae79227ec5193605279f5388f24e9d56c2961a02d33c1"
+checksum = "baf6f10c164ca976a4160c54a2a147735f175acd60eccabbc7fd2e9e16bb38de"
 dependencies = [
  "base64 0.22.1",
  "schemars",
@@ -2219,9 +2219,9 @@ dependencies = [
 
 [[package]]
 name = "jian-platform"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96e0be385fffd2af6d9a436fe9d3ffd50abe08486c1f67324e8d9da39c8d28a4"
+checksum = "2f7f806ba3c5dec0100dd7b089f3c1ad5662eaa83dea01cdeea3c6dbd40118bb"
 dependencies = [
  "jian-a11y",
  "raw-window-handle",
@@ -2232,9 +2232,9 @@ dependencies = [
 
 [[package]]
 name = "jian-render"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21c0cf039b5d344e39c11583af5a4f751c59bdc450313dbb8caa51849c1ccc0a"
+checksum = "fc1c7f504ccc17f61a1f885852d831c1d59bb088734f4634c303c14da7ff008a"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -2254,7 +2254,9 @@ dependencies = [
 
 [[package]]
 name = "jian-text"
-version = "0.2.0"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e0814f34b1e95939f3cae5aa16b0ca16634d3f7e1fef78171dc6a60d23eb7766"
 dependencies = [
  "fontique",
  "harfrust",
@@ -2263,6 +2265,7 @@ dependencies = [
  "parley",
  "png 0.18.1",
  "skrifa",
+ "sys-locale",
  "thiserror 1.0.69",
  "unicode-segmentation",
  "zeno",
@@ -2270,9 +2273,9 @@ dependencies = [
 
 [[package]]
 name = "jian-ui"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f2fa8228315aee73ca3e4ab37c0b4f1e6c12cf930ba7e4b2a4c52aee940f256"
+checksum = "d0a16aa984921a7db47875dd6a9f98a9555a08add10ef7e23cfbfb0b328f5dc8"
 dependencies = [
  "bitflags 2.13.2",
  "image",
@@ -2289,9 +2292,9 @@ dependencies = [
 
 [[package]]
 name = "jian-widgets"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba35547512df9379fa6ee1facd28a431c214563e979e469fb5f371aaafcbdd42"
+checksum = "df85aa204356401cb5dc569ba1755a32e6decde44a844ed6fcedfed186c1192c"
 dependencies = [
  "glam",
  "jian-core",
@@ -3315,7 +3318,7 @@ dependencies = [
 
 [[package]]
 name = "openlark-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "clap",
@@ -3335,7 +3338,7 @@ dependencies = [
 
 [[package]]
 name = "openlark-collab"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3344,7 +3347,7 @@ dependencies = [
 
 [[package]]
 name = "openlark-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -3368,7 +3371,7 @@ dependencies = [
 
 [[package]]
 name = "openlark-desktop"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "jian-core",
@@ -3387,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "openlark-hosts"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "jian-gpu",
  "jian-kit",
@@ -3405,7 +3408,7 @@ dependencies = [
 
 [[package]]
 name = "openlark-ooxml"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -3416,7 +3419,7 @@ dependencies = [
 
 [[package]]
 name = "openlark-server"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "axum",
@@ -3449,7 +3452,7 @@ dependencies = [
 
 [[package]]
 name = "openlark-ui"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3473,7 +3476,7 @@ dependencies = [
 
 [[package]]
 name = "openlark-wasm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "openlark-collab",
@@ -5151,6 +5154,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

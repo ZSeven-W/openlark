@@ -11,10 +11,9 @@ members = [
     "crates/openlark-desktop",
     "crates/openlark-hosts",
 ]
-exclude = ["crates/vendor"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 license-file = "LICENSE"
 authors = ["OpenLark Contributors"]
@@ -58,16 +57,16 @@ js-sys = "0.3"
 # pinned commit of its public repo, so GitHub builds need no sibling checkouts.
 # For local work on them, copy .cargo/config.local-deps.toml to
 # .cargo/config.toml.
-jian-ui = "0.2.0"
-jian-kit = "0.2.0"
-jian-platform = "0.2.0"
-jian-gpu = "0.2.0"
-jian-render = "0.2.0"
-jian-widgets = "0.2.0"
-jian-core = "0.2.0"
-jian-ops-schema = "0.2.0"
-jian-text = "0.2.0"
-jian-a11y = "0.2.0"
+jian-ui = "0.2.1"
+jian-kit = "0.2.1"
+jian-platform = "0.2.1"
+jian-gpu = "0.2.1"
+jian-render = "0.2.1"
+jian-widgets = "0.2.1"
+jian-core = "0.2.1"
+jian-ops-schema = "0.2.1"
+jian-text = "0.2.1"
+jian-a11y = "0.2.1"
 
 openlark-collab = { path = "crates/openlark-collab" }
 openlark-ooxml = { path = "crates/openlark-ooxml" }
@@ -87,7 +86,3 @@ opt-level = 2
 
 [profile.dev.package.openlark-core]
 opt-level = 2
-
-# Fixes missing Chinese characters on Windows; see its README.
-[patch.crates-io]
-jian-text = { path = "crates/vendor/jian-text" }
