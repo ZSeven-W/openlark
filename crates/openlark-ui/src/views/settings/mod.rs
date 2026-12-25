@@ -1,6 +1,7 @@
 //! App-wide preferences. The editor and document shortcuts open the same pages.
 mod design;
 mod general;
+mod languages;
 mod knowledge;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hosted;
@@ -49,7 +50,7 @@ impl SettingsPage {
                 Self::Knowledge => return match (locale, short) {
                     (Locale::ZhCn, true) => "问答",
                     (Locale::ZhCn, false) => "知识库问答",
-                    (Locale::EnUs, _) => "Q&A",
+                    (_, _) => locale.text("知识库问答", "Q&A"),
                 },
                 Self::AiDesign => "op.harness_short",
             },
@@ -73,6 +74,8 @@ pub struct SettingsState {
     pub(super) scroll_y: f32,
     focus: FocusHandle,
     design: Option<DesignDraft>,
+    language_open: bool,
+    migration: Option<DesignDraft>,
     knowledge: Option<DesignDraft>,
     protocol: crate::views::knowledge_model::Protocol,
 }
@@ -83,11 +86,21 @@ impl OpenLarkAppView {
         let Some(settings) = &self.admin_extras.settings else { return false };
         let draft = match settings.page {
             SettingsPage::Knowledge => settings.knowledge.as_ref(),
+            SettingsPage::Account => settings.migration.as_ref(),
             SettingsPage::AiDesign => settings.design.as_ref(),
             _ => None,
         };
         draft.is_some_and(|d| [&d.key, &d.model, &d.endpoint].iter()
             .any(|input| window.is_focused(input.read(app).focus_handle())))
+    }
+
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn take_import_credentials(&mut self,cx:&mut Context<Self>)->Option<(String,String)>{
+        let draft=self.admin_extras.settings.as_mut()?.migration.as_ref()?;
+        let email=cx.read_entity(&draft.model).value().trim().to_owned();
+        let password=cx.read_entity(&draft.key).value().to_owned();
+        cx.update_entity(&draft.key,|i,c|{i.set_value("");c.notify()});cx.notify();
+        Some((email,password))
     }
 
     pub fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
@@ -104,9 +117,13 @@ impl OpenLarkAppView {
                 scroll_y: 0.0,
                 focus: FocusHandle::new(),
                 design: None,
+                language_open: false,
+                migration: None,
                 knowledge: None,
                 protocol: self.knowledge_model.config.as_ref().map(|c|c.protocol).unwrap_or_default(),
             });
+        settings.language_open = false;
+        settings.migration = None;
         settings.page = page;
         settings.scroll_y = 0.0;
         if page == SettingsPage::Knowledge && settings.knowledge.is_none() {
@@ -186,7 +203,7 @@ fn navigation(
             SettingsPage::AiDesign => icons::sparkles(18.0, ink),
         };
         let e = entity.clone();
-        let label = item.label(locale, compact || locale == Locale::EnUs);
+        let label = item.label(locale, compact || !matches!(locale, Locale::ZhCn | Locale::ZhTw));
         list = list.child(
             h_flex()
                 .id(item.id())
@@ -267,7 +284,10 @@ fn navigation(
                                 .color(theme.kit.text_muted),
                         ),
                 )
-                .when(view.web_storage && cfg!(target_arch = "wasm32"), |d| {
+                .when(view.web_storage, |d| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {d.child(hosted::sign_out(view,theme,entity.clone()))}
+                    #[cfg(target_arch = "wasm32")]
                     d.child(div().id("settings-sign-out").w(28.0).h(28.0).flex_shrink_0())
                 })
         )
@@ -282,9 +302,9 @@ fn action(
 ) -> Div {
     h_flex()
         .id(id)
-        .min_w(72.0)
-        .px(16.0)
-        .h(34.0)
+        .min_w(56.0)
+        .px(12.0)
+        .h(30.0)
         .justify_center()
         .items_center()
         .rounded(6.0)
@@ -301,7 +321,7 @@ fn action(
                 .hover(|s| s.bg(theme.hover_bg))
         })
         .on_click(move |_, win, app| click(win, app))
-        .child(text(label).size(14.0).weight(500).color(if primary {
+        .child(text(label).size(13.0).weight(500).color(if primary {
             Color::WHITE
         } else {
             theme.kit.text_primary
@@ -320,18 +340,11 @@ fn footer(
     let mut row = h_flex()
         .id("settings-footer")
         .w_full()
-        .h(66.0)
+        .h(56.0)
         .px(pad)
         .gap(10.0)
         .items_center()
         .flex_shrink_0();
-    #[cfg(not(target_arch = "wasm32"))]
-    if page==SettingsPage::General {
-        let update=entity.clone();
-        row=row.child(action("check-update",if l==Locale::EnUs{"Check for updates"}else{"检查更新"},false,theme,move |_,app|{
-            update.update(app,|v,cx|{v.web_action=Some("check-update");v.push_toast(if l==Locale::EnUs{"Checking for updates…"}else{"正在检查更新…"},ToastKind::Info,cx);cx.notify()})
-        })).child(text(concat!("v",env!("CARGO_PKG_VERSION"))).size(12.0).color(theme.kit.text_muted));
-    }
     if page == SettingsPage::AiDesign {
         let reset = entity.clone();
         row = row.child(
@@ -499,7 +512,7 @@ pub(super) fn render(
         #[cfg(target_arch = "wasm32")]
         SettingsPage::Account if view.web_storage => div(),
         #[cfg(not(target_arch = "wasm32"))]
-        SettingsPage::Account if view.web_storage => hosted::render(view, theme, entity.clone()),
+        SettingsPage::Account if view.web_storage => hosted::render(view, theme, entity.clone(),content_w,window,cx),
         SettingsPage::Account => {
             super::overlays::security_content(view, locale, theme, entity.clone())
         }
@@ -556,10 +569,10 @@ pub(super) fn render(
     } else {
         content.child(body)
     };
-    let details = right
-        .child(content)
-        .child(div().w_full().h(1.0).bg(theme.kit.border))
-        .child(row);
+    let instant = page == SettingsPage::General || (view.web_storage && page == SettingsPage::Account);
+    let details = right.child(content).when(!instant, |d| {
+        d.child(div().w_full().h(1.0).bg(theme.kit.border)).child(row)
+    });
     div().child(
         Dialog::new("settings-dialog", true, "")
             .size(w, h)

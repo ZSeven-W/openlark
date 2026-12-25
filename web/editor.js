@@ -82,9 +82,16 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
     cloud.snapshot ? JSON.stringify(cloud.snapshot) : undefined,
     cloud.name,
   );
+  try { host.set_language(localStorage.getItem("openlark.language") || "zh-CN"); } catch {}
+  let language = host.language();
   let suspended = false;
   const draw = () => {
     if (!host.render_frame()) throw new Error("无法绘制编辑器");
+    const nextLanguage = host.language();
+    if (nextLanguage !== language) {
+      language = nextLanguage;
+      try { localStorage.setItem("openlark.language", language); } catch {}
+    }
     profile.align(host);
   };
   let saved;

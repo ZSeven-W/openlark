@@ -10,6 +10,7 @@ pub mod designs;
 pub mod iam;
 pub mod jobs;
 pub mod mcp;
+pub mod migration;
 pub mod routes;
 pub mod security;
 pub mod state;

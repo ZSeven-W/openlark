@@ -404,6 +404,16 @@ impl OpenLarkWebHost {
             .read_entity(&self.view, |v| v.active_module.slug().to_owned())
     }
 
+    pub fn language(&self) -> String {
+        self.host.read_entity(&self.view, |v| v.admin_extras.locale.code().into())
+    }
+
+    pub fn set_language(&mut self,code:&str) {
+        if let Some(locale)=openlark_ui::i18n::Locale::from_code(code){
+            self.host.update_entity(&self.view, |v,cx|{ v.admin_extras.locale=locale;cx.notify() });
+        }
+    }
+
     /// CSS-pixel anchors for the profile and avatars, including compact layouts.
     pub fn web_anchor(&self, name: &str) -> Option<Vec<f32>> {
         if matches!(name, "cloudControls" | "signOut" | "settings" | "account" | "settingsHeader")

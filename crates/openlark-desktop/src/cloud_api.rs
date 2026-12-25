@@ -248,7 +248,7 @@ pub struct Loaded {
     pub saved: Saved,
     pub snapshot: Option<WorkspaceSnapshot>,
 }
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, PartialEq, Eq)]
 pub struct File {
     pub id: Uuid,
     pub name: String,
@@ -426,14 +426,20 @@ impl Session {
         )?;
         Ok(())
     }
-    pub fn download(&self, id: Uuid, path: &Path) -> Result<()> {
+    pub fn attachment(&self, id: Uuid) -> Result<Vec<u8>> {
         let bytes = send(
             self.request(Method::GET, &format!("files/{id}"))
                 .timeout(Duration::from_secs(120)),
         )?
         .bytes()
         .map_err(|_| Error::Network)?;
-        std::fs::write(path, bytes).map_err(|_| Error::File)
+        if bytes.len() > 20 * 1024 * 1024 {
+            return Err(Error::TooLarge);
+        }
+        Ok(bytes.to_vec())
+    }
+    pub fn download(&self, id: Uuid, path: &Path) -> Result<()> {
+        std::fs::write(path, self.attachment(id)?).map_err(|_| Error::File)
     }
     pub fn remove(&self, id: Uuid) -> Result<()> {
         send(self.request(Method::DELETE, &format!("files/{id}")))?;

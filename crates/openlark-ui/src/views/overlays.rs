@@ -3395,7 +3395,7 @@ fn render_workspace_ai_dialog(
                                 .child(
                                     text(match locale {
                                         Locale::ZhCn => "你",
-                                        Locale::EnUs => "You",
+                                        _ => "You",
                                     })
                                     .size(11.5)
                                     .weight(700)
@@ -3711,7 +3711,7 @@ fn render_workspace_ai_dialog(
                                         .child(
                                             text(match locale {
                                                 Locale::ZhCn => "知识库 AI 问答",
-                                                Locale::EnUs => "Workspace AI Assistant",
+                                                _ => "Workspace AI Assistant",
                                             })
                                             .size(15.5)
                                             .weight(700)
@@ -3736,7 +3736,7 @@ fn render_workspace_ai_dialog(
                                 .child(
                                     text(match locale {
                                             Locale::ZhCn => format!("已索引 {indexed_count} 项内容 · {} 条记忆", view.snapshot.noema.active_memory_count()),
-                                            Locale::EnUs => format!("Indexed {indexed_count} items · {} memories", view.snapshot.noema.active_memory_count()),
+                                            _ => format!("Indexed {indexed_count} items · {} memories", view.snapshot.noema.active_memory_count()),
                                         })
                                         .size(11.5)
                                         .color(theme.kit.text_muted),

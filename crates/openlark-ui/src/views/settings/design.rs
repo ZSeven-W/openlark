@@ -17,6 +17,7 @@ pub(super) struct DesignDraft {
     pub(super) picking: bool,
     provider_scroll: f32,
     pub(super) reveal: bool,
+    pub(super) for_import: bool,
 }
 
 impl DesignDraft {
@@ -34,6 +35,7 @@ impl DesignDraft {
             picking: false,
             provider_scroll: 0.0,
             reveal: false,
+            for_import: false,
         }
     }
 
@@ -106,7 +108,7 @@ fn edit(entity: &Entity<OpenLarkAppView>, app: &mut App, change: impl FnOnce(&mu
             .admin_extras
             .settings
             .as_mut()
-            .and_then(|s| if s.page == SettingsPage::Knowledge {s.knowledge.as_mut()} else {s.design.as_mut()})
+            .and_then(|s| match s.page {SettingsPage::Knowledge=>s.knowledge.as_mut(),SettingsPage::Account=>s.migration.as_mut(),_=>s.design.as_mut()})
         {
             change(draft);
             cx.notify();
@@ -140,6 +142,7 @@ pub(super) fn key_field(
     win: &Window,
     cx: &Context<OpenLarkAppView>,
 ) -> Div {
+    let password = draft.for_import;
     let input = cx.read_entity(&draft.key);
     let handle = input.focus_handle().clone();
     let focused = win.is_focused(&handle);
@@ -196,7 +199,7 @@ pub(super) fn key_field(
         .key_context("TextInput")
         .cursor(CursorStyle::Text)
         .a11y_role(jian_ui::accesskit::Role::TextInput)
-        .a11y_label(t(locale, "op.harness_api_key"))
+        .a11y_label(if password {locale.text("管理员密码","Password")} else {t(locale, "op.harness_api_key")})
         .on_click(move |_, win, _| win.focus(&handle))
         .on_key_down(move |ev, _, app| {
             control.update(app, |field, c| {
@@ -236,7 +239,7 @@ pub(super) fn key_field(
                     .caret(focused.then_some(pos))
                     .color(theme.kit.text_primary)
                     .caret_color(theme.kit.accent)
-                    .placeholder(t(locale, "settings.key_hint"))
+                    .placeholder(if password {locale.text("请输入新密码","Password")} else {t(locale, "settings.key_hint")})
                     .placeholder_color(theme.kit.text_muted),
             ),
         )
@@ -270,7 +273,7 @@ fn choose(
             .admin_extras
             .settings
             .as_mut()
-            .and_then(|s| if s.page == SettingsPage::Knowledge {s.knowledge.as_mut()} else {s.design.as_mut()})
+            .and_then(|s| match s.page {SettingsPage::Knowledge=>s.knowledge.as_mut(),SettingsPage::Account=>s.migration.as_mut(),_=>s.design.as_mut()})
         {
             draft.choose(preset, kind, cx.app_mut());
             cx.notify();

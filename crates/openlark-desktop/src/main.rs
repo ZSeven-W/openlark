@@ -3,9 +3,11 @@
 
 mod cloud;
 mod cloud_api;
+mod language;
 mod login;
 mod protocol;
 mod screenshot;
+mod transfer;
 mod updater;
 
 use std::path::PathBuf;
@@ -286,6 +288,7 @@ fn main() {
         host: None,
         view: None,
         cloud: None,
+        language: Default::default(),
         updater: updater::Updater::default(),
         last_presenter_mode: false,
         last_caret_blink: true,
@@ -335,6 +338,7 @@ struct DesktopApp {
     host: Option<WgpuWindowHost>,
     view: Option<Entity<OpenLarkAppView>>,
     cloud: Option<cloud::Cloud>,
+    language: language::Preference,
     updater: updater::Updater,
     last_presenter_mode: bool,
     last_caret_blink: bool,
@@ -721,6 +725,11 @@ impl ApplicationHandler for DesktopApp {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(host) = self.host.as_mut() {
+            if self.language.poll(host, self.view.as_ref()) {
+                if let Some(w) = self.window.as_ref() {
+                    w.request_redraw()
+                }
+            }
             let manual = self.view.as_ref().is_some_and(|view| {
                 host.update_entity(view, |v, _| {
                     if v.web_action == Some("check-update") {

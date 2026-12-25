@@ -27,6 +27,13 @@ enum Outcome {
     Reload(Box<Loaded>),
     Discard(Box<Loaded>, Box<WorkspaceSnapshot>),
     Logout,
+    Transfer(String),
+    Reviewed(
+        std::path::PathBuf,
+        openlark_server::migration::Summary,
+        String,
+        String,
+    ),
     Done,
 }
 type Task = Result<Outcome>;
@@ -316,6 +323,34 @@ impl Cloud {
                             cx.notify()
                         })
                     }
+                    Ok(Outcome::Transfer(message)) => {
+                        status(host, v, "已同步");
+                        MessageDialog::new()
+                            .set_title("OpenLark")
+                            .set_description(message)
+                            .show();
+                    }
+                    Ok(Outcome::Reviewed(path, summary, email, password)) => {
+                        status(host, v, "已同步");
+                        let prompt=format!("已校验 {} 个工作区、{} 篇文档和 {} 个附件。\n为 {} 在所选目录下新建独立的自建服务数据目录？不会修改云端数据。",summary.spaces,summary.docs,summary.files,email);
+                        if confirm(&prompt) {
+                            if let Some(parent) = FileDialog::new()
+                                .set_title("选择存放自建数据的父目录")
+                                .pick_folder()
+                            {
+                                let dir = parent
+                                    .join(format!("OpenLark-{}", uuid::Uuid::new_v4().simple()));
+                                status(host, v, "导入中");
+                                self.run(move||{
+                                    let result=openlark_server::migration::import(&path,&dir,&email,&password,&summary);
+                                    Ok(Outcome::Transfer(match result{
+                                       Ok(())=>format!("导入完成。将整个目录复制到自建服务器，然后使用 openlark-server --data-dir 指向此目录。\n{}",dir.display()),
+                                       Err(_)=>"未能导入。请检查迁移包、可用空间和目标目录权限。".into(),
+                                    }))
+                                });
+                            }
+                        }
+                    }
                     Ok(Outcome::Done) => (),
                     Err(e) => {
                         self.closing = false;
@@ -363,6 +398,61 @@ impl Cloud {
         name: &str,
     ) {
         match name {
+            "backup" => {
+                if self.conflict || self.dirty(host, view) {
+                    host.update_entity(view, |v, cx| {
+                        v.push_toast("请先完成同步，再导出迁移包", ToastKind::Info, cx)
+                    });
+                    return;
+                }
+                let name = format!(
+                    "OpenLark-{}.tar",
+                    chrono::Local::now().format("%Y%m%d-%H%M%S")
+                );
+                if let Some(path) = FileDialog::new().set_file_name(name).save_file() {
+                    let snapshot = host.read_entity(view, |v| v.snapshot.clone());
+                    let rev = self.revision;
+                    status(host, view, "导出中");
+                    self.run(move || {
+                        session.backup(&path, &snapshot, rev)?;
+                        Ok(Outcome::Transfer(format!(
+                            "已导出工作区和云附件。迁移包未加密，请妥善保管。\n{}",
+                            path.display()
+                        )))
+                    })
+                }
+            }
+            "restore" => {
+                let Some((email, password)) =
+                    host.update_entity(view, |v, cx| v.take_import_credentials(cx))
+                else {
+                    return;
+                };
+                if !email.contains('@') || password.chars().count() < 12 {
+                    host.update_entity(view, |v, cx| {
+                        v.push_toast(
+                            "请填写管理员邮箱及至少 12 个字符的新密码",
+                            ToastKind::Error,
+                            cx,
+                        )
+                    });
+                    return;
+                }
+                if let Some(path) = FileDialog::new()
+                    .add_filter("OpenLark", &["tar"])
+                    .pick_file()
+                {
+                    status(host, view, "校验中");
+                    self.run(move || {
+                        Ok(match openlark_server::migration::inspect(&path) {
+                            Ok(report) => Outcome::Reviewed(path, report, email, password),
+                            Err(_) => {
+                                Outcome::Transfer("迁移包无效或校验失败，未导入任何内容。".into())
+                            }
+                        })
+                    })
+                }
+            }
             "account" => {
                 if let Err(e) = browser(&format!("{}/account", self.region.issuer())) {
                     error(host, view, e)

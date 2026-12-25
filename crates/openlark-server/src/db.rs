@@ -146,6 +146,16 @@ impl Db {
 
     /// Opens persistence from either a directory (`--data-dir`) or file (`--data-file`).
     pub fn open_path(path: &Path) -> Result<Self, String> {
+        Self::open_disk(path,true)
+    }
+
+    /// Migration uses a fresh private directory. Never insert demo users or passwords.
+    pub(crate) fn for_import(path:&Path)->Result<Self,String>{
+        if !path.is_dir() || path.join("openlark.db").exists() {return Err("expected a fresh import directory".into())}
+        Self::open_disk(path,false)
+    }
+
+    fn open_disk(path:&Path,initialize:bool)->Result<Self,String>{
         let is_dir_hint = path.is_dir()
             || path
                 .extension()
@@ -216,7 +226,7 @@ impl Db {
             .as_ref()
             .and_then(|p| fs::read_to_string(p).ok())
             .and_then(|s| serde_json::from_str::<WorkspaceSnapshot>(&s).ok());
-        db.seed_if_empty(legacy_snap)?;
+        if initialize {db.seed_if_empty(legacy_snap)?;}
         Ok(db)
     }
 
@@ -1269,6 +1279,7 @@ impl Db {
     /// Reconstructs a `WorkspaceSnapshot` from SQLite tables.
     pub fn load_snapshot(&self) -> Result<WorkspaceSnapshot, String> {
         let defaults = default_snapshot();
+        let imported = self.get_meta("import_collaborators")?;
         let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
 
         let user = guard
@@ -1320,7 +1331,7 @@ impl Db {
                 }
             }
         }
-        if org_members.is_empty() {
+        if org_members.is_empty() && imported.is_none() {
             org_members = defaults.org_members;
         }
 
@@ -1626,7 +1637,10 @@ impl Db {
         Ok(WorkspaceSnapshot {
             user,
             workspaces,
-            collaborators: defaults.collaborators,
+            collaborators: match imported {
+                Some(s) => serde_json::from_str(&s).map_err(|e| e.to_string())?,
+                None => defaults.collaborators,
+            },
             wiki_spaces,
             org_members,
             channels,

@@ -145,7 +145,7 @@ pub(super) fn render(
     cx: &Context<OpenLarkAppView>,
 ) -> Div {
     let locale = view.admin_extras.locale;
-    let en = locale == Locale::EnUs;
+
     let state = view.admin_extras.settings.as_ref().unwrap();
     let draft = state.knowledge.as_ref().unwrap();
     let enabled = view.knowledge_model.config.is_some();
@@ -173,9 +173,9 @@ pub(super) fn render(
             .when(compact, |d| d.w_full())
             .when(!compact, |d| d.flex_1().min_w(0.))
     };
-    let model = if en { "Model ID" } else { "模型名称" };
-    let key = if en { "API key" } else { "API 密钥" };
-    let endpoint = if en { "Base URL" } else { "模型地址" };
+    let model = locale.text("模型名称", "Model ID");
+    let key = locale.text("API 密钥", "API key");
+    let endpoint = locale.text("模型地址", "Model address");
     form = form
         .child(
             field().child(label(model)).child(
@@ -192,17 +192,8 @@ pub(super) fn render(
             win,
             cx,
         )));
-    let note = if en {
-        "Only your question and related excerpts go to this provider. The key stays in memory for this session."
-    } else {
-        "仅发送问题和相关文档片段。密钥仅限本次会话，不同步到云端。"
-    };
-    let state_name = match (en, enabled) {
-        (true, true) => "Enabled",
-        (true, false) => "Search only",
-        (false, true) => "模型已启用",
-        (false, false) => "仅检索",
-    };
+    let note=locale.text("仅发送问题和相关文档片段。密钥仅限本次会话，不同步到云端。","Only your question and relevant excerpts are sent. Your key stays in this session.");
+    let state_name=if enabled{locale.text("模型已启用","Model enabled")}else{locale.text("仅检索","Search only")};
     v_flex()
         .id("knowledge-settings")
         .w_full()
@@ -216,7 +207,7 @@ pub(super) fn render(
                         .w_full()
                         .items_center()
                         .justify_between()
-                        .child(label(if en { "API format" } else { "接口协议" }))
+                        .child(label(locale.text("接口协议", "API format")))
                         .child(
                             h_flex()
                                 .gap(5.)
@@ -292,17 +283,13 @@ pub(super) fn footer(
     locale: Locale,
     enabled: bool,
 ) -> Div {
-    let en = locale == Locale::EnUs;
+    let en = !matches!(locale,Locale::ZhCn|Locale::ZhTw);
     let e = entity.clone();
     row.child(action(
         "knowledge-disable",
         if !enabled {
             t(locale, "common.cancel")
-        } else if en {
-            "Search only"
-        } else {
-            "改用检索"
-        },
+        } else {locale.text("改用检索","Search only")},
         false,
         theme,
         move |win, app| {
@@ -318,7 +305,7 @@ pub(super) fn footer(
     ))
     .child(action(
         "knowledge-enable",
-        if en { "Enable" } else { "启用模型" },
+        locale.text("启用模型", "Enable model"),
         true,
         theme,
         move |win, app| {

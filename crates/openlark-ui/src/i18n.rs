@@ -1,109 +1,46 @@
-//! Bilingual Chinese (`zh-CN`) / English (`en-US`) internationalization catalog for OpenLark UI.
-
+//! Shared localized UI catalog, keyed by the English source phrase.
+mod locales;
+pub use locales::Locale;
 use openlark_core::model::NavModule;
-
-/// Active display locale for the OpenLark UI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Locale {
-    #[default]
-    ZhCn,
-    EnUs,
-}
-
-impl Locale {
-    /// Toggle between Simplified Chinese and English.
-    pub fn toggle(self) -> Self {
-        match self {
-            Self::ZhCn => Self::EnUs,
-            Self::EnUs => Self::ZhCn,
-        }
-    }
-
-    /// BCP-47 language tag.
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::ZhCn => "zh-CN",
-            Self::EnUs => "en-US",
-        }
-    }
-
-    /// Compact switcher badge showing current / alternate language.
-    pub fn switch_label(self) -> &'static str {
-        match self {
-            Self::ZhCn => "中 / EN",
-            Self::EnUs => "EN / 中",
-        }
-    }
-
-    /// Human-readable display name.
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Self::ZhCn => "简体中文",
-            Self::EnUs => "English",
-        }
-    }
-}
 
 /// Localized navigation label for `NavModule`.
 pub fn nav_label(locale: Locale, module: NavModule) -> &'static str {
-    match (locale, module) {
-        (Locale::ZhCn, NavModule::Home) => "主页",
-        (Locale::EnUs, NavModule::Home) => "Home",
-        (Locale::ZhCn, NavModule::Drive) => "云盘",
-        (Locale::EnUs, NavModule::Drive) => "Drive",
-        (Locale::ZhCn, NavModule::Wiki) => "知识库",
-        (Locale::EnUs, NavModule::Wiki) => "Wiki",
-        (Locale::ZhCn, NavModule::Ai) => "知识库 AI 问答",
-        (Locale::EnUs, NavModule::Ai) => "Workspace AI",
-        (Locale::ZhCn, NavModule::Recent) => "最近访问",
-        (Locale::EnUs, NavModule::Recent) => "Recent",
-        (Locale::ZhCn, NavModule::Favorites) => "收藏",
-        (Locale::EnUs, NavModule::Favorites) => "Starred",
-        (Locale::ZhCn, NavModule::Org) => "组织架构",
-        (Locale::EnUs, NavModule::Org) => "Organization",
-        (Locale::ZhCn, NavModule::Trash) => "回收站",
-        (Locale::EnUs, NavModule::Trash) => "Trash",
-        (Locale::ZhCn, NavModule::Doc) => "云文档",
-        (Locale::EnUs, NavModule::Doc) => "Docs",
-        (Locale::ZhCn, NavModule::Sheet) => "电子表格",
-        (Locale::EnUs, NavModule::Sheet) => "Sheets",
-        (Locale::ZhCn, NavModule::Base) => "多维表格",
-        (Locale::EnUs, NavModule::Base) => "Base",
-        (Locale::ZhCn, NavModule::Slides) => "幻灯片",
-        (Locale::EnUs, NavModule::Slides) => "Slides",
-        (Locale::ZhCn, NavModule::Whiteboard) => "画板",
-        (Locale::EnUs, NavModule::Whiteboard) => "Whiteboard",
-        (Locale::ZhCn, NavModule::Design) => "设计稿",
-        (Locale::EnUs, NavModule::Design) => "Design",
+    match module {
+        NavModule::Home => locale.text("主页", "Home"),
+        NavModule::Drive => locale.text("云盘", "Drive"),
+        NavModule::Wiki => locale.text("知识库", "Wiki"),
+        NavModule::Ai => locale.text("知识库 AI 问答", "Workspace AI"),
+        NavModule::Recent => locale.text("最近访问", "Recent"),
+        NavModule::Favorites => locale.text("收藏", "Starred"),
+        NavModule::Org => locale.text("组织架构", "Organization"),
+        NavModule::Trash => locale.text("回收站", "Trash"),
+        NavModule::Doc => locale.text("云文档", "Docs"),
+        NavModule::Sheet => locale.text("电子表格", "Sheets"),
+        NavModule::Base => locale.text("多维表格", "Base"),
+        NavModule::Slides => locale.text("幻灯片", "Slides"),
+        NavModule::Whiteboard => locale.text("画板", "Whiteboard"),
+        NavModule::Design => locale.text("设计稿", "Design"),
     }
 }
 
 /// Compact localized navigation label for mobile tab bars.
 pub fn nav_short_label(locale: Locale, module: NavModule) -> &'static str {
-    match (locale, module) {
-        (Locale::ZhCn, NavModule::Ai) => "AI 问答",
-        (Locale::EnUs, NavModule::Ai) => "AI",
+    match module {
+        NavModule::Ai => locale.text("AI 问答", "AI"),
         _ => nav_label(locale, module),
     }
 }
 
 /// Localized document kind label.
 pub fn doc_kind_label(locale: Locale, kind: &str) -> &'static str {
-    match (locale, kind) {
-        (Locale::ZhCn, "sheet") => "表格",
-        (Locale::EnUs, "sheet") => "Sheet",
-        (Locale::ZhCn, "base") => "多维表格",
-        (Locale::EnUs, "base") => "Base",
-        (Locale::ZhCn, "slides") => "幻灯片",
-        (Locale::EnUs, "slides") => "Slides",
-        (Locale::ZhCn, "board" | "whiteboard") => "画板",
-        (Locale::EnUs, "board" | "whiteboard") => "Board",
-        (Locale::ZhCn, "design" | "openpencil") => "设计稿",
-        (Locale::EnUs, "design" | "openpencil") => "Design",
-        (Locale::ZhCn, "folder") => "文件夹",
-        (Locale::EnUs, "folder") => "Folder",
-        (Locale::ZhCn, _) => "文档",
-        (Locale::EnUs, _) => "Doc",
+    match kind {
+        "sheet" => locale.text("表格", "Sheet"),
+        "base" => locale.text("多维表格", "Base"),
+        "slides" => locale.text("幻灯片", "Slides"),
+        "board" | "whiteboard" => locale.text("画板", "Board"),
+        "design" | "openpencil" => locale.text("设计稿", "Design"),
+        "folder" => locale.text("文件夹", "Folder"),
+        _ => locale.text("文档", "Doc"),
     }
 }
 
@@ -590,10 +527,7 @@ const CATALOG: &[TranslationEntry] = &[
 pub fn t(locale: Locale, key: &'static str) -> &'static str {
     for entry in CATALOG {
         if entry.key == key {
-            return match locale {
-                Locale::ZhCn => entry.zh_cn,
-                Locale::EnUs => entry.en_us,
-            };
+            return locale.text(entry.zh_cn, entry.en_us);
         }
     }
     key
@@ -601,10 +535,7 @@ pub fn t(locale: Locale, key: &'static str) -> &'static str {
 
 /// Look up a localized UI string by dynamic key.
 pub fn t_dyn(locale: Locale, key: &str) -> Option<&'static str> {
-    CATALOG.iter().find(|e| e.key == key).map(|e| match locale {
-        Locale::ZhCn => e.zh_cn,
-        Locale::EnUs => e.en_us,
-    })
+    CATALOG.iter().find(|e| e.key == key).map(|e| locale.text(e.zh_cn, e.en_us))
 }
 
 /// Returns all registered translation keys (useful for parity/completeness tests).

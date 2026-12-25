@@ -1,3 +1,4 @@
+import { exportArchive } from "./migration.js";
 import { issuer, sso } from "./session.js";
 // Web-only persistence. The native collaboration client remains an independent mode.
 const $ = (id) => document.getElementById("openlark-" + id);
@@ -274,6 +275,27 @@ export function bindCloud(cloud, profile) {
   $("save-btn").onclick = () => {
     full = false;
     save();
+  };
+  const migrate = $("migration-btn");
+  migrate.onclick = async () => {
+    if (!host || busy || blocked || changed()) {
+      alert("请等待同步完成并处理保存冲突后再导出。");
+      return;
+    }
+    if (!confirm("导出工作区和全部云附件？迁移包未加密，请妥善保管。自建服务器可使用 openlark-server --import-cloud 导入。")) return;
+    const rev = revision;
+    migrate.disabled = true;
+    try {
+      await exportArchive(api, saved, rev,
+        () => !leaving && !blocked && !changed() && rev === revision,
+        download, (n, count) => show(`正在导出 ${n}/${count}`, false));
+      show("迁移包已导出", true);
+    } catch (err) {
+      if (err.name !== "AbortError") alert("导出未完成。请检查网络与空间，并确认工作区和附件没有变动。");
+      if (!blocked && !changed()) show("已连接云空间", true);
+    } finally {
+      migrate.disabled = false;
+    }
   };
   let leaving = false;
   const leave = async (reason) => {

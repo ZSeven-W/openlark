@@ -3579,6 +3579,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tar",
+ "tempfile",
  "tokio",
  "tokio-tungstenite",
  "tower-http",

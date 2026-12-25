@@ -12,9 +12,15 @@ async fn main() {
         Ok("1" | "true" | "TRUE" | "yes")
     );
 
+    let mut import = None;
+    let mut owner = None;
+    let mut inspect = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--import-cloud" => import=Some(PathBuf::from(args.next().unwrap_or_default())),
+            "--owner-email" => owner=args.next(),
+            "--dry-run" => inspect=true,
             "--addr" => {
                 if let Some(v) = args.next() {
                     addr = v;
@@ -37,6 +43,12 @@ async fn main() {
         }
     }
 
+    if let Some(archive)=import {
+        if let Err(error)=openlark_server::migration::command(&archive,data_dir.as_deref(),owner.as_deref(),inspect){
+            eprintln!("Cloud import failed: {error}");std::process::exit(1);
+        }
+        return;
+    }
     let persistence = data_dir.or(data_file);
     let state = AppState::new_with_persistence(persistence, demo_mode);
     openlark_server::spawn_background_jobs(state.clone());

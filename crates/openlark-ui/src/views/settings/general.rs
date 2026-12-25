@@ -130,48 +130,9 @@ pub(super) fn render(
                 ),
         );
     }
-    let mut languages = h_flex().w_full().gap(6.0).items_center();
-    for lang in [Locale::ZhCn, Locale::EnUs] {
-        let e = entity.clone();
-        let active = lang == locale;
-        languages = languages.child(
-            h_flex()
-                .id(if lang == Locale::ZhCn {
-                    "settings-zh"
-                } else {
-                    "settings-en"
-                })
-                .h(34.0)
-                .px(14.0)
-                .items_center()
-                .gap(6.0)
-                .rounded(6.0)
-                .cursor_pointer()
-                .bg(if active {
-                    theme.active_bg
-                } else {
-                    theme.sidebar_bg
-                })
-                .when(!active, |d| d.hover(|s| s.bg(theme.hover_bg)))
-                .on_click(move |_, _, app| {
-                    e.update(app, |v, cx| {
-                        v.admin_extras.locale = lang;
-                        cx.notify();
-                    })
-                })
-                .child(
-                    text(lang.display_name())
-                        .size(13.0)
-                        .weight(500)
-                        .color(if active {
-                            theme.kit.accent
-                        } else {
-                            theme.kit.text_primary
-                        }),
-                )
-                .when(active, |d| d.child(icons::check(14.0, theme.kit.accent))),
-        );
-    }
+    let languages = super::languages::picker(view, theme, entity.clone(), width);
+    #[cfg(not(target_arch = "wasm32"))]
+    let version = super::languages::version(view,theme,entity.clone());
     let toggle = h_flex()
         .id("settings-contrast")
         .w(36.0)
@@ -200,7 +161,7 @@ pub(super) fn render(
             })
         })
         .child(div().w(15.0).h(15.0).rounded(8.0).bg(Color::WHITE));
-    v_flex()
+    let content = v_flex()
         .id("settings-general")
         .w_full()
         .gap(16.0)
@@ -227,14 +188,11 @@ pub(super) fn render(
                 )
                 .child(toggle),
         )
-        .child(div().w_full().h(1.0).my(5.0).bg(theme.kit.border))
-        .child(
-            text(t(locale, "settings.language"))
-                .size(14.0)
-                .weight(600)
-                .color(theme.kit.text_primary),
-        )
-        .child(languages)
+        .child(div().w_full().h(1.0).bg(theme.kit.border))
+        .child(languages);
+    #[cfg(not(target_arch = "wasm32"))]
+    let content=content.child(div().w_full().h(1.0).bg(theme.kit.border)).child(version);
+    content
 }
 
 pub(super) fn connection(

@@ -20,9 +20,9 @@ pub fn render_home_view(
 ) -> Div {
     let locale = view.admin_extras.locale;
     let page_title = match view.active_module {
-        NavModule::Recent => "最近访问",
-        NavModule::Favorites => "收藏",
-        _ => "主页",
+        NavModule::Recent => locale.text("最近访问","Recent"),
+        NavModule::Favorites => locale.text("收藏","Starred"),
+        _ => locale.text("主页","Home"),
     };
     let is_subpage = matches!(view.active_module, NavModule::Recent | NavModule::Favorites);
     let compact = profile.mode == LayoutMode::Compact;
@@ -139,7 +139,7 @@ pub fn render_home_view(
                                 });
                             })
                             .child(icons::add(13.0, Color::WHITE))
-                            .child(text("新建").size(13.0).weight(500).color(Color::WHITE))
+                            .child(text(locale.text("新建","New")).size(13.0).weight(500).color(Color::WHITE))
                             .child(icons::chevron_down(12.0, Color::WHITE)),
                     )
                 }),
@@ -177,8 +177,8 @@ pub fn render_home_view(
                 "qa-create",
                 icons::new_doc_glyph(22.0),
                 theme.active_bg,
-                "新建",
-                "新建文档、表格或画板",
+                locale.text("新建","New"),
+                locale.text("新建文档、表格或画板","New document"),
                 true,
                 view.home_new_menu_open,
                 compact,
@@ -194,8 +194,8 @@ pub fn render_home_view(
                 "qa-sync",
                 icons::upload_glyph(22.0),
                 theme.status_rev_bg,
-                if view.web_storage { "云空间附件" } else { "上传与导入" },
-                if view.web_storage { "上传、下载和管理文件" } else { "同步 Rust 后端或导入文档" },
+                if view.web_storage { locale.text("云空间附件","Cloud attachments") } else { locale.text("上传与导入","Import and upload") },
+                if view.web_storage { locale.text("上传、下载和管理文件","Upload and download files") } else { "同步 Rust 后端或导入文档" },
                 false,
                 false,
                 compact,
@@ -216,7 +216,7 @@ pub fn render_home_view(
                 "qa-tpl",
                 icons::template_glyph(22.0),
                 theme.status_done_bg,
-                "模板库",
+                locale.text("模板库","Template library"),
                 "选择结构化模板快速开始",
                 false,
                 false,
@@ -289,7 +289,7 @@ pub fn render_home_view(
                     icons::chevron_down(13.0, theme.kit.text_muted)
                 })
                 .child(
-                    text("置顶文档")
+                    text(locale.text("置顶文档","Pinned"))
                         .size(13.0)
                         .weight(600)
                         .color(theme.kit.text_secondary),
@@ -396,11 +396,11 @@ pub fn render_home_view(
     let e_view_grid = entity.clone();
 
     let tab_defs = [
-        (HomeTab::Recent, "最近访问"),
+        (HomeTab::Recent, locale.text("最近访问","Recent")),
         (HomeTab::Updated, "最近更新"),
         (HomeTab::Mine, "我创建的"),
         (HomeTab::Shared, "与我共享"),
-        (HomeTab::Favorites, "收藏"),
+        (HomeTab::Favorites, locale.text("收藏","Starred")),
     ];
 
     let mut tabs_row = h_flex().gap(20.0).items_center().flex_wrap();
@@ -410,7 +410,7 @@ pub fn render_home_view(
                 text(if view.active_module == NavModule::Favorites {
                     "收藏的文档"
                 } else {
-                    "最近访问"
+                    locale.text("最近访问","Recent")
                 })
                 .size(14.5)
                 .weight(600)
@@ -664,7 +664,7 @@ pub fn render_home_view(
                         .color(theme.kit.text_primary),
                 )
                 .child(
-                    Button::new("batch-fav", "收藏")
+                    Button::new("batch-fav", locale.text("收藏","Starred"))
                         .secondary()
                         .size(ButtonSize::Sm)
                         .theme(theme.kit)
@@ -1031,7 +1031,7 @@ pub fn render_home_view(
             .overflow_hidden();
 
         let time_col_label = if active_tab == HomeTab::Recent {
-            "最近访问"
+            locale.text("最近访问","Recent")
         } else {
             "最近更新"
         };
@@ -1120,7 +1120,7 @@ pub fn render_home_view(
                         })
                         .child(
                             div().w(action_col_w).flex_shrink_0().child(
-                                text("操作")
+                                text(locale.text("操作","Actions"))
                                     .size(12.0)
                                     .weight(500)
                                     .color(theme.kit.text_muted),
@@ -1266,7 +1266,7 @@ pub fn render_home_view(
                                             });
                                         },
                                     )
-                                    .a11y_label("收藏"),
+                                    .a11y_label(locale.text("收藏","Starred")),
                                 )
                                 .when(!compact, |d| {
                                     d.child(

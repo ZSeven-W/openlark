@@ -549,7 +549,7 @@ impl SurveyState {
                 if missing {
                     let msg = match locale {
                         Locale::ZhCn => format!("请先完成必填题：{title}"),
-                        Locale::EnUs => format!("Required question missing: {title}"),
+                        _ => format!("Required question missing: {title}"),
                     };
                     self.validation_error = Some(msg.clone());
                     return Err(msg);
@@ -572,7 +572,7 @@ impl SurveyState {
             respondent: respondent.into(),
             submitted_at: match locale {
                 Locale::ZhCn => "刚刚".to_string(),
-                Locale::EnUs => "Just now".to_string(),
+                _ => "Just now".to_string(),
             },
             answers: filtered_answers,
         });
@@ -580,7 +580,7 @@ impl SurveyState {
         self.validation_error = None;
         self.last_submit_notice = Some(match locale {
             Locale::ZhCn => format!("答卷 #{next_id} 已成功提交！总回收 {} 份。", self.responses.len()),
-            Locale::EnUs => format!(
+            _ => format!(
                 "Response #{next_id} submitted! Total {} responses.",
                 self.responses.len()
             ),
@@ -963,7 +963,7 @@ fn render_builder_body(
                     "条件逻辑：当题目 #{} 回答为「{}」时显示此题",
                     cond.depends_on_question_id, cond.expected_value
                 ),
-                Locale::EnUs => format!(
+                _ => format!(
                     "Condition: Show when Q#{} equals \"{}\"",
                     cond.depends_on_question_id, cond.expected_value
                 ),
@@ -995,7 +995,7 @@ fn render_builder_body(
                         e_add_opt.update(app, |this, tcx| {
                             let label = match this.admin_extras.locale {
                                 Locale::ZhCn => format!("选项 {next_opt_n}"),
-                                Locale::EnUs => format!("Option {next_opt_n}"),
+                                _ => format!("Option {next_opt_n}"),
                             };
                             this.admin_extras.survey.add_option(qid, label);
                             tcx.notify();
@@ -1269,7 +1269,7 @@ fn render_public_fill_body(
                 let sample_reply = if q.kind == SurveyQuestionType::LongText {
                     match locale {
                         Locale::ZhCn => "建议增强多维表格离线同步与批量导入导出速度",
-                        Locale::EnUs => "Please add offline Base sync and faster batch export",
+                        _ => "Please add offline Base sync and faster batch export",
                     }
                 } else {
                     "team@openlark.dev"
@@ -1290,7 +1290,7 @@ fn render_public_fill_body(
                             text(if existing.is_empty() {
                                 match locale {
                                     Locale::ZhCn => "点击右侧快捷填入或通过表单接口填写…".to_string(),
-                                    Locale::EnUs => "Click quick-fill or enter response text…".to_string(),
+                                    _ => "Click quick-fill or enter response text…".to_string(),
                                 }
                             } else {
                                 existing
@@ -1303,7 +1303,7 @@ fn render_public_fill_body(
                                 ("survey-fill-text-quick", qid as usize),
                                 match locale {
                                     Locale::ZhCn => "填入示例",
-                                    Locale::EnUs => "Fill Sample",
+                                    _ => "Fill Sample",
                                 },
                             )
                             .secondary()
@@ -1360,7 +1360,7 @@ fn render_analytics_body(
                 "survey-kpi-total",
                 match locale {
                     Locale::ZhCn => "总回收答卷",
-                    Locale::EnUs => "Total Responses",
+                    _ => "Total Responses",
                 },
                 format!("{}", survey.responses.len()),
                 theme,
@@ -1369,7 +1369,7 @@ fn render_analytics_body(
                 "survey-kpi-qs",
                 match locale {
                     Locale::ZhCn => "问卷题目数",
-                    Locale::EnUs => "Questions",
+                    _ => "Questions",
                 },
                 format!("{}", survey.questions.len()),
                 theme,
@@ -1378,7 +1378,7 @@ fn render_analytics_body(
                 "survey-kpi-branch",
                 match locale {
                     Locale::ZhCn => "条件分支规则",
-                    Locale::EnUs => "Branch Rules",
+                    _ => "Branch Rules",
                 },
                 format!(
                     "{}",
