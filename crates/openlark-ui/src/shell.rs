@@ -1149,21 +1149,18 @@ fn render_openlark_sidebar_inner(
                         .on_click(move |_, _, app| {
                             e_acc.update(app, |v, cx| {
                                 if v.web_storage {
-                                    v.web_action = Some("profile");
+                                    if cfg!(target_arch = "wasm32") {
+                                        v.web_action = Some("profile");
+                                    } else {
+                                        v.open_settings(SettingsPage::Account, cx);
+                                    }
                                 } else {
                                     v.account_menu_open = !v.account_menu_open;
                                 }
                                 cx.notify();
                             });
                         })
-                        .child(views::editor_header::avatar(
-                            "sb-user-av",
-                            &view.snapshot.user.initials,
-                            &view.snapshot.user.name,
-                            theme.kit.accent,
-                            22.0,
-                            theme,
-                        ))
+                        .child(views::settings::account_avatar("sb-user-av", view, 22.0, theme))
                         .child(
                             text(view.snapshot.user.name.clone())
                                 .size(12.5)
@@ -1202,14 +1199,15 @@ fn render_openlark_sidebar_inner(
                             },
                         ))
                         .child(
-                            text(t(
-                                locale,
-                                if view.server_connected || view.web_storage {
+                            text(if view.web_storage && !cfg!(target_arch = "wasm32") {
+                                view.live_sync_status.clone()
+                            } else {
+                                t(locale, if view.server_connected || view.web_storage {
                                     "common.connected"
                                 } else {
                                     "common.local_mode"
-                                },
-                            ))
+                                }).to_string()
+                            })
                             .size(10.5)
                             .weight(500)
                             .color(if view.server_connected || view.web_storage {

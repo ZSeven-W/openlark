@@ -1,18 +1,27 @@
 // Release builds are started from Explorer: don't open a console next to the window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod cloud;
+mod cloud_api;
+mod login;
+mod screenshot;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, Ime, MouseButton as WinitMouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{
+    ElementState, Ime, MouseButton as WinitMouseButton, MouseScrollDelta, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
 #[cfg(target_os = "macos")]
 use winit::platform::macos::WindowAttributesExtMacOS;
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-use winit::window::{CursorIcon, Fullscreen, Icon, Window as WinitWindow, WindowAttributes, WindowId};
+use winit::window::{
+    CursorIcon, Fullscreen, Icon, Window as WinitWindow, WindowAttributes, WindowId,
+};
 
 use jian_gpu::{GpuConfig, PhysicalSize};
 use jian_kit::ThemeMode;
@@ -23,6 +32,7 @@ use openlark_ui::{app_view::WikiTab, OpenLarkAppView};
 
 struct CliArgs {
     server: Option<String>,
+    login_screen: bool,
     embedded_server: bool,
     data_dir: Option<PathBuf>,
     viewport: Option<(u32, u32)>,
@@ -53,6 +63,7 @@ struct CliArgs {
 fn parse_args() -> CliArgs {
     let mut out = CliArgs {
         server: None,
+        login_screen: false,
         embedded_server: false,
         data_dir: None,
         viewport: None,
@@ -78,6 +89,7 @@ fn parse_args() -> CliArgs {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--login-screen" => out.login_screen = true,
             "--server" => {
                 out.server = args.next();
             }
@@ -232,19 +244,6 @@ fn spawn_embedded_server(data_file: Option<PathBuf>) -> String {
     rx.recv().expect("embedded server address")
 }
 
-fn write_rgba8_png(path: &PathBuf, width: u32, height: u32, rgba: &[u8]) {
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let file = std::fs::File::create(path).expect("create screenshot file");
-    let w = std::io::BufWriter::new(file);
-    let mut encoder = png::Encoder::new(w, width, height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().expect("write png header");
-    writer.write_image_data(rgba).expect("write png data");
-}
-
 fn main() {
     let mut cli = parse_args();
     if cli.embedded_server && cli.server.is_none() {
@@ -255,133 +254,7 @@ fn main() {
     }
 
     if let Some(out_path) = &cli.screenshot {
-        let (logical_w, logical_h) = cli.viewport.unwrap_or((1280, 800));
-        let scale = cli.scale.max(0.5);
-        let phys_w = ((logical_w as f32) * scale).round().max(1.0) as u32;
-        let phys_h = ((logical_h as f32) * scale).round().max(1.0) as u32;
-        let mut host =
-            WgpuWindowHost::new_offscreen(phys_w, phys_h, scale).expect("init offscreen wgpu host");
-        host.set_clear_color(Color::WHITE);
-        host.bind_keys(OpenLarkAppView::default_keybindings());
-        let view = OpenLarkAppView::spawn(host.app_mut(), cli.server.clone());
-        host.update_entity(&view, |v, vcx| {
-            v.titlebar_inset = if cli.immersive { 34.0 } else { 0.0 };
-            v.switch_module(cli.module);
-            if let Some(did) = cli.doc_id {
-                v.open_doc(did, vcx);
-                v.switch_module(cli.module);
-            }
-            if let Some(tab) = cli.wiki_tab {
-                v.wiki_tab = tab;
-            }
-            if let Some(sid) = cli.wiki_space {
-                v.active_wiki_space_id = Some(sid);
-            }
-            v.theme_mode = cli.theme;
-            v.share_drawer_open = cli.share_open;
-            if cli.doc_cover {
-                v.doc_cover_idx = Some(0);
-            }
-            if let Some(arg) = cli.op_block.as_deref() {
-                use openlark_core::openpencil::OpTemplateKind as K;
-                // `<template>[:<node-id>[:code|lint]]`
-                let mut parts = arg.split(':');
-                let kind = parts.next().unwrap_or_default();
-                let select = parts.next().filter(|s| !s.is_empty());
-                let mode = parts.next();
-                let template = match kind {
-                    "card" => Some(K::UiCard),
-                    "mobile" => Some(K::MobileScreen),
-                    "hero" => Some(K::LandingHero),
-                    "arch" => Some(K::ArchitectureDiagram),
-                    "kit" => Some(K::ComponentKit),
-                    _ => None,
-                };
-                v.active_block_id = v.doc_blocks.get(1).map(|b| b.id);
-                let bid = v.insert_openpencil_block(template, false, vcx);
-                if let Some(node) = select {
-                    v.openpencil_block_select_node(bid, Some(node.to_owned()), vcx);
-                }
-                let st = v.openpencil.embed_blocks.entry(bid).or_default();
-                st.view_mode = match mode {
-                    Some("code") => openlark_ui::views::openpencil_embed::OpenPencilEmbedViewMode::Code,
-                    Some("lint") => openlark_ui::views::openpencil_embed::OpenPencilEmbedViewMode::Lint,
-                    _ => st.view_mode,
-                };
-            }
-            if cli.doc_slash {
-                if let Some(first) = v.doc_blocks.get(1).or_else(|| v.doc_blocks.first()) {
-                    let bid = first.id;
-                    v.active_block_id = Some(bid);
-                    v.slash_menu_block_id = Some(bid);
-                }
-            }
-            if let Some(path) = &cli.graph_file {
-                let raw = std::fs::read_to_string(path)
-                    .unwrap_or_else(|e| panic!("failed to read --graph-file {}: {e}", path.display()));
-                let graph = openlark_core::llm_wiki::CodeKnowledgeGraph::from_json(&raw)
-                    .unwrap_or_else(|e| panic!("failed to parse --graph-file {}: {e}", path.display()));
-                v.knowledge_graph.load_code_graph(graph);
-                v.active_module = NavModule::Wiki;
-                v.wiki_tab = WikiTab::Graph;
-            }
-            if cli.graph_node.is_some() {
-                v.knowledge_graph.select(cli.graph_node.clone());
-            }
-            if let Some(op_path) = &cli.op_file {
-                let raw = std::fs::read_to_string(op_path)
-                    .unwrap_or_else(|e| panic!("failed to read --op-file {}: {e}", op_path.display()));
-                let doc = openlark_core::openpencil::OpDocument::from_op_json(&raw)
-                    .unwrap_or_else(|e| panic!("failed to parse --op-file {}: {e}", op_path.display()));
-                v.openpencil.doc = doc;
-                v.openpencil.active_page_idx = 0;
-                v.openpencil.selected_node_id = None;
-                v.openpencil.collapsed_layers.clear();
-                if let Some(page) = v.openpencil.doc.pages.first() {
-                    if page.children.len() > 2 {
-                        for top in &page.children {
-                            if top.name.as_deref() == Some("App · Doc") {
-                                for child in &top.children {
-                                    v.openpencil.collapsed_layers.insert((0, child.id.clone()));
-                                }
-                            } else {
-                                v.openpencil.collapsed_layers.insert((0, top.id.clone()));
-                            }
-                        }
-                    }
-                }
-                v.openpencil.loaded_file_name = op_path
-                    .file_name()
-                    .map(|s| s.to_string_lossy().to_string());
-                if cli.op_prompt.is_none() {
-                    v.openpencil.assistant_open = Some(false);
-                }
-                v.studio_fit_canvas();
-            }
-            if let Some(prompt) = cli.op_prompt.as_deref() {
-                v.openpencil.assistant_open = Some(true);
-                let inp = v.openpencil.harness_prompt_input.clone();
-                vcx.update_entity(&inp, |st, icx| {
-                    st.set_value(prompt);
-                    icx.notify();
-                });
-                if cli.op_prompt_run {
-                    v.studio_generate_with_builtin_harness(prompt, vcx);
-                }
-            }
-            if let Some(question) = cli.ai_ask.as_deref() {
-                v.snapshot.ai_turns.clear();
-                v.ask_ai(question, vcx);
-            }
-            vcx.notify();
-        });
-        host.mount_root_view(&view);
-        let (_report, rgba8) = host.render_offscreen_rgba8().expect("offscreen render");
-        write_rgba8_png(out_path, phys_w, phys_h, &rgba8);
-        println!(
-            "Saved screenshot ({phys_w}x{phys_h} @ {scale}x) -> {}",
-            out_path.display()
-        );
+        screenshot::render(&cli, out_path);
         return;
     }
 
@@ -395,6 +268,7 @@ fn main() {
         window: None,
         host: None,
         view: None,
+        cloud: None,
         last_presenter_mode: false,
         last_caret_blink: true,
         last_cursor: CursorStyle::Default,
@@ -403,7 +277,9 @@ fn main() {
         cursor: Point2D::ZERO,
         modifiers: Modifiers::empty(),
     };
-    event_loop.run_app(&mut app).expect("run desktop event loop");
+    event_loop
+        .run_app(&mut app)
+        .expect("run desktop event loop");
 }
 
 fn auto_window_logical_size(event_loop: &ActiveEventLoop) -> (f64, f64) {
@@ -440,6 +316,7 @@ struct DesktopApp {
     window: Option<Arc<WinitWindow>>,
     host: Option<WgpuWindowHost>,
     view: Option<Entity<OpenLarkAppView>>,
+    cloud: Option<cloud::Cloud>,
     last_presenter_mode: bool,
     last_caret_blink: bool,
     last_cursor: CursorStyle,
@@ -569,26 +446,33 @@ impl ApplicationHandler for DesktopApp {
             label: "openlark-desktop".to_string(),
             ..GpuConfig::default()
         };
-        let mut host = WgpuWindowHost::new_native(cfg, phys.width.max(1), phys.height.max(1), scale)
-            .expect("init native wgpu host");
+        let mut host =
+            WgpuWindowHost::new_native(cfg, phys.width.max(1), phys.height.max(1), scale)
+                .expect("init native wgpu host");
         host.set_clear_color(Color::WHITE);
         host.bind_keys(OpenLarkAppView::default_keybindings());
 
-        let view = OpenLarkAppView::spawn(host.app_mut(), self.cli.server.clone());
-        let wake_proxy = self.wake_proxy.clone();
-        let titlebar_inset = if cfg!(target_os = "macos") { 34.0 } else { 0.0 };
-        host.update_entity(&view, |v, vcx| {
-            v.titlebar_inset = titlebar_inset;
-            v.switch_module(self.cli.module);
-            v.theme_mode = self.cli.theme;
-            v.share_drawer_open = self.cli.share_open;
-            v.set_sync_wake_callback(Some(Arc::new(move || {
-                let _ = wake_proxy.send_event(());
-            })));
-            v.poll_remote_sync(vcx);
-            vcx.notify();
-        });
-        host.mount_root_view(&view);
+        if let Some(region) = cloud_api::Region::hosted(self.cli.server.as_deref()) {
+            self.cloud = Some(cloud::Cloud::start(&mut host, region));
+        } else {
+            let view = OpenLarkAppView::spawn(host.app_mut(), self.cli.server.clone());
+            let wake_proxy = self.wake_proxy.clone();
+            let titlebar_inset = if cfg!(target_os = "macos") { 34.0 } else { 0.0 };
+            host.update_entity(&view, |v, vcx| {
+                v.titlebar_inset = titlebar_inset;
+                v.switch_module(self.cli.module);
+                v.theme_mode = self.cli.theme;
+                v.share_drawer_open = self.cli.share_open;
+                v.set_sync_wake_callback(Some(Arc::new(move || {
+                    let _ = wake_proxy.send_event(());
+                })));
+                v.poll_remote_sync(vcx);
+                vcx.notify();
+            });
+            host.mount_root_view(&view);
+
+            self.view = Some(view);
+        }
 
         let wh = win.window_handle().expect("window handle").as_raw();
         let dh = win.display_handle().expect("display handle").as_raw();
@@ -603,7 +487,6 @@ impl ApplicationHandler for DesktopApp {
         }
         self.window = Some(win);
         self.host = Some(host);
-        self.view = Some(view);
         self.schedule_redraw();
         self.sync_presenter_fullscreen();
     }
@@ -618,6 +501,14 @@ impl ApplicationHandler for DesktopApp {
             };
             match event {
                 WindowEvent::CloseRequested => {
+                    if self
+                        .cloud
+                        .as_mut()
+                        .is_some_and(|cloud| !cloud.can_close(host, self.view.as_ref()))
+                    {
+                        win.request_redraw();
+                        return;
+                    }
                     host.detach_surface();
                     event_loop.exit();
                     return;
@@ -660,7 +551,8 @@ impl ApplicationHandler for DesktopApp {
                 }
                 WindowEvent::CursorMoved { position, .. } => {
                     let scale = win.scale_factor() as f32;
-                    self.cursor = Point2D::new(position.x as f32 / scale, position.y as f32 / scale);
+                    self.cursor =
+                        Point2D::new(position.x as f32 / scale, position.y as f32 / scale);
                     host.mouse_move(self.cursor, self.modifiers);
                     want_redraw = true;
                 }
@@ -714,38 +606,39 @@ impl ApplicationHandler for DesktopApp {
                     want_redraw = true;
                 }
                 WindowEvent::KeyboardInput { event, .. }
-                    if event.state == ElementState::Pressed => {
-                        let key_name = match &event.logical_key {
-                            Key::Named(NamedKey::Enter) => Some("enter".to_string()),
-                            Key::Named(NamedKey::Backspace) => Some("backspace".to_string()),
-                            Key::Named(NamedKey::Delete) => Some("delete".to_string()),
-                            Key::Named(NamedKey::Escape) => Some("escape".to_string()),
-                            Key::Named(NamedKey::Tab) => Some("tab".to_string()),
-                            Key::Named(NamedKey::Space) => Some(" ".to_string()),
-                            Key::Named(NamedKey::Home) => Some("home".to_string()),
-                            Key::Named(NamedKey::End) => Some("end".to_string()),
-                            Key::Named(NamedKey::ArrowLeft) => Some("arrowleft".to_string()),
-                            Key::Named(NamedKey::ArrowRight) => Some("arrowright".to_string()),
-                            Key::Named(NamedKey::ArrowUp) => Some("arrowup".to_string()),
-                            Key::Named(NamedKey::ArrowDown) => Some("arrowdown".to_string()),
-                            Key::Character(s) => Some(s.to_string()),
-                            _ => None,
-                        };
-                        if let Some(k) = key_name {
-                            host.key_down(&k, self.modifiers, event.repeat);
-                            want_redraw = true;
-                        } else if !self
-                            .modifiers
-                            .intersects(Modifiers::CONTROL | Modifiers::META | Modifiers::ALT)
-                        {
-                            if let Some(txt) = &event.text {
-                                for ch in txt.chars() {
-                                    host.key_down(&ch.to_string(), Modifiers::empty(), event.repeat);
-                                }
-                                want_redraw = true;
+                    if event.state == ElementState::Pressed =>
+                {
+                    let key_name = match &event.logical_key {
+                        Key::Named(NamedKey::Enter) => Some("enter".to_string()),
+                        Key::Named(NamedKey::Backspace) => Some("backspace".to_string()),
+                        Key::Named(NamedKey::Delete) => Some("delete".to_string()),
+                        Key::Named(NamedKey::Escape) => Some("escape".to_string()),
+                        Key::Named(NamedKey::Tab) => Some("tab".to_string()),
+                        Key::Named(NamedKey::Space) => Some(" ".to_string()),
+                        Key::Named(NamedKey::Home) => Some("home".to_string()),
+                        Key::Named(NamedKey::End) => Some("end".to_string()),
+                        Key::Named(NamedKey::ArrowLeft) => Some("arrowleft".to_string()),
+                        Key::Named(NamedKey::ArrowRight) => Some("arrowright".to_string()),
+                        Key::Named(NamedKey::ArrowUp) => Some("arrowup".to_string()),
+                        Key::Named(NamedKey::ArrowDown) => Some("arrowdown".to_string()),
+                        Key::Character(s) => Some(s.to_string()),
+                        _ => None,
+                    };
+                    if let Some(k) = key_name {
+                        host.key_down(&k, self.modifiers, event.repeat);
+                        want_redraw = true;
+                    } else if !self
+                        .modifiers
+                        .intersects(Modifiers::CONTROL | Modifiers::META | Modifiers::ALT)
+                    {
+                        if let Some(txt) = &event.text {
+                            for ch in txt.chars() {
+                                host.key_down(&ch.to_string(), Modifiers::empty(), event.repeat);
                             }
+                            want_redraw = true;
                         }
                     }
+                }
                 WindowEvent::RedrawRequested => {
                     clear_pending = true;
                     if let Some(view) = self.view.as_ref() {
@@ -784,6 +677,17 @@ impl ApplicationHandler for DesktopApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let (Some(cloud), Some(host)) = (self.cloud.as_mut(), self.host.as_mut()) {
+            let (redraw, quit) = cloud.poll(host, &mut self.view);
+            if quit {
+                host.detach_surface();
+                event_loop.exit();
+                return;
+            }
+            if redraw {
+                self.schedule_redraw();
+            }
+        }
         let mut sync_changed = false;
         if let (Some(host), Some(view)) = (self.host.as_mut(), self.view.as_ref()) {
             host.update_entity(view, |v, vcx| {

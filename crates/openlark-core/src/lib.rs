@@ -10,6 +10,7 @@ pub mod formula;
 pub mod grid_write;
 pub mod graph_layout;
 mod graph_svg;
+pub mod hosted;
 pub mod llm_wiki;
 mod llm_wiki_reverse;
 pub mod model;

@@ -1,0 +1,522 @@
+//! A single in-flight operation keeps revisions ordered. Neither login nor cloud
+//! I/O runs on the UI thread. No session ever falls back to the sample workspace.
+use crate::{
+    cloud_api::{browser, Error, File, Loaded, Region, Result, Saved, Session, Usage},
+    login::{Action, Login},
+};
+use jian_kit::prelude::ToastKind;
+use jian_ui::{Entity, WgpuWindowHost};
+use openlark_core::{hosted::workspace, model::WorkspaceSnapshot};
+use openlark_ui::{views::settings::SettingsPage, OpenLarkAppView};
+use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+    time::{Duration, Instant},
+};
+
+type Photo = (u64, Arc<[u8]>);
+type View = Entity<OpenLarkAppView>;
+enum Outcome {
+    Login(Option<(Arc<Session>, Box<Loaded>)>),
+    Saved(Saved, Box<WorkspaceSnapshot>),
+    Quota(Usage),
+    Files(Vec<File>, Usage),
+    Reload(Box<Loaded>),
+    Discard(Box<Loaded>, Box<WorkspaceSnapshot>),
+    Logout,
+    Done,
+}
+type Task = Result<Outcome>;
+
+pub struct Cloud {
+    region: Region,
+    login: Entity<Login>,
+    session: Option<Arc<Session>>,
+    work: Option<mpsc::Receiver<Task>>,
+    cancel: Arc<AtomicBool>,
+    base: Option<Box<WorkspaceSnapshot>>,
+    revision: u64,
+    pending_since: Option<Instant>,
+    next_check: Instant,
+    next_quota: Instant,
+    files: Vec<File>,
+    conflict: bool,
+    sign_out: bool,
+    closing: bool,
+    locked: Option<(String, View)>,
+    photo: Option<mpsc::Receiver<Option<Photo>>>,
+}
+impl Drop for Cloud {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release)
+    }
+}
+fn confirm(message: &str) -> bool {
+    MessageDialog::new()
+        .set_title("OpenLark")
+        .set_description(message)
+        .set_buttons(MessageButtons::OkCancel)
+        .show()
+        == MessageDialogResult::Ok
+}
+fn status(host: &mut WgpuWindowHost, view: &View, text: &str) {
+    host.update_entity(view, |v, cx| {
+        v.live_sync_status = text.to_string();
+        cx.notify()
+    });
+}
+fn error(host: &mut WgpuWindowHost, view: &View, err: Error) {
+    host.update_entity(view, |v, cx| {
+        v.live_sync_status = match err {
+            Error::Conflict => "版本冲突",
+            Error::Full => "空间已满",
+            _ => "请重试",
+        }
+        .into();
+        v.push_toast(err.message(), ToastKind::Error, cx);
+        cx.notify();
+    })
+}
+fn usage(host: &mut WgpuWindowHost, view: &View, usage: Usage) {
+    host.update_entity(view, |v, cx| {
+        v.hosted.used = usage.used;
+        v.hosted.limit = usage.limit;
+        cx.notify()
+    })
+}
+impl Cloud {
+    pub fn start(host: &mut WgpuWindowHost, region: Region) -> Self {
+        let login = host.app_mut().new_entity(|_| Login::new(region));
+        host.mount_root_view(&login);
+        let mut cloud = Self {
+            region,
+            login,
+            session: None,
+            work: None,
+            cancel: Arc::default(),
+            base: None,
+            revision: 0,
+            pending_since: None,
+            next_check: Instant::now(),
+            next_quota: Instant::now() + Duration::from_secs(60),
+            files: Vec::new(),
+            conflict: false,
+            sign_out: false,
+            closing: false,
+            locked: None,
+            photo: None,
+        };
+        cloud.authenticate(host, false);
+        cloud
+    }
+    fn run(&mut self, f: impl FnOnce() -> Task + Send + 'static) {
+        let (tx, rx) = mpsc::channel();
+        self.work = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+    }
+    fn authenticate(&mut self, host: &mut WgpuWindowHost, interactive: bool) {
+        let region = self.region;
+        self.cancel = Arc::default();
+        let cancel = self.cancel.clone();
+        host.update_entity(&self.login, |v, cx| {
+            v.region = region;
+            v.busy = true;
+            v.retry = false;
+            v.message = if interactive {
+                "请在浏览器中确认登录，完成后自动返回"
+            } else {
+                "正在检查登录状态…"
+            };
+            cx.notify()
+        });
+        self.run(move || {
+            let result = Session::connect(region, interactive, &cancel);
+            if matches!(result, Err(Error::Auth)) {
+                let _ = region.forget();
+            }
+            Ok(Outcome::Login(
+                result?.map(|(s, l)| (Arc::new(s), Box::new(l))),
+            ))
+        })
+    }
+    fn gate(
+        &mut self,
+        host: &mut WgpuWindowHost,
+        view: &mut Option<View>,
+        message: &'static str,
+        retry: bool,
+    ) {
+        self.session = None;
+        self.photo = None;
+        self.files.clear();
+        self.sign_out = false;
+        self.closing = false;
+        *view = None;
+        host.update_entity(&self.login, |v, cx| {
+            v.busy = false;
+            v.message = message;
+            v.retry = retry;
+            cx.notify()
+        });
+        host.mount_root_view(&self.login);
+    }
+    fn mount(&mut self, host: &mut WgpuWindowHost, view: &mut Option<View>, loaded: Loaded) {
+        let session = self.session.as_ref().unwrap();
+        let snapshot = workspace(
+            loaded.snapshot,
+            session.name.clone(),
+            chrono::Utc::now().to_rfc3339(),
+        );
+        let editor = OpenLarkAppView::spawn_initial(
+            host.app_mut(),
+            Some(self.region.origin().into()),
+            Some(snapshot),
+        );
+        host.update_entity(&editor, |v, cx| {
+            if cfg!(target_os = "macos") {
+                v.titlebar_inset = 34.
+            }
+            v.hosted.email = session.email.clone();
+            v.live_sync_status = "已同步".into();
+            cx.notify();
+        });
+        usage(host, &editor, loaded.saved.usage);
+        let (tx, rx) = mpsc::channel();
+        let source = session.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(source.photo());
+        });
+        self.photo = Some(rx);
+        self.revision = loaded.saved.revision;
+        self.base = Some(host.read_entity(&editor, |v| Box::new(v.snapshot.clone())));
+        self.pending_since = None;
+        self.conflict = false;
+        self.next_quota = Instant::now() + Duration::from_secs(60);
+        host.mount_root_view(&editor);
+        *view = Some(editor);
+    }
+
+    fn dirty(&self, host: &WgpuWindowHost, view: &View) -> bool {
+        host.read_entity(view, |v| self.base.as_deref() != Some(&v.snapshot))
+    }
+    pub fn can_close(&mut self, host: &mut WgpuWindowHost, view: Option<&View>) -> bool {
+        let Some(view) = view else {
+            return self.locked.is_none() || confirm("仍有未同步的修改。确认放弃并退出？");
+        };
+        if self.work.is_some() || self.dirty(host, view) {
+            if self.conflict || self.closing {
+                return confirm("仍有未同步的修改。确认放弃并退出？");
+            }
+            self.closing = true;
+            self.next_check = Instant::now();
+            status(host, view, "同步后退出");
+            return false;
+        }
+        true
+    }
+
+    fn finish(&mut self, host: &mut WgpuWindowHost, view: &mut Option<View>, result: Task) {
+        match result {
+            Ok(Outcome::Login(Some((session, loaded)))) => {
+                if let Some((account, editor)) = self.locked.take() {
+                    if account != session.account {
+                        self.locked = Some((account, editor));
+                        self.gate(host, view, "请用原账号登录以恢复未同步的修改", false);
+                        return;
+                    }
+                    self.session = Some(session);
+                    self.conflict = loaded.saved.revision != self.revision;
+                    host.mount_root_view(&editor);
+                    if self.conflict {
+                        error(host, &editor, Error::Conflict)
+                    }
+                    *view = Some(editor);
+                } else {
+                    self.session = Some(session);
+                    self.mount(host, view, *loaded)
+                }
+            }
+            Ok(Outcome::Login(None)) => {
+                self.gate(host, view, "使用 ZSeven 账号访问你的云文档和附件", false)
+            }
+            Ok(Outcome::Logout) => {
+                self.base = None;
+                self.pending_since = None;
+                self.conflict = false;
+                self.gate(host, view, "已退出此设备", false)
+            }
+            Err(Error::Auth) => {
+                let _ = self.region.forget();
+                if let (Some(s), Some(v)) = (&self.session, &*view) {
+                    if self.dirty(host, v) {
+                        self.locked = Some((s.account.clone(), v.clone()))
+                    } else {
+                        self.base = None
+                    }
+                }
+                self.gate(host, view, Error::Auth.message(), false)
+            }
+            Err(e) if view.is_none() => self.gate(
+                host,
+                view,
+                e.message(),
+                matches!(e, Error::Network | Error::Keychain),
+            ),
+            result => {
+                let Some(v) = view.as_ref() else { return };
+                match result {
+                    Ok(Outcome::Saved(saved, snapshot)) => {
+                        self.base = Some(snapshot);
+                        self.revision = saved.revision;
+                        self.pending_since = None;
+                        usage(host, v, saved.usage);
+                        status(host, v, "已同步");
+                    }
+                    Ok(Outcome::Discard(loaded, before)) => {
+                        if host.read_entity(v, |v| v.snapshot == *before) {
+                            self.mount(host, view, *loaded)
+                        } else {
+                            error(host, v, Error::Conflict)
+                        }
+                    }
+                    Ok(Outcome::Reload(loaded)) => {
+                        if self.dirty(host, v) {
+                            error(host, v, Error::Conflict)
+                        } else if loaded.saved.revision != self.revision || self.conflict {
+                            self.mount(host, view, *loaded)
+                        } else {
+                            usage(host, v, loaded.saved.usage);
+                            status(host, v, "已同步")
+                        }
+                    }
+                    Ok(Outcome::Quota(q)) => usage(host, v, q),
+                    Ok(Outcome::Files(files, q)) => {
+                        self.files = files;
+                        usage(host, v, q);
+                        host.update_entity(v, |v, cx| {
+                            v.hosted.files = Some(
+                                self.files
+                                    .iter()
+                                    .map(|f| (f.name.clone(), f.size))
+                                    .collect(),
+                            );
+                            cx.notify()
+                        })
+                    }
+                    Ok(Outcome::Done) => (),
+                    Err(e) => {
+                        self.closing = false;
+                        self.sign_out = false;
+                        self.conflict |= e == Error::Conflict;
+                        self.next_check = Instant::now() + Duration::from_secs(12);
+                        error(host, v, e)
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+
+    fn save(&mut self, host: &mut WgpuWindowHost, view: &View, session: Arc<Session>) {
+        let revision = self.revision;
+        let snapshot = host.read_entity(view, |v| Box::new(v.snapshot.clone()));
+        status(host, view, "同步中");
+        self.run(move || Ok(Outcome::Saved(session.save(revision, &snapshot)?, snapshot)));
+    }
+
+    fn file_action(&mut self, session: Arc<Session>, i: usize, delete: bool) {
+        let Some(f) = self.files.get(i).cloned() else {
+            return;
+        };
+        if delete {
+            if confirm(&format!("从云空间永久删除「{}」？", f.name)) {
+                self.run(move || {
+                    session.remove(f.id)?;
+                    Ok(Outcome::Files(session.files()?, session.quota()?))
+                })
+            }
+        } else if let Some(path) = FileDialog::new().set_file_name(&f.name).save_file() {
+            self.run(move || {
+                session.download(f.id, &path)?;
+                Ok(Outcome::Done)
+            })
+        }
+    }
+    fn command(
+        &mut self,
+        host: &mut WgpuWindowHost,
+        view: &View,
+        session: Arc<Session>,
+        name: &str,
+    ) {
+        match name {
+            "account" => {
+                if let Err(e) = browser(&format!("{}/account", self.region.issuer())) {
+                    error(host, view, e)
+                }
+            }
+            "logout" => {
+                self.sign_out = true;
+                self.next_check = Instant::now()
+            }
+            "sync" => {
+                if self.conflict {
+                    if !confirm(
+                        "云端有新版本。重新加载将放弃本次未同步的修改，请先导出副本。仍要继续？",
+                    ) {
+                        return;
+                    }
+                    // Only replace the snapshot if it has not changed during the request.
+                    let before = host.read_entity(view, |v| Box::new(v.snapshot.clone()));
+                    self.run(move || Ok(Outcome::Discard(Box::new(session.load()?), before)));
+                } else if self.dirty(host, view) {
+                    self.save(host, view, session)
+                } else {
+                    self.run(move || Ok(Outcome::Reload(Box::new(session.load()?))))
+                }
+            }
+            "files" => {
+                host.update_entity(view, |v, cx| v.open_settings(SettingsPage::Account, cx));
+                self.run(move || Ok(Outcome::Files(session.files()?, session.quota()?)))
+            }
+            "hide-files" => host.update_entity(view, |v, cx| {
+                v.hosted.files = None;
+                cx.notify()
+            }),
+            "upload" => {
+                if let Some(path) = FileDialog::new().pick_file() {
+                    self.run(move || {
+                        session.upload(&path)?;
+                        Ok(Outcome::Files(session.files()?, session.quota()?))
+                    })
+                }
+            }
+            "export" => {
+                if let Some(path) = FileDialog::new().set_file_name("OpenLark.json").save_file() {
+                    let copy = host.read_entity(view, |v| v.snapshot.clone());
+                    self.run(move || {
+                        let data = serde_json::to_vec(&copy).map_err(|_| Error::File)?;
+                        std::fs::write(path, data).map_err(|_| Error::File)?;
+                        Ok(Outcome::Done)
+                    })
+                }
+            }
+            _ => (),
+        }
+    }
+
+    pub fn poll(&mut self, host: &mut WgpuWindowHost, view: &mut Option<View>) -> (bool, bool) {
+        if let (Some(rx), Some(editor)) = (&self.photo, view.as_ref()) {
+            match rx.try_recv() {
+                Ok(photo) => {
+                    self.photo = None;
+                    host.update_entity(editor, |v, cx| {
+                        v.hosted.photo = photo;
+                        cx.notify()
+                    });
+                    return (true, false);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.photo = None,
+                Err(mpsc::TryRecvError::Empty) => (),
+            }
+        }
+        if let Some(rx) = &self.work {
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Disconnected) => Err(Error::Network),
+                Err(mpsc::TryRecvError::Empty) => {
+                    if view.is_none()
+                        && host.update_entity(&self.login, |v, _| {
+                            matches!(v.action.take(), Some(Action::Cancel))
+                        })
+                    {
+                        self.cancel.store(true, Ordering::Release);
+                        host.update_entity(&self.login, |v, cx| {
+                            v.message = "正在取消…";
+                            cx.notify()
+                        });
+                        return (true, false);
+                    }
+                    return (false, false);
+                }
+            };
+            self.work = None;
+            self.finish(host, view, result);
+            return (true, false);
+        }
+        let (Some(v), Some(session)) = (view.as_ref(), self.session.clone()) else {
+            let action = host.update_entity(&self.login, |v, _| v.action.take());
+            match action {
+                Some(Action::SignIn) => self.authenticate(host, true),
+                Some(Action::Retry) => self.authenticate(host, false),
+                Some(Action::Switch) => {
+                    self.region = if self.region == Region::Cn {
+                        Region::Global
+                    } else {
+                        Region::Cn
+                    };
+                    self.authenticate(host, false)
+                }
+                _ => return (false, false),
+            }
+            return (true, false);
+        };
+        let (action, file) = host.update_entity(v, |v, _| {
+            if v.admin_extras.upload_drawer_open {
+                v.admin_extras.upload_drawer_open = false;
+                v.web_action = Some("files")
+            }
+            (v.web_action.take(), v.hosted.file_action.take())
+        });
+        if let Some((i, delete)) = file {
+            self.file_action(session, i, delete);
+            return (true, false);
+        }
+        if let Some(action) = action {
+            self.command(host, v, session, action);
+            return (true, false);
+        }
+        let now = Instant::now();
+        if now < self.next_check {
+            return (false, false);
+        }
+        self.next_check = now + Duration::from_millis(500);
+        let dirty = self.dirty(host, v);
+        if !dirty {
+            self.pending_since = None;
+            if self.closing {
+                return (false, true);
+            }
+            if self.sign_out {
+                self.run(move || {
+                    session.logout()?;
+                    Ok(Outcome::Logout)
+                });
+                return (true, false);
+            }
+        } else if self.conflict {
+            if self.sign_out || self.closing {
+                self.sign_out = false;
+                self.closing = false;
+                error(host, v, Error::Conflict);
+                return (true, false);
+            }
+        } else if self.sign_out
+            || self.closing
+            || self.pending_since.get_or_insert(now).elapsed() >= Duration::from_millis(650)
+        {
+            self.save(host, v, session);
+            return (true, false);
+        }
+        if now >= self.next_quota {
+            self.next_quota = now + Duration::from_secs(60);
+            self.run(move || Ok(Outcome::Quota(session.quota()?)))
+        }
+        (false, false)
+    }
+}

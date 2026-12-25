@@ -36,6 +36,9 @@ jobs:
       - name: Test headless crates (collab, ooxml, wasm, server, cli)
         run: cargo test -p openlark-collab -p openlark-ooxml -p openlark-wasm -p openlark-server -p openlark-cli
 
+      - name: Verify hosted browser and device authentication
+        run: cargo test --locked -p openlark-server --features web-store --bin openlark-web-store
+
       - name: Test openlark-core (standalone and native-http)
         run: |
           cargo test -p openlark-core

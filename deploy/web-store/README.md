@@ -12,15 +12,41 @@ cargo build --locked --release -p openlark-server --features web-store --bin ope
 cargo test --locked --release -p openlark-server --features web-store --bin openlark-web-store
 ```
 
-The optional binary has three modes. Pass the private configuration file as the second argument after the mode. Keep its contents out of the repository, command line, client and logs.
+The optional binary has four modes. Pass the private configuration file as the second argument after the mode. Keep its contents out of the repository, command line, client and logs.
 
 - `init` creates the two tables in the selected MySQL schema. See `crates/openlark-server/src/bin/openlark-web-store/schema.sql`.
 - `store` serves encrypted workspace snapshots and private OSS files on loopback.
 - `sso` runs the regional login and session service on loopback.
+- `device` verifies desktop bearer sessions with the configured ZSeven issuer. Its separate configuration contains only `listen` (loopback), `issuer` (the regional HTTPS SSO origin) and `ticket_key` (the same internal signing key as the regional session service).
 
 SSO configuration uses `listen`, `origin`, `issuer`, `client_id`, `client_secret` and `ticket_key`. Give each regional application an independent secret, with the exact callback at its own `/api/cloud/callback`. The two issuers must use the same authoritative UUID namespace. The 8-hour OpenLark sessions are held in memory and expire at service restart. Session checks and logout also use the SSO origin's own cookie, which is never transferred to OpenLark.
 
 Store configuration uses `listen`, `mysql_host`, `mysql_port`, `mysql_db`, `mysql_user`, `mysql_password`, optional `mysql_ca`, `oss_endpoint`, `oss_bucket`, `oss_id`, `oss_secret`, `ticket_key` and `vault_key`. MySQL verifies TLS by default. The explicit `allow_non_tls_mysql` exception is for deployments where the database has no TLS support. Enable verified TLS when supported. The two independent keys are each 32 random bytes encoded as hex. Only the storage service needs the vault key. Back it up independently, because losing it makes the stored content unreadable.
+
+## Desktop device login
+
+The desktop client opens the regional device approval page in a system browser, exchanges the approved pairing using S256 PKCE and keeps the device token in the OS credential store. Device logout revokes the current device. A separate browser session stays signed in.
+
+For a private nginx authorization subrequest, select the verifier using fixed loopback addresses. Forward the account and client headers unchanged. Do not expose the verifier directly or log its request headers.
+
+```nginx
+location = /_openlark_auth {
+    internal;
+    access_log off;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header X-OpenLark-Ticket "";
+    set $ol_verifier 127.0.0.1:18782;
+    set $ol_device_auth "";
+    if ($http_x_openlark_client = desktop) {
+        set $ol_verifier 127.0.0.1:18784;
+        set $ol_device_auth $http_authorization;
+    }
+    proxy_set_header Authorization $ol_device_auth;
+    proxy_method GET;
+    proxy_pass http://$ol_verifier/verify;
+}
+```
 
 ## Routing and access
 

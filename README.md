@@ -71,8 +71,16 @@ OpenLark 是一套可自托管的开源协同办公套件：自研二进制 CRDT
 
 ### 1. 桌面客户端
 
+直接打开桌面版会连接 ZSeven 云服务。登录页可切换[中国大陆](https://ol.zseven.cn)和[海外](https://ol.zseven.tech)。在系统浏览器中确认登录后，桌面版会加载同一账号的网页工作区。文档与附件共用 1 GB 免费空间。点击左下角账号可查看用量、导出副本或退出当前设备。
+
 ```bash
-# 内嵌服务端 + 本地 SQLite 持久化，开箱即用
+# 启动云托管客户端
+cargo run --release -p openlark-desktop
+
+# 指定海外服务
+cargo run --release -p openlark-desktop -- --server https://ol.zseven.tech
+
+# 开发和自建部署可显式启用内嵌服务端与本地 SQLite
 cargo run --release -p openlark-desktop -- --embedded-server --data-dir ./data
 
 # 或连接到已有服务端（再开一个窗口即可体验多人实时协同）

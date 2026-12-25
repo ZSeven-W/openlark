@@ -308,6 +308,8 @@ pub struct OpenLarkAppView {
     pub drive_filter: DriveFilter,
 
     pub server_connected: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub hosted: crate::views::settings::hosted::HostedPanel,
     pub web_storage: bool,
     pub web_action: Option<&'static str>,
     pub server_url: String,
@@ -628,6 +630,8 @@ impl OpenLarkAppView {
                 base_mode: BaseViewMode::Grid,
                 drive_filter: DriveFilter::All,
                 server_connected: connected,
+                #[cfg(not(target_arch = "wasm32"))]
+                hosted: Default::default(),
                 web_storage,
                 web_action: None,
                 server_url: resolved_url,

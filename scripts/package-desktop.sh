@@ -6,10 +6,11 @@ set -euo pipefail
 out=${1:?output folder}
 root=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
-bin=$root/target/release/openlark-desktop
+bin=${CARGO_TARGET_DIR:-$root/target}/${OPENLARK_TARGET:+$OPENLARK_TARGET/}release/openlark-desktop
 assets=$root/crates/openlark-desktop/assets
 # Ask the compiler: `uname` in Git Bash on Windows ARM reports x86_64.
 host=$(rustc -vV | sed -n 's/^host: //p')
+host=${OPENLARK_TARGET:-$host}
 arch=${host%%-*}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -44,8 +45,17 @@ case $host in
 </dict>
 </plist>
 PLIST
-  # Without a signature of its own, even an ad-hoc one, macOS calls the app damaged.
-  codesign --force --sign - "$work/OpenLark.app"
+  lipo "$app/MacOS/openlark-desktop" -verify_arch "${arch/aarch64/arm64}"
+  if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
+    codesign --force --timestamp --options runtime --sign "$MACOS_SIGN_IDENTITY" "$app/MacOS/openlark-desktop"
+    codesign --force --timestamp --options runtime --sign "$MACOS_SIGN_IDENTITY" "$work/OpenLark.app"
+  elif [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+    echo "macOS release requires Developer ID" >&2
+    exit 1
+  else
+    codesign --force --sign - "$work/OpenLark.app"
+  fi
+  codesign --verify --deep --strict --verbose=2 "$work/OpenLark.app"
   ditto -c -k --keepParent "$work/OpenLark.app" "$out/openlark-desktop-v$version-macos-$arch.zip"
   ;;
 *-windows-*)

@@ -8,7 +8,7 @@ use jian_gpu::raw_window_handle::{
 use jian_gpu::{GpuConfig, PhysicalSize};
 use jian_platform::SafeAreaInsets;
 use jian_ui::{Color, Entity, Modifiers, MouseButton, Point2D, WgpuWindowHost};
-use openlark_core::model::{NavModule, User, Workspace, WorkspaceSnapshot};
+use openlark_core::model::{NavModule, WorkspaceSnapshot};
 use openlark_ui::OpenLarkAppView;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -78,44 +78,19 @@ pub async fn start_openlark_web(
     host.set_clear_color(Color::WHITE);
     host.bind_keys(OpenLarkAppView::default_keybindings());
 
-    let mut snapshot = if let Some(text) = saved {
-        serde_json::from_str::<WorkspaceSnapshot>(&text)
-            .map_err(|_| JsValue::from_str("invalid saved workspace"))?
+    let saved = if let Some(text) = saved {
+        Some(
+            serde_json::from_str::<WorkspaceSnapshot>(&text)
+                .map_err(|_| JsValue::from_str("invalid saved workspace"))?,
+        )
     } else {
-        WorkspaceSnapshot {
-            user: User {
-                id: 1,
-                name: String::new(),
-                initials: String::new(),
-                email: String::new(),
-                title: String::new(),
-                department: String::new(),
-                created_at: js_sys::Date::new_0().to_iso_string().into(),
-            },
-            workspaces: vec![Workspace {
-                id: 1,
-                name: format!("{account_name} 的空间"),
-                owner_id: 1,
-            }],
-            collaborators: vec![],
-            wiki_spaces: vec![],
-            org_members: vec![],
-            channels: vec![],
-            messages: vec![],
-            notifications: vec![],
-            docs: vec![],
-            doc_contents: vec![],
-            sheets: vec![],
-            bases: vec![],
-            slides: vec![],
-            boards: vec![],
-            ai_turns: vec![],
-            attachments: vec![],
-            noema: Default::default(),
-        }
+        None
     };
-    snapshot.user.initials = account_name.chars().take(1).collect();
-    snapshot.user.name = account_name;
+    let snapshot = openlark_core::hosted::workspace(
+        saved,
+        account_name,
+        js_sys::Date::new_0().to_iso_string().into(),
+    );
     let view = OpenLarkAppView::spawn_initial(host.app_mut(), Some(origin), Some(snapshot));
     host.mount_root_view(&view);
 

@@ -1,6 +1,21 @@
 //! App-wide preferences. The editor and document shortcuts open the same pages.
 mod design;
 mod general;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod hosted;
+#[cfg(not(target_arch = "wasm32"))]
+mod photo;
+
+pub(crate) fn account_avatar(id: &'static str, view: &OpenLarkAppView, size: f32, theme: OpenLarkTheme) -> Div {
+    let user = &view.snapshot.user;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some((key, bytes)) = &view.hosted.photo {
+        return div().id(id).w(size).h(size).flex_shrink_0().a11y_label(user.name.clone())
+            .child(photo::Photo { bytes: bytes.clone(), id: *key, size });
+    }
+    super::editor_header::avatar(id, &user.initials, &user.name, theme.kit.accent, size, theme)
+}
+
 
 use crate::app_view::OpenLarkAppView;
 use crate::i18n::{t, Locale};
@@ -199,14 +214,7 @@ fn navigation(
                 .p(18.0)
                 .gap(8.0)
                 .items_center()
-                .child(super::editor_header::avatar(
-                    "settings-avatar",
-                    &user.initials,
-                    &user.name,
-                    theme.kit.accent,
-                    30.0,
-                    theme,
-                ))
+                .child(account_avatar("settings-avatar", view, 30.0, theme))
                 .child(
                     v_flex()
                         .flex_1()
@@ -440,7 +448,10 @@ pub(super) fn render(
         SettingsPage::General => general::render(view, theme, entity.clone(), content_w),
         // The Web profile shares the same account controls and current quota
         // with the pre-editor home. It occupies the actual layout slot below.
+        #[cfg(target_arch = "wasm32")]
         SettingsPage::Account if view.web_storage => div(),
+        #[cfg(not(target_arch = "wasm32"))]
+        SettingsPage::Account if view.web_storage => hosted::render(view, theme, entity.clone()),
         SettingsPage::Account => {
             super::overlays::security_content(view, locale, theme, entity.clone())
         }
@@ -491,7 +502,7 @@ pub(super) fn render(
     kit.border_strong = theme.kit.border;
     kit.overlay_backdrop = Color::rgba_u8(20, 28, 45, 0.32);
     let content = div().w_full().flex_1().min_h(0.0);
-    let content = if view.web_storage && page == SettingsPage::Account {
+    let content = if cfg!(target_arch = "wasm32") && view.web_storage && page == SettingsPage::Account {
         content.id("web-account-panel")
     } else {
         content.child(body)

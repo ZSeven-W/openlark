@@ -1,6 +1,7 @@
 //! Separate Web persistence API. It never exposes the desktop demo workspace.
 mod auth;
 mod db;
+mod device;
 mod files;
 mod vault;
 use axum::{
@@ -234,6 +235,9 @@ async fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let mode = args.next().ok_or(Error::Config)?;
     let raw = fs::read(args.next().ok_or(Error::Config)?).map_err(|_| Error::Config)?;
+    if mode == "device" {
+        return device::run(&raw).await;
+    }
     if mode == "sso" {
         return auth::run(&raw).await;
     }
