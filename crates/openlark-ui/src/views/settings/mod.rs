@@ -1,5 +1,7 @@
 //! App-wide preferences. The editor and document shortcuts open the same pages.
 mod design;
+pub(crate) mod feedback;
+mod feedback_input;
 mod general;
 mod languages;
 mod knowledge;
@@ -35,6 +37,7 @@ pub enum SettingsPage {
     Connection,
     AiDesign,
     Knowledge,
+    Feedback,
 }
 
 impl SettingsPage {
@@ -52,6 +55,7 @@ impl SettingsPage {
                     (Locale::ZhCn, false) => "知识库问答",
                     (_, _) => locale.text("知识库问答", "Q&A"),
                 },
+                Self::Feedback => return locale.text(if short { "反馈" } else { "问题反馈" }, "Feedback"),
                 Self::AiDesign => "op.harness_short",
             },
         )
@@ -64,6 +68,7 @@ impl SettingsPage {
             Self::Connection => "settings-nav-connection",
             Self::Knowledge => "settings-nav-knowledge",
             Self::AiDesign => "settings-nav-ai",
+            Self::Feedback => "settings-nav-feedback",
         }
     }
 }
@@ -137,6 +142,9 @@ impl OpenLarkAppView {
                 knowledge: None,
                 protocol: self.knowledge_model.config.as_ref().map(|c|c.protocol).unwrap_or_default(),
             });
+        if page == SettingsPage::Feedback && self.web_storage {
+            self.feedback.open(cx);
+        }
         settings.language_open = false;
         settings.migration = None;
         settings.page = page;
@@ -203,6 +211,7 @@ fn navigation(
         SettingsPage::Connection,
         SettingsPage::Knowledge,
         SettingsPage::AiDesign,
+        SettingsPage::Feedback,
     ] {
         let active = page == item;
         let ink = if active {
@@ -215,16 +224,19 @@ fn navigation(
             SettingsPage::Account => icons::lock(true, 17.0, ink),
             SettingsPage::Connection => icons::cloud_check(18.0, ink),
             SettingsPage::Knowledge => icons::brain(18.0, ink),
+            SettingsPage::Feedback => icons::comment(17.0, ink),
             SettingsPage::AiDesign => icons::sparkles(18.0, ink),
         };
+        let icon_only = compact && !matches!(locale, Locale::ZhCn);
         let e = entity.clone();
         let label = item.label(locale, compact || !matches!(locale, Locale::ZhCn | Locale::ZhTw));
         list = list.child(
             h_flex()
                 .id(item.id())
-                .h(if compact { 34.0 } else { 38.0 })
+                .h(if compact { 34.0 } else { 36.0 })
                 .when(compact, |d| d.flex_1().min_w(0.0).justify_center())
-                .when(!compact, |d| d.w_full().px(12.0).gap(10.0).child(icon))
+                .when(!compact, |d| d.w_full().px(12.0).gap(10.0))
+                .when(!compact || icon_only, |d| d.child(icon))
                 .items_center()
                 .rounded(7.0)
                 .cursor_pointer()
@@ -240,7 +252,7 @@ fn navigation(
                         }
                     })
                 })
-                .child(
+                .when(!icon_only, |d| d.child(
                     text(label)
                         .size(if compact { 12.5 } else { 14.0 })
                         .weight(if active { 600 } else { 400 })
@@ -249,7 +261,7 @@ fn navigation(
                         } else {
                             theme.kit.text_primary
                         }),
-                ),
+                )),
         );
     }
     if compact {
@@ -521,6 +533,7 @@ pub(super) fn render(
         );
     let nav = navigation(view, page, theme, entity.clone(), compact);
     let contents = match page {
+        SettingsPage::Feedback => feedback::render(view, theme, entity.clone(), content_w, window, cx),
         SettingsPage::General => general::render(view, theme, entity.clone(), content_w, compact),
         // The Web profile shares the same account controls and current quota
         // with the pre-editor home. It occupies the actual layout slot below.
@@ -584,7 +597,7 @@ pub(super) fn render(
     } else {
         content.child(body)
     };
-    let instant = page == SettingsPage::General || (view.web_storage && page == SettingsPage::Account);
+    let instant = matches!(page, SettingsPage::General | SettingsPage::Feedback) || (view.web_storage && page == SettingsPage::Account);
     let details = right.child(content).when(!instant, |d| {
         d.child(div().w_full().h(1.0).bg(theme.kit.border)).child(row)
     });

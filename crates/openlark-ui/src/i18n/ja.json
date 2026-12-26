@@ -537,5 +537,18 @@
  "responses": "答え",
  "{n} layers": "{n} layers",
  "{n} more lines…": "{n} more lines…",
- "↑↓ Navigate · Enter Open · Esc Close": "↑↓ Navigate · Enter Open · Esc Close を参照"
+ "↑↓ Navigate · Enter Open · Esc Close": "↑↓ Navigate · Enter Open · Esc Close を参照",
+ "Feedback": "フィードバック",
+ "Bug": "不具合",
+ "Idea": "提案",
+ "Rant": "不満",
+ "What could work better?": "使いにくい点はありますか？",
+ "Send feedback": "送信",
+ "Thanks, we received your feedback!": "ご意見ありがとうございます！",
+ "Sending…": "送信中…",
+ "Send another": "もう一件送る",
+ "Not sent. Your draft is here. Try again.": "送信できませんでした。下書きは残っています。",
+ "Too many reports. Try again later.": "しばらくしてからもう一度お試しください。",
+ "Only feedback, platform and version go to OpenLark. Omit passwords and keys.": "内容、環境、バージョンのみを OpenLark に送信します。パスワードやキーは入力しないでください。",
+ "Self-hosted? GitHub issues are public. Omit private details.": "セルフホスト版の GitHub Issues は公開されます。個人情報は記載しないでください。"
 }

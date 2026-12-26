@@ -537,5 +537,18 @@
  "responses": "Trả lời",
  "{n} layers": "{n} layers",
  "{n} more lines…": "{n} more lines…",
- "↑↓ Navigate · Enter Open · Esc Close": "^ ↓ Navigate · Enter Open · Esc Close (liên kết  sửa đổi)"
+ "↑↓ Navigate · Enter Open · Esc Close": "^ ↓ Navigate · Enter Open · Esc Close (liên kết  sửa đổi)",
+ "Feedback": "Phản hồi",
+ "Bug": "Lỗi",
+ "Idea": "Ý tưởng",
+ "Rant": "Góp ý",
+ "What could work better?": "Bạn thấy gì bất tiện?",
+ "Send feedback": "Gửi",
+ "Thanks, we received your feedback!": "Cảm ơn bạn đã phản hồi!",
+ "Sending…": "Đang gửi…",
+ "Send another": "Gửi thêm",
+ "Not sent. Your draft is here. Try again.": "Gửi lỗi. Bản nháp vẫn còn. Hãy thử lại.",
+ "Too many reports. Try again later.": "Quá nhiều phản hồi. Hãy thử lại sau.",
+ "Only feedback, platform and version go to OpenLark. Omit passwords and keys.": "Chỉ gửi phản hồi, nền tảng và phiên bản cho OpenLark. Không nhập mật khẩu hoặc khóa.",
+ "Self-hosted? GitHub issues are public. Omit private details.": "Với máy chủ riêng, báo cáo trên GitHub là công khai. Không nhập dữ liệu riêng tư."
 }

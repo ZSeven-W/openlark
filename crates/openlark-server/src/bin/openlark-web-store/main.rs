@@ -2,6 +2,7 @@
 mod auth;
 mod db;
 mod device;
+mod feedback;
 mod files;
 mod vault;
 use axum::{
@@ -247,6 +248,15 @@ async fn main() -> Result<()> {
         db.initialize().await?;
         return db.ready().await;
     }
+    if mode == "feedback" {
+        let limit = args
+            .next()
+            .map(|v| v.parse::<u32>())
+            .transpose()
+            .map_err(|_| Error::Config)?
+            .unwrap_or(30);
+        return feedback::inbox(db, vault::Vault::new(&secret(&cfg.vault_key)?)?, limit).await;
+    }
     if mode != "store"
         || !cfg.oss_endpoint.starts_with("https://")
         || cfg.oss_id.is_empty()
@@ -274,6 +284,10 @@ async fn main() -> Result<()> {
     storage.db.ready().await?;
     let app = Router::new()
         .route("/api/cloud/quota", get(quota))
+        .route(
+            "/api/cloud/feedback",
+            axum::routing::post(feedback::submit).layer(DefaultBodyLimit::max(16 * 1024)),
+        )
         .route(
             "/readyz",
             get(|State(a): State<Arc<Storage>>| async move { a.db.ready().await.map(|_| "ok") }),

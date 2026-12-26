@@ -307,6 +307,21 @@ export function bindCloud(cloud, profile) {
   });
   return {
     action,
+    async sendFeedback(editor, body) {
+      let code = 0;
+      try {
+        const res = await api("feedback", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body,
+        });
+        const response = await res.json();
+        if (response.id === JSON.parse(body).id) code = 200;
+      } catch (error) {
+        code = error.status === 429 ? 429 : 0;
+      }
+      if (editor !== host || leaving) return;
+      editor.finish_feedback(code);
+      window.dispatchEvent(new Event("openlark-redraw"));
+    },
     languageChanged(code) {
       if (currentLanguage() !== code) changeLanguage(code).catch(() => {
         host?.set_language(currentLanguage());

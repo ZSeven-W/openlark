@@ -537,5 +537,18 @@
  "responses": "Jawaban",
  "{n} layers": "{n} layers",
  "{n} more lines…": "{n} more lines…",
- "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close"
+ "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close",
+ "Feedback": "Masukan",
+ "Bug": "Bug",
+ "Idea": "Ide",
+ "Rant": "Keluhan",
+ "What could work better?": "Apa yang perlu diperbaiki?",
+ "Send feedback": "Kirim",
+ "Thanks, we received your feedback!": "Terima kasih atas masukannya!",
+ "Sending…": "Mengirim…",
+ "Send another": "Kirim lagi",
+ "Not sent. Your draft is here. Try again.": "Gagal mengirim. Draf tersimpan. Coba lagi.",
+ "Too many reports. Try again later.": "Terlalu banyak laporan. Coba lagi nanti.",
+ "Only feedback, platform and version go to OpenLark. Omit passwords and keys.": "Hanya masukan, platform, dan versi yang dikirim ke OpenLark. Jangan sertakan sandi atau kunci.",
+ "Self-hosted? GitHub issues are public. Omit private details.": "Untuk server sendiri, laporan GitHub bersifat publik. Jangan tulis data pribadi."
 }

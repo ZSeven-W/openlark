@@ -2,7 +2,7 @@
   "name": "openlark",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "scripts": {
     "build:wasm": "node scripts/build-wasm-sdk.mjs",
     "build": "pnpm -r build",

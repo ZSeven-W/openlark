@@ -537,5 +537,18 @@
  "responses": "जवाब",
  "{n} layers": "{n} layers",
  "{n} more lines…": "{n} more lines…",
- "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close"
+ "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close",
+ "Feedback": "प्रतिक्रिया",
+ "Bug": "त्रुटि",
+ "Idea": "सुझाव",
+ "Rant": "शिकायत",
+ "What could work better?": "क्या बेहतर हो सकता है?",
+ "Send feedback": "भेजें",
+ "Thanks, we received your feedback!": "प्रतिक्रिया के लिए धन्यवाद!",
+ "Sending…": "भेज रहे हैं…",
+ "Send another": "एक और भेजें",
+ "Not sent. Your draft is here. Try again.": "भेजा नहीं गया। ड्राफ़्ट मौजूद है। फिर प्रयास करें।",
+ "Too many reports. Try again later.": "बहुत सारे अनुरोध। बाद में प्रयास करें।",
+ "Only feedback, platform and version go to OpenLark. Omit passwords and keys.": "OpenLark को केवल प्रतिक्रिया, प्लेटफ़ॉर्म और संस्करण मिलते हैं। पासवर्ड और कुंजियाँ न लिखें।",
+ "Self-hosted? GitHub issues are public. Omit private details.": "स्वयं होस्ट करने पर GitHub रिपोर्ट सार्वजनिक होती है। निजी जानकारी न दें।"
 }

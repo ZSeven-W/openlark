@@ -213,6 +213,14 @@ impl OpenLarkWebHost {
         Some(vec![r.origin.x, r.origin.y, r.size.x, r.size.y])
     }
 
+    pub fn take_feedback(&mut self) -> Option<String> {
+        self.host.update_entity(&self.view, |v, _| v.take_feedback())
+    }
+
+    pub fn finish_feedback(&mut self, status: u16) {
+        self.host.update_entity(&self.view, |v, cx| v.finish_feedback(status, cx));
+    }
+
     pub fn take_web_action(&mut self) -> Option<String> {
         self.host.update_entity(&self.view, |v, _| {
             if v.admin_extras.upload_drawer_open {

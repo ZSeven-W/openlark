@@ -537,5 +537,18 @@
  "responses": "Cevaplar",
  "{n} layers": "{n} layers",
  "{n} more lines…": "{n} more lines…",
- "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close"
+ "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close",
+ "Feedback": "Geri bildirim",
+ "Bug": "Hata",
+ "Idea": "Fikir",
+ "Rant": "Şikâyet",
+ "What could work better?": "Neyi iyileştirebiliriz?",
+ "Send feedback": "Gönder",
+ "Thanks, we received your feedback!": "Geri bildiriminiz için teşekkürler!",
+ "Sending…": "Gönderiliyor…",
+ "Send another": "Yeni bildirim",
+ "Not sent. Your draft is here. Try again.": "Gönderilemedi. Taslak korundu. Tekrar deneyin.",
+ "Too many reports. Try again later.": "Çok fazla bildirim. Daha sonra deneyin.",
+ "Only feedback, platform and version go to OpenLark. Omit passwords and keys.": "OpenLark yalnızca geri bildirimi, platformu ve sürümü alır. Parola ve anahtar girmeyin.",
+ "Self-hosted? GitHub issues are public. Omit private details.": "Kendi sunucunuzda GitHub bildirimleri herkese açıktır. Özel bilgi girmeyin."
 }

@@ -23,6 +23,7 @@ openlark-collab.workspace = true
 openlark-ooxml.workspace = true
 openlark-core = { workspace = true, features = ["jian"] }
 serde_json.workspace = true
+uuid.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { workspace = true, optional = true }

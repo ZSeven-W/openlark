@@ -537,5 +537,18 @@
  "responses": "คําตอบ",
  "{n} layers": "{n} layers",
  "{n} more lines…": "{n} more lines…",
- "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close"
+ "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close",
+ "Feedback": "ข้อเสนอแนะ",
+ "Bug": "ปัญหา",
+ "Idea": "ไอเดีย",
+ "Rant": "บ่น",
+ "What could work better?": "อยากให้ปรับปรุงอะไรบ้าง",
+ "Send feedback": "ส่ง",
+ "Thanks, we received your feedback!": "ขอบคุณสำหรับความคิดเห็น!",
+ "Sending…": "กำลังส่ง…",
+ "Send another": "ส่งอีกครั้ง",
+ "Not sent. Your draft is here. Try again.": "ส่งไม่สำเร็จ ยังมีฉบับร่างอยู่ โปรดลองอีกครั้ง",
+ "Too many reports. Try again later.": "ส่งบ่อยเกินไป ลองใหม่ภายหลัง",
+ "Only feedback, platform and version go to OpenLark. Omit passwords and keys.": "ส่งเฉพาะความคิดเห็น แพลตฟอร์ม และเวอร์ชันให้ OpenLark อย่าระบุรหัสผ่านหรือคีย์",
+ "Self-hosted? GitHub issues are public. Omit private details.": "หากใช้เซิร์ฟเวอร์ของตนเอง รายงานบน GitHub จะเป็นสาธารณะ อย่าใส่ข้อมูลส่วนตัว"
 }

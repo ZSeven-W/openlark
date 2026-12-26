@@ -6,6 +6,7 @@ use std::{path::PathBuf, time::Duration};
 
 #[derive(Clone)]
 pub struct Db(Pool);
+pub type FeedbackRow = (Vec<u8>, Vec<u8>, String, Vec<u8>);
 pub type FileRow = (Vec<u8>, Vec<u8>, u64);
 
 fn db_error(e: mysql::Error) -> Error {
@@ -103,6 +104,10 @@ impl Db {
 
     pub async fn ready(&self) -> Result<()> {
         self.run(|conn| {
+            conn.query_drop(
+                "SELECT space_id,request_id,sealed_body,created_at FROM ol_web_feedback LIMIT 0",
+            )
+            .map_err(db_error)?;
             conn.query_drop("SELECT space_id,revision,sealed_snapshot FROM ol_web_spaces LIMIT 0")
                 .map_err(db_error)?;
             conn.query_drop(
@@ -111,6 +116,32 @@ impl Db {
             .map_err(db_error)
         })
         .await
+    }
+
+    pub async fn insert_report(
+        &self,
+        space: Space,
+        id: [u8; 16],
+        body: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>> {
+        self.run(move |c| {
+            let mut tx = c.start_transaction(mysql::TxOpts::default()).map_err(db_error)?;
+            // Use the existing per-account lock. No snapshot revision or quota change.
+            lock_usage(&mut tx,space)?;
+            let key = (&space[..],&id[..]);
+            let old: Option<Vec<u8>> = tx.exec_first("SELECT sealed_body FROM ol_web_feedback WHERE space_id=? AND request_id=?",key).map_err(db_error)?;
+            if old.is_none() {
+                let recent: u64 = tx.exec_first("SELECT COUNT(*) FROM ol_web_feedback WHERE space_id=? AND created_at>=NOW(6)-INTERVAL 1 HOUR",(&space[..],)).map_err(db_error)?.ok_or(Error::Storage)?;
+                if recent >= 10 { return Err(Error::Busy); }
+                tx.exec_drop("INSERT INTO ol_web_feedback (space_id,request_id,sealed_body) VALUES (?,?,?)",(&space[..],&id[..],body)).map_err(db_error)?;
+            }
+            tx.commit().map_err(db_error)?;
+            Ok(old)
+        }).await
+    }
+
+    pub async fn reports(&self, limit: u32) -> Result<Vec<FeedbackRow>> {
+        self.run(move |c| c.exec("SELECT space_id,request_id,CAST(created_at AS CHAR),sealed_body FROM ol_web_feedback ORDER BY created_at DESC LIMIT ?",(limit,)).map_err(db_error)).await
     }
 
     pub async fn read(&self, s: Space) -> Result<Option<(u64, Vec<u8>)>> {

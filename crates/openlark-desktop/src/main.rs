@@ -656,20 +656,9 @@ impl ApplicationHandler for DesktopApp {
                         if k.eq_ignore_ascii_case("v")
                             && self.modifiers == paste
                             && !event.repeat
-                            && self.view.as_ref().is_some_and(|v| {
-                                host.read_entity(v, |editor| {
-                                    editor.model_field_focused(host.window(), host.app())
-                                })
-                            })
+                            && cloud::paste_field(host, self.view.as_ref())
                         {
-                            if let Ok(value) =
-                                arboard::Clipboard::new().and_then(|mut c| c.get_text())
-                            {
-                                let value = value.trim();
-                                if value.len() <= 8192 && !value.chars().any(char::is_control) {
-                                    host.text_input(value);
-                                }
-                            }
+                            // Handled by the active settings input.
                         } else {
                             host.key_down(&k, self.modifiers, event.repeat);
                         }
@@ -731,13 +720,17 @@ impl ApplicationHandler for DesktopApp {
                 }
             }
             let manual = self.view.as_ref().is_some_and(|view| {
-                host.update_entity(view, |v, _| {
-                    if v.web_action == Some("check-update") {
+                host.update_entity(view, |v, _| match v.web_action {
+                    Some("check-update") => {
                         v.web_action = None;
                         true
-                    } else {
+                    }
+                    Some("feedback-issues") => {
+                        v.web_action = None;
+                        cloud_api::open_issues();
                         false
                     }
+                    _ => false,
                 })
             });
             let clean = !self.updater.ready()

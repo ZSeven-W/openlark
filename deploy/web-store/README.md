@@ -12,9 +12,10 @@ cargo build --locked --release -p openlark-server --features web-store --bin ope
 cargo test --locked --release -p openlark-server --features web-store --bin openlark-web-store
 ```
 
-The optional binary has four modes. Pass the private configuration file as the second argument after the mode. Keep its contents out of the repository, command line, client and logs.
+The optional binary has five modes. Pass the private configuration file as the second argument after the mode. Keep its contents out of the repository, command line, client and logs.
 
-- `init` creates the two tables in the selected MySQL schema. See `crates/openlark-server/src/bin/openlark-web-store/schema.sql`.
+- `init` creates the workspace, file and feedback tables in the selected MySQL schema. See `crates/openlark-server/src/bin/openlark-web-store/schema.sql`.
+- `feedback` prints the latest 30 private feedback reports as JSON lines to an authorized operator’s terminal. An optional last argument sets the limit (1–500).
 - `store` serves encrypted workspace snapshots and private OSS files on loopback.
 - `sso` runs the regional login and session service on loopback.
 - `device` verifies desktop bearer sessions with the configured ZSeven issuer. Its separate configuration contains only `listen` (loopback), `issuer` (the regional HTTPS SSO origin) and `ticket_key` (the same internal signing key as the regional session service).
@@ -53,6 +54,18 @@ location = /_openlark_auth {
 - Serve the Web build over HTTPS with WASM MIME support. Keep index.html revalidated and serve the versioned assets under `/assets/<bundle-id>/` with immutable caching. Retain older asset directories so already open tabs can still load their chunks. Allow same-origin scripts, WASM compilation, HTTPS profile images and frames from the matching SSO origin only.
 - Serve `session.html` at the exact SSO path `/openlark/session.html` with no-store, a script hash and a frame-ancestors policy permitting only that region's editor. The page checks `/api/v1/account`, reports the comparison result and, only on a match, the validated HTTPS avatar URL, and posts to `/api/v1/auth/logout` only on a logout action for the matching identity. The editor checks on focus, visibility and every 30 seconds while active.
 - Send the four exact paths `/api/cloud/login`, `callback`, `session` and `logout` to the regional session process. Never log callback URLs, request bodies, cookies, or authorization headers. Keep `/verify` private.
-- For snapshot, quota, files and file-by-ID requests, use an internal GET authorization subrequest to `/verify`. Replace the incoming `X-OpenLark-Ticket` with the subrequest response header. Strip browser credentials before proxying to the store. Use mutually authenticated TLS on the cross-region link. Keep the store listener and readiness endpoints private.
+- For feedback, snapshot, quota, files and file-by-ID requests, use an internal GET authorization subrequest to `/verify`. Replace the incoming `X-OpenLark-Ticket` with the subrequest response header. Strip browser credentials before proxying to the store. Use mutually authenticated TLS on the cross-region link. Keep the store listener and readiness endpoints private.
 - A first login starts with a personal, empty workspace. The snapshot is saved with optimistic revision checks. A stale write returns 409. Cloud storage covers the serialized workspace model and explicitly uploaded files. It does not provide live collaborative editing.
 - Each account gets 1,073,741,824 bytes across both sites, counting serialized workspace content and file payloads. A transaction locks the account row before accepting growth. An over-limit request returns 507. Downloads, deletions and non-growing changes remain possible. A single file may be up to 20 MiB, and a snapshot request up to 8 MiB. There is no billing flow.
+
+## Feedback inbox (0.5.2)
+
+Run `openlark-web-store init /path/to/store.json` before switching to the new store binary. This creates the missing table on existing installations. Add the exact path `/api/cloud/feedback` to the same authenticated routes as quota at each gateway and the internal TLS hop. The endpoint only accepts POST, with a 16 KiB body limit. No public read endpoint is provided.
+
+Feedback is opt-in. A signed-in user can submit up to 10 new reports per hour, each with up to 2,000 Unicode characters. The client sends a request ID, category (bug, idea or rant), text, platform and version. The service associates the report with the account's opaque workspace identifier and encrypts the report separately. Feedback does not consume storage quota or appear in exports. The operator command below reads the 20 newest reports. Keep its output private. Do not redirect it to shared logs.
+
+```sh
+openlark-web-store feedback /path/to/store.json 20
+```
+
+Self-hosted desktop sessions can open the project's public GitHub issue form. This requires a click and sends no feedback automatically.

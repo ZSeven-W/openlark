@@ -298,6 +298,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
 
     if (
       (hasMod && APP_SHORTCUT_KEYS.has(lower)) ||
+      (e.key === "Enter" && document.activeElement === ime) ||
       e.key === "Tab" ||
       e.key === "Backspace" ||
       e.key === "ArrowUp" ||
@@ -323,6 +324,8 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
   let previous = host.view_key();
   const tick = async () => {
     const syncedCount = host.poll_sync();
+    const report = host.take_feedback();
+    if (report) ui.sendFeedback(host, report);
     const action = host.take_web_action();
     if (action) ui.action(action);
     const view = host.view_key();

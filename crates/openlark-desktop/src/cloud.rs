@@ -19,6 +19,26 @@ use std::{
 
 type Photo = (u64, Arc<[u8]>);
 type View = Entity<OpenLarkAppView>;
+pub fn paste_field(host: &mut WgpuWindowHost, view: Option<&View>) -> bool {
+    let Some(view) = view else { return false };
+    let (model, feedback) = host.read_entity(view, |editor| {
+        (
+            editor.model_field_focused(host.window(), host.app()),
+            editor.feedback_focused(host.window(), host.app()),
+        )
+    });
+    if !model && !feedback {
+        return false;
+    }
+    if let Ok(value) = arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+        let value = value.trim();
+        if value.len() <= 8192 && (feedback || !value.chars().any(char::is_control)) {
+            host.text_input(value);
+        }
+    }
+    true
+}
+
 enum Outcome {
     Login(Option<(Arc<Session>, Box<Loaded>)>),
     Saved(Saved, Box<WorkspaceSnapshot>),
@@ -27,6 +47,7 @@ enum Outcome {
     Reload(Box<Loaded>),
     Discard(Box<Loaded>, Box<WorkspaceSnapshot>),
     Logout,
+    Feedback(u16),
     Transfer(String),
     Reviewed(
         std::path::PathBuf,
@@ -309,6 +330,9 @@ impl Cloud {
                             status(host, v, "已同步")
                         }
                     }
+                    Ok(Outcome::Feedback(status)) => {
+                        host.update_entity(v, |v, cx| v.finish_feedback(status, cx));
+                    }
                     Ok(Outcome::Quota(q)) => usage(host, v, q),
                     Ok(Outcome::Files(files, q)) => {
                         self.files = files;
@@ -564,6 +588,10 @@ impl Cloud {
             }
             return (true, false);
         };
+        if let Some(body) = host.update_entity(v, |v, _| v.take_feedback()) {
+            self.run(move || Ok(Outcome::Feedback(session.feedback(body))));
+            return (true, false);
+        }
         let (action, file) = host.update_entity(v, |v, _| {
             if v.admin_extras.upload_drawer_open {
                 v.admin_extras.upload_drawer_open = false;

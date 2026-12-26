@@ -537,5 +537,18 @@
  "responses": "Ответы",
  "{n} layers": "{n} layers",
  "{n} more lines…": "{n} more lines…",
- "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close"
+ "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close",
+ "Feedback": "Обратная связь",
+ "Bug": "Ошибка",
+ "Idea": "Идея",
+ "Rant": "Жалоба",
+ "What could work better?": "Что можно улучшить?",
+ "Send feedback": "Отправить",
+ "Thanks, we received your feedback!": "Спасибо за отзыв!",
+ "Sending…": "Отправка…",
+ "Send another": "Ещё отзыв",
+ "Not sent. Your draft is here. Try again.": "Не отправлено. Черновик сохранён. Повторите попытку.",
+ "Too many reports. Try again later.": "Много запросов. Попробуйте позже.",
+ "Only feedback, platform and version go to OpenLark. Omit passwords and keys.": "OpenLark получит только отзыв, платформу и версию. Не указывайте пароли и ключи.",
+ "Self-hosted? GitHub issues are public. Omit private details.": "При своём сервере обращения через GitHub публичны. Не указывайте личные данные."
 }

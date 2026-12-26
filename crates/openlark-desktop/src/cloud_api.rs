@@ -108,6 +108,10 @@ impl Error {
     }
 }
 
+pub fn open_issues() {
+    let _ = browser("https://github.com/ZSeven-W/openlark/issues/new");
+}
+
 pub fn browser(url: &str) -> Result<()> {
     let program = if cfg!(target_os = "macos") {
         "open"
@@ -394,6 +398,26 @@ impl Session {
             return Err(Error::Invalid);
         }
         Ok(result)
+    }
+    pub fn feedback(&self, body: String) -> u16 {
+        let Ok(request) = serde_json::from_str::<serde_json::Value>(&body) else {
+            return 400;
+        };
+        let Ok(response) = self
+            .request(Method::POST, "feedback")
+            .timeout(Duration::from_secs(15))
+            .json(&request)
+            .send()
+        else {
+            return 0;
+        };
+        if response.status().as_u16() != 200 {
+            return response.status().as_u16();
+        }
+        match response.json::<serde_json::Value>() {
+            Ok(data) if data["id"] == request["id"] && data["id"].is_string() => 200,
+            _ => 0,
+        }
     }
     pub fn quota(&self) -> Result<Usage> {
         read(self.request(Method::GET, "quota"))

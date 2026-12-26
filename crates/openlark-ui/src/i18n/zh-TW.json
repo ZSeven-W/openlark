@@ -531,5 +531,18 @@
  "responses": "份有效答卷",
  "{n} layers": "{n} layers",
  "{n} more lines…": "{n} more lines…",
- "↑↓ Navigate · Enter Open · Esc Close": "↑↓ 選擇 · Enter 開啟 · Esc 關閉"
+ "↑↓ Navigate · Enter Open · Esc Close": "↑↓ 選擇 · Enter 開啟 · Esc 關閉",
+ "Feedback": "問題回饋",
+ "Bug": "遇到問題",
+ "Idea": "功能建議",
+ "Rant": "想吐槽",
+ "What could work better?": "哪裡用起來不順手？",
+ "Send feedback": "送出回饋",
+ "Thanks, we received your feedback!": "收到回饋了，謝謝你！",
+ "Sending…": "傳送中…",
+ "Send another": "再寫一則",
+ "Not sent. Your draft is here. Try again.": "傳送失敗，已保留草稿，請重試。",
+ "Too many reports. Try again later.": "送出次數過多，請稍後再試。",
+ "Only feedback, platform and version go to OpenLark. Omit passwords and keys.": "僅將回饋、平台與版本傳給 OpenLark 團隊。請勿填寫密碼或金鑰。",
+ "Self-hosted? GitHub issues are public. Omit private details.": "自架版可在 GitHub 公開回饋。請勿填寫敏感資訊。"
 }

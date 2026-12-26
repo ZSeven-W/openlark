@@ -537,5 +537,18 @@
  "responses": "응답",
  "{n} layers": "{n} layers",
  "{n} more lines…": "{n} more lines…",
- "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc 근처"
+ "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc 근처",
+ "Feedback": "피드백",
+ "Bug": "오류",
+ "Idea": "제안",
+ "Rant": "불만",
+ "What could work better?": "어떤 점이 불편하신가요?",
+ "Send feedback": "피드백 보내기",
+ "Thanks, we received your feedback!": "피드백 감사합니다!",
+ "Sending…": "보내는 중…",
+ "Send another": "추가 작성",
+ "Not sent. Your draft is here. Try again.": "전송 실패. 초안은 그대로입니다. 다시 시도하세요.",
+ "Too many reports. Try again later.": "잠시 후 다시 시도하세요.",
+ "Only feedback, platform and version go to OpenLark. Omit passwords and keys.": "피드백, 플랫폼, 버전만 OpenLark에 전송됩니다. 비밀번호와 키는 제외하세요.",
+ "Self-hosted? GitHub issues are public. Omit private details.": "자체 호스팅용 GitHub 이슈는 공개됩니다. 개인정보를 적지 마세요."
 }

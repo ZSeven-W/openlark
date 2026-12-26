@@ -15,3 +15,13 @@ CREATE TABLE IF NOT EXISTS ol_web_files (
   PRIMARY KEY (space_id, file_id),
   KEY recent (space_id, created_at)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ol_web_feedback (
+  space_id BINARY(32) NOT NULL,
+  request_id BINARY(16) NOT NULL,
+  sealed_body BLOB NOT NULL,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (space_id, request_id),
+  KEY by_account (space_id, created_at),
+  KEY recent (created_at)
+) ENGINE=InnoDB;

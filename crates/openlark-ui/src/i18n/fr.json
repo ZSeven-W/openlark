@@ -537,5 +537,18 @@
  "responses": "Réponses",
  "{n} layers": "{n} layers",
  "{n} more lines…": "{n} more lines…",
- "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close"
+ "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close",
+ "Feedback": "Votre avis",
+ "Bug": "Bug",
+ "Idea": "Idée",
+ "Rant": "Critique",
+ "What could work better?": "Que peut-on améliorer ?",
+ "Send feedback": "Envoyer",
+ "Thanks, we received your feedback!": "Merci pour votre retour !",
+ "Sending…": "Envoi…",
+ "Send another": "Autre avis",
+ "Not sent. Your draft is here. Try again.": "Échec de l’envoi. Brouillon conservé. Réessayez.",
+ "Too many reports. Try again later.": "Trop d’envois. Réessayez plus tard.",
+ "Only feedback, platform and version go to OpenLark. Omit passwords and keys.": "Seuls votre avis, la plateforme et la version sont envoyés à OpenLark. Évitez les mots de passe et les clés.",
+ "Self-hosted? GitHub issues are public. Omit private details.": "En auto-hébergement, les tickets GitHub sont publics. Évitez les données privées."
 }

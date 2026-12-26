@@ -310,6 +310,7 @@ pub struct OpenLarkAppView {
     pub server_connected: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub hosted: crate::views::settings::hosted::HostedPanel,
+    pub(crate) feedback: crate::views::settings::feedback::Feedback,
     pub(crate) knowledge_model: crate::views::knowledge_model::KnowledgeModel,
     pub web_storage: bool,
     pub web_action: Option<&'static str>,
@@ -633,6 +634,7 @@ impl OpenLarkAppView {
                 server_connected: connected,
                 #[cfg(not(target_arch = "wasm32"))]
                 hosted: Default::default(),
+                feedback: Default::default(),
                 knowledge_model: Default::default(),
                 web_storage,
                 web_action: None,

@@ -537,5 +537,18 @@
  "responses": "Reacties",
  "{n} layers": "{n} layers",
  "{n} more lines…": "{n} more lines…",
- "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close"
+ "↑↓ Navigate · Enter Open · Esc Close": "↑ ↓ Navigate · Enter Open · Esc Close",
+ "Feedback": "Reactie",
+ "Bug": "Fout",
+ "Idea": "Idee",
+ "Rant": "Klacht",
+ "What could work better?": "Wat kan beter?",
+ "Send feedback": "Versturen",
+ "Thanks, we received your feedback!": "Bedankt voor je reactie!",
+ "Sending…": "Versturen…",
+ "Send another": "Nog een sturen",
+ "Not sent. Your draft is here. Try again.": "Niet verzonden. Concept bewaard. Probeer opnieuw.",
+ "Too many reports. Try again later.": "Te veel meldingen. Probeer het later opnieuw.",
+ "Only feedback, platform and version go to OpenLark. Omit passwords and keys.": "OpenLark ontvangt alleen de reactie, het platform en de versie. Laat wachtwoorden en sleutels weg.",
+ "Self-hosted? GitHub issues are public. Omit private details.": "Bij eigen hosting zijn GitHub-meldingen openbaar. Laat privégegevens weg."
 }
