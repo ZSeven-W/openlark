@@ -760,13 +760,12 @@ fn render_document_canvas(
         });
 
     page = page.child(blocks_col);
+    page=page.child(div().w_full().pt(24.).child(doc_extras::render_doc_reactions_bar(view,compact,theme,entity.clone())));
     if view.web_storage {
         let count:usize=view.doc_blocks.iter().map(|b|b.text.chars().count()).sum();
         let locale=view.admin_extras.locale;
-        page=page.child(h_flex().id("doc-statistics").pt(22.).pl(gutter_w).gap(8.).items_center()
+        page=page.child(h_flex().id("doc-statistics").w_full().pt(4.).pl(gutter_w).gap(8.).justify_center().items_center()
              .child(text(format!("{count} {} · {} {}",locale.text("字","characters"),view.doc_blocks.len(),locale.text("个内容块","blocks"))).size(11.5).color(theme.kit.text_muted)));
-    }else{
-        page=page.child(div().w_full().pt(24.).child(doc_extras::render_doc_reactions_bar(view,compact,theme,entity.clone())));
     }
     page=page.child(end_spacer);
 

@@ -1,4 +1,5 @@
 //! Separate Web persistence API. It never exposes the desktop demo workspace.
+mod activity;
 mod auth;
 mod db;
 mod device;
@@ -299,6 +300,10 @@ async fn main() -> Result<()> {
             "/api/cloud/files/{id}",
             get(files::download).delete(files::remove),
         )
+        .layer(axum::middleware::from_fn_with_state(
+            activity::Counts::start(storage.db.clone(), storage.ticket_key),
+            activity::count,
+        ))
         .with_state(storage);
     serve(cfg.listen, app).await
 }

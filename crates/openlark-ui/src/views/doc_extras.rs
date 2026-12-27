@@ -316,6 +316,7 @@ pub struct DocExtrasState {
     pub find_active_match: usize,
 
     // Reactions
+    pub reaction_picker: Option<u64>,
     pub doc_reactions: HashMap<u64, Vec<ReactionPill>>,
     pub block_reactions: HashMap<u64, Vec<ReactionPill>>,
 
@@ -414,6 +415,7 @@ impl Default for DocExtrasState {
             replace_text: String::new(),
             find_case_sensitive: false,
             find_active_match: 0,
+            reaction_picker: None,
             doc_reactions,
             block_reactions: HashMap::new(),
             watermark_enabled: false,
@@ -3019,6 +3021,7 @@ pub fn render_doc_reactions_bar(
         .cloned()
         .unwrap_or_default();
     let quick_emojis = ["👍", "🎉", "🚀", "❤️", "👀", "🔥"];
+    let expanded=view.doc_extras.reaction_picker==Some(view.active_doc_id);
 
     let mut row = h_flex()
         .id("doc-reactions-bar")
@@ -3027,6 +3030,7 @@ pub fn render_doc_reactions_bar(
         .pb(10.0)
         .gap(6.0)
         .flex_wrap()
+        .justify_center()
         .items_center();
 
     for (i, pill) in pills.iter().enumerate() {
@@ -3047,7 +3051,9 @@ pub fn render_doc_reactions_bar(
         row = row.child(
             h_flex()
                 .id(("doc-react-pill", i))
-                .w(pill_w)
+                .w(if compact{pill_w-4.}else{pill_w})
+                .items_center().justify_center().gap(5.)
+                .a11y_label(format!("{} {}",pill.emoji,pill.count))
                 .h(26.0)
                 .flex_shrink_0()
                 .rounded(999.0)
@@ -3069,53 +3075,39 @@ pub fn render_doc_reactions_bar(
                         tcx.notify();
                     });
                 })
-                .child(
-                    icons::CenteredTextElement::new(cnt_str, 11.5, 600, fg).with_prefix(
-                        pill.emoji.clone(),
-                        12.5,
-                        400,
-                        fg,
-                        4.0,
-                    ),
-                ),
+                .child(icons::CenteredTextElement::new(cnt_str,12.,600,fg)
+                    .with_prefix(pill.emoji.clone(),14.,400,fg,5.)) ,
         );
     }
 
-    for (qi, &emo) in quick_emojis.iter().enumerate() {
-        if pills.iter().any(|p| p.emoji == emo) {
-            continue;
+    let add=entity.clone();
+    row=row.child(h_flex().id("reaction-picker-toggle").w(28.).h(28.).rounded(14.)
+        .items_center().justify_center().border_1()
+        .border_color(if expanded{theme.kit.accent}else{theme.kit.border})
+        .bg(if expanded{theme.active_bg}else{theme.canvas_bg})
+        .hover(|s|s.bg(theme.hover_bg)).cursor_pointer()
+        .a11y_role(jian_ui::accesskit::Role::Button)
+        .a11y_label(view.admin_extras.locale.text("添加表情","Add reaction"))
+        .on_click(move|_,_,app|add.update(app,|v,c|{
+            v.doc_extras.reaction_picker=(!expanded).then_some(v.active_doc_id);
+            c.notify()
+        }))
+        .child(if expanded{icons::close(14.,theme.kit.accent)}else{icons::add(14.,theme.kit.text_secondary)}.id("reaction-picker-glyph")));
+    if expanded {
+        let mut strip=h_flex().id("reaction-options").gap(2.).p(4.).rounded(19.).border_1().border_color(theme.kit.border).bg(theme.canvas_bg).items_center();
+        for (i,&emoji) in quick_emojis.iter().enumerate(){
+            let pick=entity.clone();
+            strip=strip.child(h_flex().id(("doc-react-add",i)).w(30.).h(30.).rounded(15.).cursor_pointer()
+                .when(pills.iter().any(|p|p.emoji==emoji && p.reacted_by_me),|d|d.bg(theme.active_bg))
+                .a11y_role(jian_ui::accesskit::Role::Button).a11y_label(emoji)
+                .hover(|s|s.bg(theme.active_bg))
+                .on_click(move|_,_,app|pick.update(app,|v,c|{
+                    v.toggle_doc_reaction(emoji);v.doc_extras.reaction_picker=None;c.notify()
+                }))
+                .child(icons::CenteredTextElement::new(emoji,16.,400,theme.kit.text_primary)));
         }
-        let e_add = entity.clone();
-        row = row.child(
-            h_flex()
-                .id(("doc-react-add", qi))
-                .w(46.0)
-                .h(26.0)
-                .flex_shrink_0()
-                .rounded(999.0)
-                .bg(theme.canvas_bg)
-                .border_1()
-                .border_color(theme.kit.border)
-                .cursor_pointer()
-                .hover(|s| s.bg(theme.hover_bg))
-                .on_click(move |_, _, app| {
-                    e_add.update(app, |this, tcx| {
-                        this.toggle_doc_reaction(emo);
-                        tcx.notify();
-                    });
-                })
-                .child(
-                    icons::CenteredTextElement::new(
-                        emo,
-                        12.5,
-                        400,
-                        theme.kit.text_primary,
-                    )
-                    .with_prefix("+", 11.0, 500, theme.kit.text_muted, 3.0),
-                ),
-        );
+        return v_flex().w_full().child(row).child(h_flex().w_full().pl(if compact{0.}else{44.}).justify_center().child(strip))
     }
-
     row
 }
 

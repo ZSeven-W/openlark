@@ -24,6 +24,14 @@ for (const locale of locales) {
 }
 assert.match(shell, /id="language-dialog"/);
 assert.match(shell, /id="openlark-upload" type="file" multiple hidden/);
+for (const name of ["noto-color-emoji-ui.ttf", "noto-color-emoji.ttf"]) {
+  const file=join(assets,"fonts",name);
+  const data=readFileSync(file);
+  assert(data.equals(gunzipSync(readFileSync(file+".gz"))));
+  assert(data.includes("CBDT") && data.includes("CBLC") && data.includes("GSUB"));
+  if(name.includes("-ui"))assert(data.length < 128 * 1024);
+}
+assert(readFileSync(join(assets,"fonts","noto-color-emoji-license.txt"),"utf8").includes("Open Font License"));
 const files = readdirSync(join(assets, "pkg")).filter((f) => f.endsWith(".wasm"));
 assert.equal(files.length, 10);
 function compile(name) {

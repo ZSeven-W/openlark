@@ -947,7 +947,7 @@ pub fn render_slides_view(
         0.0
     };
     let shell_right = if profile.mode == LayoutMode::Expanded
-        && (view.share_drawer_open || view.ai_drawer_open)
+        && ((view.share_drawer_open && !view.web_storage) || view.ai_drawer_open)
     {
         341.0
     } else {

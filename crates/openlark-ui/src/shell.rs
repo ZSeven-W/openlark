@@ -67,7 +67,7 @@ pub(crate) fn workspace_width(view: &OpenLarkAppView, profile: LayoutProfile) ->
         if !view.sidebar_collapsed {
             width -= SIDEBAR_WIDTH + 1.0;
         }
-        if view.share_drawer_open {
+        if view.share_drawer_open && !view.web_storage {
             width -= 321.0;
         } else if view.ai_drawer_open {
             width -= 341.0;
@@ -200,7 +200,7 @@ pub fn render_expanded(
     main_col = main_col.child(body);
     row = row.child(main_col);
 
-    if view.share_drawer_open {
+    if view.share_drawer_open && !view.web_storage {
         row = row
             .child(div().w(1.0).h_full().bg(theme.kit.border))
             .child(views::overlays::render_share_panel(view, theme, entity.clone()));
@@ -314,7 +314,7 @@ pub fn render_medium(
             });
         });
 
-    let share_sheet = Sheet::new("tablet-share-sheet", view.share_drawer_open, "")
+    let share_sheet = Sheet::new("tablet-share-sheet", view.share_drawer_open && !view.web_storage, "")
         .side(SheetSide::Right)
         .extent(320.0)
         .theme(theme.kit)
@@ -376,7 +376,7 @@ pub fn render_compact(
 
     let top_bar = if view.active_module == NavModule::Design {
         None
-    } else if view.active_module == NavModule::Doc {
+    } else if view.active_module == NavModule::Doc || (view.web_storage && is_editor_module(view.active_module)) {
         let (pl, pr) = views::top_band_extra_insets(window, false, 52.0);
         Some(views::editor_header::render(
             view,
@@ -452,10 +452,10 @@ pub fn render_compact(
         );
 
     let panel = if view.active_module == NavModule::Doc
-        && (view.share_drawer_open || view.ai_drawer_open)
+        && ((view.share_drawer_open && !view.web_storage) || view.ai_drawer_open)
     {
         let e = entity.clone();
-        let content = if view.share_drawer_open {
+        let content = if view.share_drawer_open && !view.web_storage {
             views::overlays::render_share_panel(view, theme, entity.clone())
         } else {
             views::ai::render_ai_panel(view, profile, theme, entity.clone(), true, window, cx)

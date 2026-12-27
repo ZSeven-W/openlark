@@ -257,3 +257,7 @@ xcodebuild -project OpenLarkiOS.xcodeproj -scheme OpenLarkiOS -sdk iphonesimulat
 
 - **应用部分**（`crates/` 中的服务端、客户端与宿主、`mobile/`、`web/`、`deploy/` 等）：个人与非商业使用免费；商业使用需事先取得商业授权。
 - **SDK 部分**（`packages/*` 与 `crates/openlark-collab`、`openlark-ooxml`、`openlark-wasm`）：个人与商业使用均免费；企业二次开发需在公开位置注明基于 OpenLark SDK。
+
+### 云端用量统计
+
+官方云服务按天统计活跃账号、客户端类型、工作区加载、保存和附件传输次数。账号以单独的统计标识去重，按北京时间保留最近 90 个统计日。统计记录不包含文档标题、正文、附件名、IP 或 AI 提问。主动提交的反馈与用量统计分开存放，仅授权管理员可查看。自建协作服务不会向官方回传这些数据。

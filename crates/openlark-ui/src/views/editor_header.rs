@@ -305,8 +305,8 @@ pub(crate) fn render(
         actions = actions.child(collaborators(view, theme, entity.clone()));
     }
     let e = entity.clone();
-    actions = actions.child(
-        h_flex()
+    let share_label=if view.web_storage{locale.text("链接分享","Share link")}else{t(locale,"common.share")};
+    let share_button = h_flex()
             .id("hdr-share-btn")
             .h(32.0)
             .px(if mobile { 9.0 } else { 12.0 })
@@ -316,23 +316,18 @@ pub(crate) fn render(
             .bg(accent)
             .hover(|s| s.bg(theme.kit.accent_hover))
             .a11y_role(jian_ui::accesskit::Role::Button)
-            .a11y_label(t(locale, "common.share"))
+            .a11y_label(share_label)
             .cursor_pointer()
             .on_click(move |_, _, app| {
                 e.update(app, |v, cx| {
                     v.share_drawer_open = !v.share_drawer_open;
-                    v.ai_drawer_open = false;
+                    if !v.web_storage {v.ai_drawer_open = false;}
+                    v.editor_menu=None;
                     cx.notify();
                 })
             })
-            .when(!mobile, |d| d.child(icons::share(16.0, Color::WHITE)))
-            .child(
-                text(t(locale, "common.share"))
-                    .size(14.0)
-                    .weight(500)
-                    .color(Color::WHITE),
-            ),
-    );
+            .when(!mobile || view.web_storage, |d| d.child(if view.web_storage{icons::link(16.,Color::WHITE)}else{icons::share(16.0, Color::WHITE)}))
+            .when(!mobile || !view.web_storage,|d|d.child(text(share_label).size(13.).weight(550).color(Color::WHITE)));
     if doc {
         let e = entity.clone();
         actions = actions.child(
@@ -435,6 +430,7 @@ pub(crate) fn render(
         .a11y_label(t(locale, "common.more")),
     );
 
+    actions=actions.child(share_button);
     h_flex()
         .id(if mobile {
             "mobile-header"

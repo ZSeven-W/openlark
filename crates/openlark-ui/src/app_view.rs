@@ -850,6 +850,8 @@ impl OpenLarkAppView {
 
     pub fn dismiss_overlays(&mut self) {
         self.cancel_design_drag();
+        if self.web_storage && self.share_drawer_open {self.share_drawer_open=false;return}
+        if self.doc_extras.reaction_picker.take().is_some(){return}
         if self.admin_extras.settings.take().is_some() {
             return;
         }
@@ -999,6 +1001,7 @@ impl OpenLarkAppView {
         };
         if kind!="doc" && self.focus_layout.is_some(){self.toggle_writing()}
         self.evidence_block=None;
+        self.doc_extras.reaction_picker=None;
         if kind!="folder" {
             self.snapshot.visits.insert(doc_id,crate::evidence::timestamp());
         }
@@ -5805,6 +5808,8 @@ impl Render for OpenLarkAppView {
                     window,
                 ))
             })
+            .when(self.share_drawer_open && self.web_storage, |d|d.child(
+                crate::cloud_links::popover(self,theme,entity.clone(),window)))
             .child(crate::views::overlays::render_overlays(
                 self,
                 profile,

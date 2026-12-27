@@ -54,11 +54,16 @@ pub async fn revoke(a: &Storage, space: Space, id: u64) -> Result<Json<Value>> {
     .await?;
     Ok(Json(json!({"revoked":true})))
 }
-pub async fn status(a: &Storage, space: Space, id: u64) -> Result<Json<Value>> {
-    let current:Option<(u64,bool,bool)>=a.db.run(move|c|c.exec_first("SELECT expires,editable,pass_hash IS NOT NULL FROM ol_web_links WHERE space_id=? AND doc_id=? AND expires>UNIX_TIMESTAMP()",(&space[..],id)).map_err(db_error)).await?;
+pub async fn status(
+    a: &Storage,
+    space: Space,
+    id: u64,
+    known: Option<&str>,
+) -> Result<Json<Value>> {
+    let current:Option<(u64,bool,bool,Vec<u8>)>=a.db.run(move|c|c.exec_first("SELECT expires,editable,pass_hash IS NOT NULL,digest FROM ol_web_links WHERE space_id=? AND doc_id=? AND expires>UNIX_TIMESTAMP()",(&space[..],id)).map_err(db_error)).await?;
     Ok(Json(match current {
-        Some((expires, editable, protected)) => {
-            json!({"active":true,"expires":expires,"editable":editable,"protected":protected})
+        Some((expires, editable, protected, key)) => {
+            json!({"active":true,"matches":known.is_some_and(|token| digest(token)==key),"expires":expires,"editable":editable,"protected":protected})
         }
         None => json!({"active":false}),
     }))

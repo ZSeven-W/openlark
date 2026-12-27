@@ -534,7 +534,7 @@ pub fn render_share_panel(
 ) -> Div {
     let locale = view.admin_extras.locale;
     let e_close = entity.clone();
-    if view.web_storage { return crate::cloud_links::render(view,theme,entity); }
+    if view.web_storage {return div()}
     let e_invite = entity.clone();
     let e_invite_key = entity.clone();
     let e_role = entity.clone();

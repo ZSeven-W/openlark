@@ -28,7 +28,32 @@ fn cloud_share_focus_and_conflict() {
     click(&mut host, "hdr-writing");
     assert!(host.read_entity(&v, |v| v.sidebar_collapsed));
     click(&mut host, "hdr-writing");
+    host.render_offscreen_rgba8().unwrap();
+    let bounds = |host: &WgpuWindowHost, id: &'static str| {
+        host.window().element_bounds(&id.into()).expect(id)
+    };
+    let plus = bounds(&host, "reaction-picker-toggle");
+    let glyph = bounds(&host, "reaction-picker-glyph");
+    let center = |r: jian_ui::Rect| r.origin + r.size * 0.5;
+    assert!((center(plus).x - center(glyph).x).abs() <= 1.);
+    assert!((center(plus).y - center(glyph).y).abs() <= 1.);
+    click(&mut host, "reaction-picker-toggle");
+    assert!(host
+        .window()
+        .element_bounds(&"reaction-options".into())
+        .is_some());
+    click(&mut host, "reaction-picker-toggle");
+    let first = bounds(&host, "doc-scroll-viewport");
     click(&mut host, "hdr-share-btn");
+    host.render_offscreen_rgba8().unwrap();
+    let anchor = bounds(&host, "hdr-share-btn");
+    let panel = bounds(&host, "cloud-share-panel");
+    let tip = bounds(&host, "share-anchor-tip");
+    assert!((center(tip).x - center(anchor).x).abs() <= 1.);
+    assert!(panel.origin.y >= anchor.origin.y + anchor.size.y);
+    assert!(panel.size.x < 380. && panel.size.y < 380.);
+    assert_eq!(first, bounds(&host, "doc-scroll-viewport"));
+
     let status = host.update_entity(&v, |v, _| v.take_link_action()).unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&status).unwrap()["action"],

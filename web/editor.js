@@ -1,6 +1,18 @@
 import init, { register_openlark_font, start_openlark_web } from "./pkg/openlark_hosts.js";
 import { routes, sizes } from "./pkg/modules.js";
 
+const quickEmoji = new Set(Array.from("👍🎉🚀❤️👀🔥😀😊😂🥳👏🙏✅✨💡⭐📌🎯💬😄🤔😍🤝📎📊"));
+let moreEmoji;
+function ensureEmoji(value) {
+  if (moreEmoji || value==="") return;
+  const symbols = value?.match(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\u200d]|[0-9#*]\ufe0f?\u20e3/gu);
+  if (value!==null && !symbols?.some(g => !quickEmoji.has(g))) return;
+  moreEmoji = fetch(new URL("./fonts/noto-color-emoji.ttf",import.meta.url), {priority:"low"})
+    .then(r=> { if(!r.ok)throw new Error("emoji");return r.arrayBuffer(); })
+    .then(bytes=>{register_openlark_font(new Uint8Array(bytes));window.dispatchEvent(new Event("openlark-redraw"));})
+    .catch(()=>{moreEmoji=null;console.warn("Additional emoji unavailable")});
+}
+
 const parts = new Map();
 let preparation;
 let notify = () => {};
@@ -69,11 +81,15 @@ export function prepare(view, progress) {
         if (!r.ok) throw new Error("无法加载字体");
         return r.arrayBuffer();
       }),
-    ]).then(([, bytes]) => register_openlark_font(new Uint8Array(bytes)))
+      fetch(new URL("./fonts/noto-color-emoji-ui.ttf",import.meta.url),{signal:AbortSignal.timeout(15000)})
+        .then(r=>r.ok?r.arrayBuffer():null).catch(()=>null),
+    ]).then(([, bytes, emoji]) => {
+      register_openlark_font(new Uint8Array(bytes));
+      if(emoji)register_openlark_font(new Uint8Array(emoji));
+      else ensureEmoji(null);
+    })
       .catch(error=>{preparation=null;throw error;});
-    preparation.catch(() => {
-      preparation = null;
-    });
+
   }
   return Promise.all([preparation, ensure(routes[view])]);
 }
@@ -82,10 +98,12 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
   const stage = document.getElementById("openlark-stage");
   const canvas = document.getElementById("openlark-canvas");
   const ime = document.getElementById("openlark-ime");
+  const initial = cloud.snapshot ? JSON.stringify(cloud.snapshot) : undefined;
+  ensureEmoji(initial);
   const host = await start_openlark_web(
     "openlark-canvas",
     location.origin,
-    cloud.snapshot ? JSON.stringify(cloud.snapshot) : undefined,
+    initial,
     cloud.name,
   );
   host.set_language(document.documentElement.lang || "zh-CN");
@@ -247,6 +265,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
     const committed = e.data || ime.value || "";
     ime.value = "";
     if (committed) {
+      ensureEmoji(committed);
       host.on_text_input(committed);
     }
     needsRender = true;
@@ -256,6 +275,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
     const val = ime.value;
     if (val) {
       ime.value = "";
+      ensureEmoji(val);
       host.on_text_input(val);
       needsRender = true;
     }
@@ -267,6 +287,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
     const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
     if (text) {
       e.preventDefault();
+      ensureEmoji(text);
       host.on_text_input(text);
       needsRender = true;
     }

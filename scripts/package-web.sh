@@ -15,6 +15,8 @@ done
 cp "$input"/pkg/{openlark_hosts.js,modules.js} "$tmp/src/pkg/"
 cp "$input"/pkg/*.wasm "$tmp/static/pkg/"
 cp "$input"/fonts/*.{otf,txt} "$tmp/static/fonts/"
+cp web/fonts/noto-color-emoji{.ttf,-license.txt} "$tmp/static/fonts/"
+python3 scripts/subset-emoji.py "$tmp/static/fonts/noto-color-emoji-ui.ttf"
 cat web/cloud.css web/home.css web/account.css web/dialogs.css web/workspace.css >"$tmp/src/app.css"
 bun build "$tmp/src/app.js" "$tmp/src/editor.js" "$tmp/src/app.css" \
   --target browser --format esm --minify --outdir "$tmp/static"
@@ -36,7 +38,7 @@ shutil.copytree(source,dest/'assets'/version,dirs_exist_ok=True)
 PY
 cp assets/brand/openlark-mark.svg "$out/"
 assets="$out/assets/$(cat "$out/bundle-id")"
-for f in "$assets"/*.json "$assets"/*.js "$assets"/*.css "$assets"/pkg/*.wasm "$assets"/fonts/*.otf; do
+for f in "$assets"/*.json "$assets"/*.js "$assets"/*.css "$assets"/pkg/*.wasm "$assets"/fonts/*.{otf,ttf}; do
   origin="$input/${f#"$assets"/}"
   if [[ -f "$origin.gz" ]] && cmp -s "$origin" "$f"; then
     cp "$origin.gz" "$f.gz"

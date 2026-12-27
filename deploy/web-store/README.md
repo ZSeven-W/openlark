@@ -77,3 +77,7 @@ openlark-web-store feedback /path/to/store.json 20
 ```
 
 Self-hosted desktop sessions can open the project's public GitHub issue form. This requires a click and sends no feedback automatically.
+
+## Hosted usage counters
+
+The optional hosted store aggregates successful cloud home opens (desktop counts workspace loads), saves, uploads and downloads by UTC+8 date, pseudonymous account and client family. The counter does not store IP addresses, document identifiers, filenames, content or questions. Daily rows are retained for at most 90 reporting days with daily cleanup during normal activity. These are best-effort product metrics, never used for billing. Self-hosted collaboration servers do not send activity to OpenLark.

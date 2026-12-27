@@ -82,6 +82,7 @@ enum Command {
     },
     Status {
         id: u64,
+        known: Option<String>,
     },
 }
 pub async fn command(
@@ -97,8 +98,8 @@ pub async fn command(
     if let Command::Revoke { id } = cmd {
         return links::revoke(&a, space, id).await;
     }
-    if let Command::Status { id } = cmd {
-        return links::status(&a, space, id).await;
+    if let Command::Status { id, known } = cmd {
+        return links::status(&a, space, id, known.as_deref()).await;
     }
     let (rev, snapshot) = load(&a, space).await?;
     let Some(mut s) = snapshot else {
