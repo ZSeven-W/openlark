@@ -1,7 +1,7 @@
 import { Document } from '@zseven-w/doc-sdk'
 import { Workbook, evalScalarRaw, formatCsv, parseFormulaAst, writeXlsxAsync } from '@zseven-w/sheet-sdk'
 import type { FormulaAst, XlsxCell } from '@zseven-w/sheet-sdk'
-import type { Cell, Change, Constraint, Draft, Format, Operation, View } from './types.js'
+import type { Cell, Change, CheckResult, Constraint, Draft, Format, Operation, View } from './types.js'
 
 const MAX_ROWS = 200
 const MAX_COLS = 26
@@ -131,10 +131,52 @@ export function render(draft: Draft): View {
   return copy.kind === 'doc' ? copy : { ...copy, display: calculate(copy.rows).display }
 }
 
+// Resolve every target on the same saved text. A replacement cannot create a new
+// match for another operation, and appended lines are never eligible for editing.
+function editLines(source: string, operations: Operation[], changes: Change[]) {
+  const lines = source.split(/\r?\n/)
+  const edits = new Map<number, string>()
+  const retry = '请用 openlark_read 核对原文和行号后重试'
+  for (const op of operations) {
+    if (op?.op !== 'setLine' && op?.op !== 'replaceLine') continue
+    check(typeof op.before === 'string' && !/[\r\n]/.test(op.before), `before 须提供整行原文。${retry}`)
+    const before = text(op.before, MAX_MARKDOWN)
+    const value = text(op.text, MAX_MARKDOWN)
+    check(!/[\r\n]/.test(value), `${op.op} 仅支持单行文字`)
+    let index: number
+    if (op.op === 'setLine') {
+      check(Number.isInteger(op.line) && op.line >= 1 && op.line <= lines.length, `行号超出文档范围。${retry}`)
+      index = op.line - 1
+      if (lines[index] !== before) {
+        const first = Math.max(index - 1, 0)
+        const nearby = lines.slice(first, index + 2).map((line, i) => [first + i + 1, line.slice(0, 90)])
+        throw new Error('第 ' + op.line + ' 行与 before 不符。' + retry + '。附近原文 ' + JSON.stringify(nearby))
+      }
+    } else {
+      index = lines.indexOf(before)
+      check(index >= 0, `未找到与 before 完全匹配的整行。${retry}，保留首尾空格`)
+      check(index === lines.lastIndexOf(before), `原文有重复行。${retry}，用 setLine 指定行号和 before`)
+    }
+    check(!edits.has(index), `第 ${index + 1} 行已指定修改，请合并为一次操作`)
+    edits.set(index, value)
+  }
+  if (!edits.size) return source
+  check(!operations.some(op => op?.op === 'replaceMarkdown'), '整篇替换与定位改行不能混用，请分开提交')
+  return source.split('\n').map((raw, i) => {
+    const value = edits.get(i)
+    if (value === undefined || value === lines[i]) return raw
+    changes.push({ target: `L${i + 1}`, before: lines[i], after: value })
+    return value + raw.slice(lines[i].length) // Retain this line's original CRLF or LF.
+  }).join('\n')
+}
+
 function editText(source: string, operations: Operation[]) {
-  let markdown = source
+  const changes: Change[] = []
+  const base = editLines(source, operations, changes)
+  let markdown = base
   for (const op of operations) {
     switch (op?.op) {
+      case 'replaceLine': case 'setLine': break
       case 'replaceMarkdown':
         markdown = text(op.markdown, MAX_MARKDOWN)
         break
@@ -144,32 +186,21 @@ function editText(source: string, operations: Operation[]) {
         markdown += text(op.text, MAX_MARKDOWN)
         break
       }
-      case 'setLine': {
-        const lines = markdown.split('\n')
-        check(Number.isInteger(op.line) && op.line >= 1 && op.line <= lines.length, '行号超出文档范围')
-        const value = text(op.text, MAX_MARKDOWN)
-        check(!/[\r\n]/.test(value), 'setLine 仅支持单行文字')
-        const index = op.line - 1
-        lines[index] = value + (lines[index].endsWith('\r') ? '\r' : '')
-        markdown = lines.join('\n')
-        break
-      }
-      default: throw new Error('文档仅支持 setLine、append 或 replaceMarkdown')
+      default: throw new Error('文档仅支持 replaceLine、setLine、append 或 replaceMarkdown')
     }
     check(markdown.length <= MAX_MARKDOWN, '文档超过 32768 个字符')
   }
-  // Keep the original Markdown as the source of truth, including blank lines and CRLF.
-  // A single changed span avoids reporting every following line as a replacement.
-  const a = source.split('\n'), b = markdown.split('\n')
+  // For an append or a whole-document replacement, isolate the changed span.
+  const a = base.split('\n'), b = markdown.split('\n')
   let first = 0, lastA = a.length, lastB = b.length
   while (first < lastA && first < lastB && a[first] === b[first]) first++
   while (lastA > first && lastB > first && a[lastA - 1] === b[lastB - 1]) { lastA--; lastB-- }
-  const changes: Change[] = source === markdown ? [] : [{
+  if (base !== markdown) changes.push({
     target: `L${first + 1}`,
     before: a.slice(first, lastA).join('\n') || (first < lastA ? '（空行）' : ''),
     after: b.slice(first, lastB).join('\n') || (first < lastB ? '（空行）' : ''),
-  }]
-  return { next: { kind: 'doc' as const, markdown }, changes, warnings: [], blocked: false }
+  })
+  return { next: { kind: 'doc' as const, markdown }, changes, checks: [], warnings: [], blocked: false }
 }
 
 export function preview(draft: Draft, operations: Operation[], constraints: Constraint[] = []) {
@@ -210,16 +241,22 @@ export function preview(draft: Draft, operations: Operation[], constraints: Cons
       changes.push({ target, before: before.display[r][c], after: after.display[r][c], derived: true })
     }
   }))
+  const checks: CheckResult[] = []
   for (const rule of constraints) {
     check(finite(rule?.equals), '请提供有效的目标数值')
     const { r, c } = point(rule.a1)
-    if (!after) continue
-    const actual = after.values[r]?.[c]
-    if (typeof actual !== 'number' || actual !== rule.equals) {
-      warnings.push(`${address(r, c)}: 目标为 ${rule.equals}，实际为 ${actual ?? '空'}`)
-    }
+    const a1 = address(r, c)
+    const row = next.rows[r] ?? []
+    const raw = row[c] ?? null
+    const label = row.slice(0, c).reverse().find((v): v is string =>
+      typeof v === 'string' && !!v.trim() && !v.startsWith('=')) ?? a1
+    const result = after ? after.values[r]?.[c] : isFormula(raw) ? null : raw
+    const actual = result === '' ? null : result ?? null
+    const passed = actual === rule.equals
+    checks.push({ a1, label, expected: rule.equals, actual, passed, ...(isFormula(raw) ? { formula: raw } : {}) })
+    if (!passed) warnings.push(`${a1}: 目标为 ${rule.equals}，实际为 ${actual ?? (after ? '空' : '无法计算')}`)
   }
-  return { next, changes, warnings, blocked: warnings.length > 0 }
+  return { next, changes, checks, warnings, blocked: warnings.length > 0 }
 }
 
 export async function exportFile(draft: Draft, format: Format): Promise<Uint8Array> {

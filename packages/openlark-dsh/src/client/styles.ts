@@ -43,6 +43,18 @@ export const styles = `
 .ol-office .ol-changes>div {padding:6px 0;border-bottom:1px solid var(--line)}
 .ol-office .ol-changes del {color:var(--mute)}
 .ol-office .ol-changes ins {font-weight:600;text-decoration:none}
+.ol-office .ol-checks {overflow:auto;max-height:24vh;font-variant-numeric:tabular-nums}
+.ol-office .ol-check {padding:7px 10px;background:var(--tint);border-radius:7px}
+.ol-office .ol-check+.ol-check {margin-top:5px}
+.ol-office .ol-check.ol-failed {background:color-mix(in srgb,var(--dsw-alias-label-danger,#c44534) 9%,transparent)}
+.ol-office .ol-check .ol-bar {column-gap:16px;row-gap:0;margin-top:2px}
+.ol-office .ol-pass {color:var(--accent)}
+.ol-office .ol-changes.ol-doc-changes {max-height:46vh;tab-size:2}
+.ol-office .ol-doc-changes>.ol-diff {padding:0;border:0}
+.ol-office .ol-diff+.ol-diff {margin-top:10px}
+.ol-office .ol-diff>div {border-radius:6px;padding:6px 9px;background:var(--wash)}
+.ol-office .ol-diff>.ol-new {background:var(--tint)}
+.ol-office .ol-diff>div+div {margin-top:4px}
 .ol-office .ol-row {display:flex;align-items:center;gap:8px;min-width:0}
 .ol-office .ol-mono {font:12px/1.6 ui-monospace,monospace}
 .ol-office label {display:flex;align-items:center;gap:7px}

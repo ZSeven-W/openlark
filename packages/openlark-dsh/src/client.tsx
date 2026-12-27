@@ -126,21 +126,25 @@ function ToolCard({phase, block, sessionId, toolName, open}: {
   </div>
 }
 
-export const inject = ['slots', 'remote', 'remote.commands', 'sidebarRight', 'sidebarRightTabs']
+export const inject = ['slots', 'sidebarRight', 'sidebarRightTabs']
 export function apply(ctx: any): void {
   const open: Open = (session, path) => ctx.sidebarRight.openResource(address(session, path))
   const dispatch: Dispatch = async (session, request) => {
-    const input = '/openlark ' + encodeURIComponent(JSON.stringify(request))
-    const res = await ctx.remote.commands.execute(session, input, [])
-    if (!res.ok) return {ok:false, error: res.error?.message || 'DSH 命令执行失败'}
-    const value = res.value?.result ?? res.value
-    if (value?.kind !== 'success') return {ok:false, error: value?.text || '当前会话未启用 /openlark'}
     try {
-      const reply = JSON.parse(value.text)
+      const res = await fetch('api/openlark/request', {
+        method: 'POST', mode: 'same-origin', redirect: 'error',
+        headers: {'content-type': 'application/json'}, body: JSON.stringify({sessionId: session, request}),
+      })
+      if (!res.ok) return {ok:false, error: '无法连接 OpenLark，请检查 DSH 会话和插件版本。'}
+      const reply = await res.json()
       if (reply?.ok === true && reply.state?.view && reply.state.path === request.path) return reply
       return {ok:false, error: reply?.error || '工作区返回了无效的原稿'}
-    } catch { return {ok:false, error: '无法读取 OpenLark 响应'} }
+    } catch { return {ok:false, error: 'OpenLark 连接中断，请刷新并检查原稿状态。'} }
   }
+  // Suppress raw command payloads on replay of older sessions.
+  ctx.slots.inject('conversation.chat.commandview', () => ctx.slots.register({
+    name: 'conversation.chat.commandview', key: 'openlark',
+  }, () => null))
   const tabSlot = 'sidebar.right.pane.tab'
   ctx.effect(() => ctx.sidebarRightTabs.register({
     id: ID, kind: 'openlark', keepMounted: true, patterns: ['dsh-resource://openlark/**'], priority:'extension',

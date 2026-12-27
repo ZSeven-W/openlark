@@ -9,13 +9,23 @@ interface Execution {
   agent: { session: { id: string } }
   signal?: AbortSignal
 }
+interface Web {
+  effect(setup: () => () => Promise<void>, label: string): void
+  connection: { fetch: { register(route: {
+    path: string
+    methods: ['POST']
+    requestBody: 'buffered'
+    fetch(request: globalThis.Request): Promise<Response>
+  }): () => Promise<void> } }
+  sessionController: { resolveAgent(id: string): Promise<{ agent: Execution['agent'] } | { error: unknown }> }
+}
 interface Host {
   fs: Scope['fs']
   sandboxPolicy: { resolve(query: { session: Execution['agent']['session'] }): Scope['policy'] }
   tools: { register(tool: Record<string, unknown>): void }
   inject(
     services: string[],
-    fn: (ctx: { commands: { register(cmd: Record<string, unknown>): void } }) => void,
+    fn: (ctx: Web) => void,
   ): void
 }
 
@@ -54,7 +64,7 @@ const tools = {
   },
   propose: {
     description:
-      'Preview changes without saving. Use a numeric constraint to keep a total fixed. Ask the user to review and confirm in the OpenLark sidebar.',
+      'Preview without saving. Use constraints for all fixed amounts including totals. For a doc, use replaceLine with the exact original Markdown line (including list and checkbox markers). Use replaceMarkdown for a short rewrite or setLine with before for repeated lines. On mismatch use openlark_read. After a valid preview stop and wait for sidebar confirmation.',
     parameters: object(
       {
         path,
@@ -65,7 +75,8 @@ const tools = {
           items: {
             oneOf: [
               object({ op: { const: 'setCell' }, a1: address, value: cell }),
-              object({ op: { const: 'setLine' }, line: { type: 'integer', minimum: 1 }, text: str }),
+              object({ op: { const: 'replaceLine' }, before: str, text: str }),
+              object({ op: { const: 'setLine' }, line: { type: 'integer', minimum: 1 }, before: str, text: str }),
               object({ op: { const: 'append' }, text: str }),
               object({ op: { const: 'replaceMarkdown' }, markdown: str }),
             ],
@@ -95,8 +106,18 @@ const tools = {
 function forModel(state: State) {
   const { pending, ...saved } = state
   if (!pending) return saved
-  const { changes, warnings, blocked } = pending
-  return { ...saved, pending: { changes, warnings, blocked } }
+  const { changes, checks, warnings, blocked } = pending
+  return { ...saved, pending: { changes, checks, warnings, blocked } }
+}
+
+// Keep the saved Markdown intact. Send line numbers on explicit reads only,
+// without duplicating the entire document in the model context.
+function modelText(action: string, value: ReturnType<typeof forModel>) {
+  if (action !== 'read' || value.view.kind !== 'doc') return JSON.stringify(value)
+  const lines = value.view.markdown.split(/\r?\n/)
+  if (lines.length > 1000) return JSON.stringify(value)
+  const numberedLines = lines.map((text, i) => [i + 1, text])
+  return JSON.stringify({ ...value, view: { kind: 'doc', numberedLines } })
 }
 
 export function apply(ctx: Host) {
@@ -113,7 +134,7 @@ export function apply(ctx: Host) {
       output: {
         schema: { type: 'object' },
         render: (_: unknown, value: ReturnType<typeof forModel>) => [
-          { type: 'text', text: JSON.stringify(value) },
+          { type: 'text', text: modelText(action, value) },
         ],
         presentationMeta: (_: unknown, value: ReturnType<typeof forModel>) => ({
           path: value.path,
@@ -129,23 +150,26 @@ export function apply(ctx: Host) {
     })
   }
 
-  ctx.inject(['commands'], (child) => {
-    child.commands.register({
-      name: 'openlark',
-      description: 'OpenLark 表格与文档 · 请从右侧栏打开',
-      recordInput: false,
-      input: { hint: '由 OpenLark 面板调用' },
-      async handler(exec: Execution & { rawInput: string }) {
-        const input = exec.rawInput.trim()
-        if (!input) return { kind: 'success', text: '请在右侧栏选择 OpenLark，新建或打开表格与文档。' }
-        try {
-          const request = JSON.parse(decodeURIComponent(input))
-          const reply = await run(exec, request)
-          return { kind: 'success', text: JSON.stringify(reply) }
-        } catch {
-          return { kind: 'error', text: 'OpenLark 请求无效，请从侧栏重新打开文件。' }
-        }
+  // DSH Connection admits authenticated owner peers only on exact Fetch routes.
+  // Sidebar reads and review actions must never turn into transcript commands.
+  ctx.inject(['connection', 'sessionController'], (child) => {
+    child.effect(() => child.connection.fetch.register({
+      path: '/api/openlark/request',
+      methods: ['POST'],
+      requestBody: 'buffered',
+      async fetch(req) {
+        const reply = (value: Reply) => Response.json(value, { headers: { 'cache-control': 'no-store' } })
+        if (req.headers.get('content-type')?.split(';')[0].trim() !== 'application/json')
+          return reply({ ok: false, error: '请使用 JSON 请求' })
+        const body = await req.json().catch(() => null)
+        const { sessionId, request } = (body ?? {}) as { sessionId?: string; request?: Request }
+        if (typeof sessionId !== 'string' || !sessionId || !request)
+          return reply({ ok: false, error: '无效的 OpenLark 请求' })
+        const resolved = await child.sessionController.resolveAgent(sessionId)
+        if (!('agent' in resolved) || resolved.agent.session.id !== sessionId)
+          return reply({ ok: false, error: '无法打开此会话，请重新打开工作区' })
+        return reply(await run({ agent: resolved.agent, signal: req.signal }, request))
       },
-    })
+    }), 'openlark: sidebar requests')
   })
 }

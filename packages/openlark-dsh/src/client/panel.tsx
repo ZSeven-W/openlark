@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Format, Operation, Reply, Request, State } from '../types.ts'
+import type { Change, Format, Operation, Proposal, Reply, Request, State } from '../types.ts'
 import { SheetEditor, toOperations, type Edits } from './sheet.tsx'
 import { styles } from './styles.ts'
 
@@ -38,16 +38,50 @@ function Checklist({ markdown, update, locked }: {
   return tasks.length ? <details className="ol-card"><summary>待办事项 · {tasks.length}</summary>{tasks}</details> : null
 }
 
-function Review({ pending, busy, decide }: {
-  pending: NonNullable<State['pending']>; busy: boolean; decide: (action: 'apply' | 'discard') => void
+function Checks({ checks, changes }: Proposal) {
+  if (!checks?.length) return null
+  // Changes include derived cells, so a matching target alone does not imply an unchanged value.
+  const changed = new Set(changes.map(item => item.target))
+  return <section className="ol-checks" aria-label="数值校验">
+    {checks.map(({a1, label, expected, actual, passed, formula}, i) => {
+      const value = actual === null ? (formula ? '无法计算' : '（空）') : JSON.stringify(actual)
+      return <div key={i} className={passed ? 'ol-check' : 'ol-check ol-failed'}>
+        <div className="ol-row">
+          <b className="ol-grow">{label}{passed && !changed.has(a1) && '未变'}
+            {label !== a1 && <span className="ol-muted"> · {a1}</span>}</b>
+          <b className={passed ? 'ol-pass' : 'ol-error'}>{passed ? '校验通过' : '校验未通过'}</b>
+        </div>
+        <div className="ol-bar"><span>实际 <b>{value}</b></span><span>期望 {expected}</span></div>
+        {formula && <div className="ol-mono">{formula}</div>}
+      </div>
+    })}
+  </section>
+}
+
+function TextChange({target, before, after}: Change) {
+  return <div className="ol-diff">
+    {before && <div>
+      <div className="ol-muted">{after ? '修改前' : '删除'} · {target}</div>
+      <div>{before}</div>
+    </div>}
+    {after && <div className="ol-new">
+      <div className="ol-muted">{before ? '修改后' : `新增 · ${target}`}</div>
+      <div>{after}</div>
+    </div>}
+  </div>
+}
+
+function Review({ pending, isSheet, busy, decide }: {
+  pending: Proposal; isSheet: boolean; busy: boolean; decide: (action: 'apply' | 'discard') => void
 }) {
   return <section className="ol-card" aria-label="修改预览">
     <div className="ol-row"><b className="ol-grow">修改预览</b><span className="ol-muted">{pending.changes.length} 处变化</span></div>
-    <div className="ol-changes">
-      {pending.changes.map((item, i) => <div key={i}>
+    <Checks {...pending} />
+    <div className={isSheet ? 'ol-changes' : 'ol-changes ol-doc-changes'}>
+      {pending.changes.map((item, i) => isSheet ? <div key={i}>
         <div className="ol-muted">{item.target}{item.derived ? ' · 公式重算' : ''}</div>
         <del>{item.before || '（空）'}</del> → <ins>{item.after || '（空）'}</ins>
-      </div>)}
+      </div> : <TextChange key={i} {...item} />)}
     </div>
     {pending.warnings.map((warning, i) => <div key={i} className="ol-error">{warning}</div>)}
     {pending.blocked && <div className="ol-error">检查未通过，请放弃建议后调整。</div>}
@@ -147,7 +181,7 @@ function Editor({path, send, resource}: Props) {
     </div>
     <div className="ol-path">{path}{dirty ? ' · 尚未保存' : ''}</div>
     {feedback}
-    {pending && <Review pending={pending} busy={busy || external}
+    {pending && <Review pending={pending} isSheet={isSheet} busy={busy || external}
       decide={action => run({action,path,revision,id:pending.id})} />}
     {view.kind === 'sheet' ? <SheetEditor view={view} edits={edits} change={setEdits} locked={locked} />
       : <>

@@ -71,8 +71,8 @@ export class Office {
       case 'read':
         break
       case 'propose': {
-        const { next, changes, warnings, blocked } = preview(draft, r.operations, r.constraints)
-        const proposal = { id: randomUUID(), changes, warnings, blocked }
+        const { next, changes, checks, warnings, blocked } = preview(draft, r.operations, r.constraints)
+        const proposal = { id: randomUUID(), changes, checks, warnings, blocked }
         if (this.proposals.size >= 32 && !pending) throw new Error('待确认建议过多，请先处理已有建议')
         this.proposals.set(key, { proposal, revision, next, expires: now + 30 * 60_000 })
         break

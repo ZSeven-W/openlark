@@ -1,6 +1,6 @@
 {
   "name": "@zseven-w/dsh-openlark",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "private": true,
   "description": "Local spreadsheet and Markdown drafts for DSH with review, undo and Office export",
   "license": "SEE LICENSE IN LICENSE",
@@ -23,6 +23,7 @@
     "client": {
       "platform": "web",
       "inject": [
+        "@deepseek-ai/dsh-client-ui-chat",
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-tool",
@@ -35,11 +36,11 @@
   "dshHostRuntime": {
     "server": {
       "requiredServices": ["tools", "fs", "sandboxPolicy"],
-      "optionalServices": ["commands"],
+      "optionalServices": ["connection", "sessionController"],
       "requiredPackages": { "@deepseek-ai/dsh-tools": "0.2.2-rc.1" }
     },
     "client": {
-      "requiredServices": ["slots", "locale", "remote", "remote.commands", "sidebarRight", "sidebarRightTabs"],
+      "requiredServices": ["slots", "locale", "sidebarRight", "sidebarRightTabs"],
       "requiredPackages": { "react": ">=18" }
     }
   },

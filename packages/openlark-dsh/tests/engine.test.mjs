@@ -6,6 +6,8 @@ import { exportFile, normalizeDraft, preview, render } from '../dist/engine.js'
 const sheet = (...rows) => ({ kind: 'sheet', rows })
 const doc = markdown => ({ kind: 'doc', markdown })
 const set = (a1, value) => ({ op: 'setCell', a1, value })
+const replaceLine = (before, text) => ({ op: 'replaceLine', before, text })
+const setLine = (line, before, text) => ({ op: 'setLine', line, before, text })
 const decode = bytes => new TextDecoder().decode(bytes)
 const budget = sheet(['费用', '金额'], ['调研', 12000], ['样品', 8000], ['制作', 10000], ['合计', '=SUM(B2:B4)'])
 
@@ -33,10 +35,40 @@ test('preview reports direct and calculated changes without mutating the draft',
     { target: 'B5', before: '30000', after: '28000', derived: true },
   ])
   assert.equal(result.blocked, true)
+  assert.deepEqual(result.checks, [
+    { a1: 'B5', label: '合计', expected: 30000, actual: 28000, passed: false, formula: '=SUM(B2:B4)' },
+  ])
   assert.match(result.warnings[0], /B5.*30000.*28000/)
   assert.equal(render(budget).display[4][1], '30000')
   assert.equal(render(result.next).display[4][1], '28000')
   assert.equal(preview(budget, [...update, set('B4', 12000)], [{ a1: 'B5', equals: 30000 }]).blocked, false)
+})
+
+test('the spring quote shows both unchanged safeguards even when only B3 and B4 change', () => {
+  const quote = sheet(['春季上新报价'], ['项目', '报价（元）'], ['视觉设计', 10000],
+    ['前端开发', 16000], ['测试验收', 4000], ['合计', '=SUM(B3:B5)'])
+  const result = preview(quote, [set('B3', 8000), set('B4', 18000)],
+    [{ a1: 'b5', equals: 4000 }, { a1: 'B6', equals: 30000 }])
+  assert.deepEqual(result.changes.map(change => change.target), ['B3', 'B4'])
+  assert.deepEqual(result.checks, [
+    { a1: 'B5', label: '测试验收', expected: 4000, actual: 4000, passed: true },
+    { a1: 'B6', label: '合计', expected: 30000, actual: 30000, passed: true, formula: '=SUM(B3:B5)' },
+  ])
+  assert.equal(result.blocked, false)
+  assert.deepEqual(result.warnings, [])
+})
+
+test('checks preserve zero, return null for missing or broken values, and never omit failed rules', () => {
+  const result = preview(sheet(['余额', 5]), [set('B1', 0), set('C1', '=1/0')], [
+    { a1: 'B1', equals: 0 }, { a1: 'C1', equals: 0 }, { a1: 'A5', equals: 0 },
+  ])
+  assert.deepEqual(result.checks, [
+    { a1: 'B1', label: '余额', expected: 0, actual: 0, passed: true },
+    { a1: 'C1', label: '余额', expected: 0, actual: null, passed: false, formula: '=1/0' },
+    { a1: 'A5', label: 'A5', expected: 0, actual: null, passed: false },
+  ])
+  assert.equal(result.blocked, true)
+  assert.deepEqual(preview(budget, [set('B2', 3000)]).checks, [])
 })
 
 test('broken, external, volatile and spilling formulas are blocked on preview, creation and export', async () => {
@@ -99,16 +131,57 @@ test('XLSX carries editable formulas with cached results and keeps IDs as plain 
 
 test('one-based edits preserve Markdown spacing, CRLF and UTF-8 on disk', async () => {
   const source = doc('# 验收 📎\r\n\r\n- [ ] 模板  \r\n')
-  const result = preview(source, [{ op: 'setLine', line: 3, text: '- [x] 模板  ' }, { op: 'append', text: '结束' }])
+  const result = preview(source, [setLine(3, '- [ ] 模板  ', '- [x] 模板  '), { op: 'append', text: '结束' }])
   assert.equal(result.changes[0].target, 'L3')
   assert.equal(decode(await exportFile(result.next, 'md')), '# 验收 📎\r\n\r\n- [x] 模板  \r\n结束')
   assert.deepEqual(preview(source, [{ op: 'replaceMarkdown', markdown: '新文档' }]).next, doc('新文档'))
   const edit = preview(doc('正文'), [{ op: 'replaceMarkdown', markdown: '正文\n' }]).changes[0]
   assert.notEqual(edit.before, edit.after)
-  assert.throws(() => preview(source, [{ op: 'setLine', line: 0, text: 'x' }]))
-  assert.throws(() => preview(source, [{ op: 'setLine', line: 1, text: 'x\ny' }]))
+  assert.throws(() => preview(source, [setLine(0, '', 'x')]))
+  assert.throws(() => preview(source, [setLine(1, '# 验收 📎', 'x\ny')]))
   assert.throws(() => preview(source, [set('A1', 1)]))
   await assert.rejects(exportFile(source, 'xlsx'))
+})
+
+test('spring meeting regression rejects edits at lines 9 and 10 instead of displacing the two tasks', () => {
+  const prefix = '# 春季上新纪要\n\n## 决定\n\n- 上新上线时间：4 月 10 日\n- 预算：3 万元\n\n## 待办\n\n'
+  const first = '- [ ] 春禾：周三交付首页样稿（尚未完成）', second = '- [ ] 南舟：周五验收（尚未完成）'
+  const done = '- [x] 春禾：周三交付首页样稿', next = '- [ ] 南舟：下周一验收'
+  const source = doc(prefix + first + '\n' + second + '\n')
+  assert.throws(() => preview(source, [
+    { op: 'setLine', line: 9, text: done }, { op: 'setLine', line: 10, text: next },
+  ]), /before.*openlark_read/)
+  assert.throws(() => preview(source, [setLine(9, first, done), setLine(10, second, next)]), /9.*before.*openlark_read.*春禾/)
+  const result = preview(source, [replaceLine(first, done), replaceLine(second, next)])
+  assert.deepEqual(result.next, doc(prefix + done + '\n' + next + '\n'))
+  assert.deepEqual(result.changes, [
+    { target: 'L10', before: first, after: done }, { target: 'L11', before: second, after: next },
+  ])
+  assert.deepEqual(result.checks, [])
+  assert.deepEqual(preview(source, [setLine(10, first, done), setLine(11, second, next)]), result)
+  assert.equal(source.markdown, prefix + first + '\n' + second + '\n')
+})
+
+test('replaceLine requires an exact unique whole line, retaining spaces and mixed line endings', () => {
+  const source = doc('同名\r\n  标题  \n\r\n同名\r\n')
+  assert.throws(() => preview(source, [replaceLine('同名', '新')]), /重复.*setLine/)
+  assert.throws(() => preview(source, [replaceLine('标题', '新')]), /未找到.*openlark_read/)
+  assert.throws(() => preview(source, [replaceLine('  标题  ', '两\n行')]))
+  const result = preview(source, [setLine(4, '同名', '尾'), replaceLine('  标题  ', '  新  ')])
+  assert.equal(result.next.markdown, '同名\r\n  新  \n\r\n尾\r\n')
+  assert.deepEqual(result.changes.map(change => change.target), ['L2', 'L4'])
+})
+
+test('batch targets resolve only in the saved original and cannot overlap whole-document replacement', () => {
+  const source = doc('甲\n乙')
+  const first = replaceLine('甲', '乙')
+  assert.equal(preview(source, [first, replaceLine('乙', '丙')]).next.markdown, '乙\n丙')
+  assert.throws(() => preview(source, [replaceLine('乙', '丙'), replaceLine('丙', '丁')]), /未找到/)
+  assert.throws(() => preview(source, [first, setLine(1, '甲', '丙')]), /合并/)
+  assert.throws(() => preview(source, [{ op: 'append', text: '丙' }, replaceLine('丙', '丁')]), /未找到/)
+  const whole = { op: 'replaceMarkdown', markdown: '新稿' }
+  assert.throws(() => preview(source, [whole, first]), /不能混用/)
+  assert.throws(() => preview(source, [setLine(1, '甲', '丁'), whole]), /不能混用/)
 })
 
 test('DOCX has a single heading and a visible task checkbox', async () => {

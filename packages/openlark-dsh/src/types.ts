@@ -3,14 +3,16 @@ export type Cell = string | number | boolean | null
 export type Draft = { kind: 'doc'; markdown: string } | { kind: 'sheet'; rows: Cell[][] }
 export type Operation =
   | { op: 'setCell'; a1: string; value: Cell }
-  | { op: 'setLine'; line: number; text: string } // one-based
+  | { op: 'replaceLine'; before: string; text: string }
+  | { op: 'setLine'; line: number; before: string; text: string } // one-based, checked against original
   | { op: 'append'; text: string }
   | { op: 'replaceMarkdown'; markdown: string }
 export type Constraint = { a1: string; equals: number }
+export type CheckResult = { a1: string; label: string; expected: number; actual: Cell; passed: boolean; formula?: string }
 export type Change = { target: string; before: string; after: string; derived?: boolean }
 export type View = { kind: 'doc'; markdown: string } | { kind: 'sheet'; rows: Cell[][]; display: string[][] }
 export type Format = 'md' | 'docx' | 'csv' | 'xlsx'
-export type Proposal = { id: string; changes: Change[]; warnings: string[]; blocked: boolean }
+export type Proposal = { id: string; changes: Change[]; checks: CheckResult[]; warnings: string[]; blocked: boolean }
 export type State = {
   path: string
   revision: string

@@ -13,7 +13,7 @@ const propose = (revision, text = '新稿') => ({
   action: 'propose',
   path,
   revision,
-  operations: [{ op: 'setLine', line: 1, text }],
+  operations: [{ op: 'replaceMarkdown', markdown: text }],
 })
 const approve = (state) => ({ action: 'apply', path, revision: state.revision, id: state.pending.id })
 
@@ -136,19 +136,21 @@ test(
 test('model tools cannot request approval through extra arguments and emit only JSON metadata', async (t) => {
   const { scope } = await setup(t)
   const tools = new Map()
-  let command
+  let route
   apply({
     fs: scope.fs,
     sandboxPolicy: { resolve: () => scope.policy },
     tools: { register: (def) => tools.set(def.name, def) },
-    inject: (_, fn) =>
+    inject: (required, fn) => {
+      assert.deepEqual(required, ['connection', 'sessionController'])
       fn({
-        commands: {
-          register: (def) => {
-            command = def
-          },
+        effect: (fn) => fn(),
+        connection: { fetch: { register(def) { route = def } } },
+        sessionController: {
+          resolveAgent: async (id) => id === scope.session ? { agent: { session: { id } } } : { error: 'missing' },
         },
-      }),
+      })
+    },
   })
   assert.deepEqual(
     [...tools.keys()],
@@ -161,10 +163,42 @@ test('model tools cannot request approval through extra arguments and emit only 
   assert.ok(result.pending && !('id' in result.pending))
   const meta = tool.output.presentationMeta({}, result)
   assert.deepEqual(meta, JSON.parse(JSON.stringify(meta)))
-  const cmd = async (req) =>
-    JSON.parse((await command.handler({ ...exec, rawInput: encodeURIComponent(JSON.stringify(req)) })).text)
+  assert.equal(route.path, '/api/openlark/request')
+  assert.deepEqual(route.methods, ['POST'])
+  assert.equal(route.requestBody, 'buffered')
+  const cmd = async (request, sessionId = scope.session, mime = 'application/json') => {
+    const response = await route.fetch(new Request('http://localhost' + route.path, {
+      method: 'POST', headers: { 'content-type': mime }, body: JSON.stringify({ sessionId, request }),
+    }))
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    return response.json()
+  }
   const pending = (await cmd(read)).state
-  const masked = await tools.get('openlark_read').execute(approve(pending), exec)
+  assert.equal((await cmd(read, 'missing')).ok, false)
+  assert.equal((await cmd(approve(pending), scope.session, 'text/plain')).ok, false)
+  const reader = tools.get('openlark_read')
+  const masked = await reader.execute(approve(pending), exec)
   assert.deepEqual(masked.view, draft)
+  assert.deepEqual(JSON.parse(reader.output.render({}, masked)[0].text).view.numberedLines, [[1, '原稿']])
   assert.equal((await cmd(approve(pending))).state.view.markdown, '新稿')
+
+  const sheet = '表格.openlark.json'
+  const saved = await tools.get('openlark_create').execute({
+    path: sheet, draft: { kind: 'sheet', rows: [['设计', 10], ['开发', 20], ['总额', '=SUM(B1:B2)']] },
+  }, exec)
+  const suggest = (equals) => tool.execute({
+    path: sheet, revision: saved.revision,
+    operations: [{ op: 'setCell', a1: 'B1', value: 8 }, { op: 'setCell', a1: 'B2', value: 22 }],
+    constraints: [{ a1: 'B3', equals }],
+  }, exec)
+  const review = async () => (await cmd({ action: 'read', path: sheet })).state
+  const fail = await suggest(31)
+  assert.equal(fail.pending.blocked, true)
+  const blocked = await review()
+  assert.equal((await cmd({ ...approve(blocked), path: sheet })).ok, false)
+  const ok = await suggest(30)
+  assert.deepEqual((await review()).pending.checks, ok.pending.checks)
+  assert.deepEqual(ok.pending.checks, [
+    { a1: 'B3', label: '总额', expected: 30, actual: 30, passed: true, formula: '=SUM(B1:B2)' },
+  ])
 })

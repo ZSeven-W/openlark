@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
-function plugin() {
+function plugin(fetch) {
   let client
   const window = {
     __ModuleLoader__: {
@@ -19,6 +19,7 @@ function plugin() {
   }
   runInNewContext(readFileSync(new URL('../dist/client.js', import.meta.url), 'utf8'), {
     window,
+    fetch,
     EventTarget,
     Event,
     URL,
@@ -42,8 +43,14 @@ test('sidebar resource addresses round-trip Unicode and reject unrelated paths',
   assert.equal(parseAddress('dsh-resource://openlark/session/s/%GG'), undefined)
 })
 
-test('DSH registration exposes the guide, document tab, four cards and scoped command transport', async () => {
-  const { apply, address } = plugin()
+test('DSH registration exposes the guide, document tab, four cards and authenticated Fetch without chat commands', async () => {
+  const { apply, address } = plugin(async (route, options) => {
+    assert.equal(route, 'api/openlark/request')
+    assert.equal(options.mode, 'same-origin')
+    assert.equal(options.method, 'POST')
+    assert.deepEqual(JSON.parse(options.body), {sessionId: 'abc', request})
+    return {ok: true, json: async () => result}
+  })
   const tabs = [],
     slots = new Map(),
     path = '讲义.openlark.json'
@@ -59,16 +66,8 @@ test('DSH registration exposes the guide, document tab, four cards and scoped co
       },
     },
     sidebarRightTabs: { register: (tab) => tabs.push(tab) },
-    remote: {
-      commands: {
-        execute: async (session, input) => {
-          assert.equal(session, 'abc')
-          assert.equal(input, '/openlark ' + encodeURIComponent(JSON.stringify(request)))
-          return { ok: true, value: { result: { kind: 'success', text: JSON.stringify(result) } } }
-        },
-      },
-    },
   })
+  assert.equal(slots.get('openlark').name, 'conversation.chat.commandview')
   assert.equal(tabs.length, 2)
   const tab = tabs.find((t) => t.canOpen)
   assert.equal(tab.title(address('abc', path)), '讲义')
