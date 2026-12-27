@@ -15,7 +15,7 @@ done
 cp "$input"/pkg/{openlark_hosts.js,modules.js} "$tmp/src/pkg/"
 cp "$input"/pkg/*.wasm "$tmp/static/pkg/"
 cp "$input"/fonts/*.{otf,txt} "$tmp/static/fonts/"
-cat web/cloud.css web/home.css web/account.css web/dialogs.css >"$tmp/src/app.css"
+cat web/cloud.css web/home.css web/account.css web/dialogs.css web/workspace.css >"$tmp/src/app.css"
 bun build "$tmp/src/app.js" "$tmp/src/editor.js" "$tmp/src/app.css" \
   --target browser --format esm --minify --outdir "$tmp/static"
 python3 - "$tmp/static" "$out" <<'PY'

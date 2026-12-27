@@ -19,6 +19,8 @@ use web_sys::HtmlCanvasElement;
 pub struct OpenLarkWebHost {
     host: WgpuWindowHost,
     view: Entity<OpenLarkAppView>,
+    baseline: WorkspaceSnapshot,
+    pending: Option<WorkspaceSnapshot>,
     canvas: Box<HtmlCanvasElement>,
     dpr: f32,
 }
@@ -91,12 +93,14 @@ pub async fn start_openlark_web(
         account_name,
         js_sys::Date::new_0().to_iso_string().into(),
     );
-    let view = OpenLarkAppView::spawn_initial(host.app_mut(), Some(origin), Some(snapshot));
+    let view = OpenLarkAppView::spawn_initial(host.app_mut(), Some(origin), Some(snapshot.clone()));
     host.mount_root_view(&view);
 
     Ok(OpenLarkWebHost {
         host,
         view,
+        baseline: snapshot,
+        pending: None,
         canvas,
         dpr,
     })
@@ -249,6 +253,50 @@ impl OpenLarkWebHost {
             .read_entity(&self.view, |v| v.live_sync_status.clone())
     }
 
+    pub fn dirty(&self)->bool{
+        self.host.read_entity(&self.view,|v|v.snapshot!=self.baseline)
+    }
+    pub fn start_save(&mut self,revision:f64)->Result<String,JsValue>{
+        let current=self.host.read_entity(&self.view,|v|v.snapshot.clone());
+        let revision=revision as u64;
+        let msg=if revision==0{
+            serde_json::to_string(&json!({"revision":0,"snapshot":current}))
+        }else{
+            serde_json::to_string(&openlark_core::cloud_changes::Delta::between(revision,&self.baseline,&current))
+        }.map_err(|_|JsValue::from_str("invalid change"))?;
+        self.pending=Some(current);
+        Ok(msg)
+    }
+    pub fn confirm_save(&mut self){
+        if let Some(saved)=self.pending.take(){self.baseline=saved}
+    }
+    pub fn saved_json(&self)->Result<String,JsValue>{
+        serde_json::to_string(&self.baseline).map_err(|_|JsValue::from_str("invalid baseline"))
+    }
+    pub fn rebase(&mut self,remote:&str)->i32{
+        let Ok(server)=serde_json::from_str::<WorkspaceSnapshot>(remote) else{return -1};
+        let count=self.host.update_entity(&self.view,|v,cx|v.integrate_cloud(&self.baseline,&server,cx));
+        if let Some(n)=count{self.baseline=server;self.pending=None;n as i32}else{-1}
+    }
+    pub fn recover(&mut self,old:&str,edited:&str)->bool{
+        let (Ok(base),Ok(local))=(serde_json::from_str::<WorkspaceSnapshot>(old),serde_json::from_str::<WorkspaceSnapshot>(edited)) else{return false};
+        self.host.update_entity(&self.view,|v,cx|{
+            let previous=std::mem::replace(&mut v.snapshot,local);
+            if v.integrate_cloud(&base,&previous,cx).is_some(){true}else{v.snapshot=previous;false}
+        })
+    }
+    pub fn save_status(&mut self,label:String){
+        self.host.update_entity(&self.view,|v,cx|{v.live_sync_status=label;cx.notify()})
+    }
+    pub fn take_link(&mut self)->Option<String>{
+        self.host.update_entity(&self.view,|v,_|v.take_link_action())
+    }
+    pub fn finish_link(&mut self,id:f64,response:&str){
+        self.host.update_entity(&self.view,|v,cx|v.finish_link(id as u64,response,cx))
+    }
+    pub fn evidence(&mut self,id:f64,locator:&str){
+        self.host.update_entity(&self.view,|v,cx|v.visit_evidence(id as u64,locator,cx))
+    }
     pub fn workspace_json(&self) -> Result<String, JsValue> {
         self.host.read_entity(&self.view, |v| {
             serde_json::to_string(&v.snapshot)

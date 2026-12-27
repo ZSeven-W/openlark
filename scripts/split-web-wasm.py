@@ -15,8 +15,9 @@ import tempfile
 # Keep this routing table together with the split manifest. Drive can render
 # Wiki directly and the three document-list pages share the same Home view.
 VIEWS = {
-    'library': (['home', 'drive', 'wiki', 'org', 'trash'],
-                ['home', 'recent', 'favorites', 'drive', 'wiki', 'org', 'trash']),
+    'library': (['home'], ['home', 'recent', 'favorites']),
+    'browse': (['drive', 'wiki'], ['drive', 'wiki']),
+    'manage': (['org', 'trash'], ['org', 'trash']),
     'writer': (['doc'], ['doc']),
     'sheet': (['sheet'], ['sheet']),
     'base': (['base'], ['base']),
@@ -98,6 +99,18 @@ def split(source, out):
         if run.returncode or 'does not exist' in run.stderr:
             raise RuntimeError(run.stderr[:600])
     routes = {slug:part for part, (_, slugs) in VIEWS.items() for slug in slugs}
+    # Preserve cross-module exports and table offsets; optimize only after
+    # extracting the entry groups, when the symbol names are no longer needed.
+    for binary in out.glob('*.wasm'):
+        optimized = binary.with_suffix('.opt')
+        subprocess.run(['wasm-opt', str(binary), '-Oz', '--strip-debug',
+                        '--enable-bulk-memory', '--enable-nontrapping-float-to-int',
+                        '--enable-sign-ext', '--enable-reference-types', '--enable-multivalue',
+                        '--enable-mutable-globals', '-o', str(optimized)], check=True)
+        if optimized.stat().st_size < binary.stat().st_size:
+            optimized.replace(binary)
+        else:
+            optimized.unlink()
     sizes = {part:(out / (part+'.wasm')).stat().st_size for part in ['core', *VIEWS]}
     if min(sizes.values()) < 1024:
         raise RuntimeError('Empty module in Web bundle')

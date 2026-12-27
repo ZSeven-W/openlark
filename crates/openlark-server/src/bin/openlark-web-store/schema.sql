@@ -25,3 +25,23 @@ CREATE TABLE IF NOT EXISTS ol_web_feedback (
   KEY by_account (space_id, created_at),
   KEY recent (created_at)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ol_web_chunks (
+  space_id BINARY(32) NOT NULL,
+  part INT UNSIGNED NOT NULL,
+  payload MEDIUMBLOB NOT NULL,
+  PRIMARY KEY(space_id,part)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ol_web_links (
+  space_id BINARY(32) NOT NULL,
+  doc_id BIGINT UNSIGNED NOT NULL,
+  digest BINARY(32) NOT NULL,
+  expires BIGINT UNSIGNED NOT NULL,
+  editable BOOLEAN NOT NULL,
+  pass_hash VARBINARY(32),
+  failures INT UNSIGNED NOT NULL DEFAULT 0,
+  retry_after BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY(space_id,doc_id),
+  UNIQUE KEY link_token(digest)
+) ENGINE=InnoDB;

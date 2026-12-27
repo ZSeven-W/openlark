@@ -37,6 +37,25 @@ export function setupFiles(api, download, refreshQuota, retrySave) {
   const notice = el("file-notice");
   const empty = el("file-empty");
   const removeDialog = el("remove-file");
+  const filter = document.createElement("input");
+  filter.type = "search";
+  filter.className = "attachment-filter";
+  filter.hidden = true;
+  dialog.querySelector(".list-heading").append(filter);
+  let all = [];
+  const displayFiles = () => {
+    filter.hidden = !all.length;
+    filter.placeholder = t("搜索附件");
+    filter.setAttribute("aria-label",filter.placeholder);
+    const value = filter.value.trim().toLocaleLowerCase();
+    const files = all.filter(file => file.name.toLocaleLowerCase().includes(value));
+    count.textContent = value ? files.length + " / " + all.length : all.length;
+    empty.hidden = files.length > 0;
+    empty.querySelector("span").textContent = all.length ? t("没有匹配的附件") : t("还没有附件");
+    list.hidden = !files.length;
+    list.replaceChildren(...files.map(row));
+  };
+  filter.oninput = displayFiles;
   let request = 0, busy = false, dragDepth = 0;
   localize(dialog, true);
   localize(removeDialog, true);
@@ -117,10 +136,8 @@ export function setupFiles(api, download, refreshQuota, retrySave) {
     try {
       const [files] = await Promise.all([api("files").then((r) => r.json()), refreshQuota()]);
       if (id !== request) return;
-      count.textContent = files.length;
-      empty.hidden = files.length > 0;
-      list.hidden = !files.length;
-      list.replaceChildren(...files.map(row));
+      all = files;
+      displayFiles();
       say(message, "success");
     } catch (e) {
       if (id === request) failed(e);
@@ -133,6 +150,7 @@ export function setupFiles(api, download, refreshQuota, retrySave) {
       return;
     }
     ++request;
+    filter.value="";
     lock(true);
     let sent = 0;
     try {
@@ -159,7 +177,7 @@ export function setupFiles(api, download, refreshQuota, retrySave) {
 
   el("files-btn").onclick = () => {
     dialog.classList.toggle("dark-profile", Boolean(window.__openlarkHost?.dark_mode()));
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) { filter.value="";dialog.showModal(); }
     if (!busy) refresh();
   };
   drop.onclick = () => picker.click();

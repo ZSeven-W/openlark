@@ -45,6 +45,9 @@ enum Outcome {
     Quota(Usage),
     Files(Vec<File>, Usage),
     Reload(Box<Loaded>),
+    Rebase(Box<Loaded>),
+    Link(u64, String),
+    Offline(bool),
     Discard(Box<Loaded>, Box<WorkspaceSnapshot>),
     Logout,
     Feedback(u16),
@@ -65,7 +68,7 @@ pub struct Cloud {
     session: Option<Arc<Session>>,
     work: Option<mpsc::Receiver<Task>>,
     cancel: Arc<AtomicBool>,
-    base: Option<Box<WorkspaceSnapshot>>,
+    base: Option<Arc<WorkspaceSnapshot>>,
     revision: u64,
     pending_since: Option<Instant>,
     next_check: Instant,
@@ -221,7 +224,21 @@ impl Cloud {
         });
         self.photo = Some(rx);
         self.revision = loaded.saved.revision;
-        self.base = Some(host.read_entity(&editor, |v| Box::new(v.snapshot.clone())));
+        self.base = Some(host.read_entity(&editor, |v| Arc::new(v.snapshot.clone())));
+        if let Some((old, local)) = crate::draft::load(&session.account) {
+            if self.base.as_deref() == Some(&local) {
+                crate::draft::clear(&session.account)
+            } else if confirm("此账号有未同步的加密草稿。现在恢复并与云端合并？")
+            {
+                host.update_entity(&editor, |v, cx| {
+                    let remote = std::mem::replace(&mut v.snapshot, local);
+                    if v.integrate_cloud(&old, &remote, cx).is_none() {
+                        v.snapshot = remote;
+                        v.push_toast("自动恢复失败，已保留加密草稿", ToastKind::Warning, cx);
+                    }
+                });
+            }
+        }
         self.pending_since = None;
         self.conflict = false;
         self.next_quota = Instant::now() + Duration::from_secs(60);
@@ -267,6 +284,9 @@ impl Cloud {
                     }
                     self.session = Some(session);
                     self.conflict = loaded.saved.revision != self.revision;
+                    if self.conflict && self.merge(host, &editor, *loaded) {
+                        self.conflict = false;
+                    }
                     host.mount_root_view(&editor);
                     if self.conflict {
                         error(host, &editor, Error::Conflict)
@@ -307,11 +327,38 @@ impl Cloud {
                 let Some(v) = view.as_ref() else { return };
                 match result {
                     Ok(Outcome::Saved(saved, snapshot)) => {
-                        self.base = Some(snapshot);
+                        self.base = Some(Arc::from(snapshot));
                         self.revision = saved.revision;
                         self.pending_since = None;
                         usage(host, v, saved.usage);
-                        status(host, v, "已同步");
+                        status(
+                            host,
+                            v,
+                            &format!("已同步 {}", chrono::Local::now().format("%H:%M")),
+                        );
+                    }
+                    Ok(Outcome::Link(id, reply)) => {
+                        host.update_entity(v, |v, cx| v.finish_link(id, &reply, cx))
+                    }
+                    Ok(Outcome::Offline(backed)) => {
+                        self.next_check = Instant::now() + Duration::from_secs(6);
+                        self.closing = false;
+                        self.sign_out = false;
+                        status(
+                            host,
+                            v,
+                            if backed {
+                                "待同步 · 草稿已保护"
+                            } else {
+                                "待同步 · 请勿退出"
+                            },
+                        );
+                    }
+                    Ok(Outcome::Rebase(loaded)) => {
+                        self.conflict = !self.merge(host, v, *loaded);
+                        if self.conflict {
+                            error(host, v, Error::Conflict)
+                        }
                     }
                     Ok(Outcome::Discard(loaded, before)) => {
                         if host.read_entity(v, |v| v.snapshot == *before) {
@@ -389,11 +436,54 @@ impl Cloud {
         }
     }
 
+    fn merge(&mut self, host: &mut WgpuWindowHost, v: &View, loaded: Loaded) -> bool {
+        let Some(base) = self.base.as_deref() else {
+            return false;
+        };
+        let Some(server) = loaded.snapshot else {
+            return false;
+        };
+        let Some(n) = host.update_entity(v, |v, cx| v.integrate_cloud(base, &server, cx)) else {
+            return false;
+        };
+        self.base = Some(Arc::new(server));
+        self.revision = loaded.saved.revision;
+        usage(host, v, loaded.saved.usage);
+        status(
+            host,
+            v,
+            if n > 0 {
+                "已留冲突副本"
+            } else if self.dirty(host, v) {
+                "已合并 · 待同步"
+            } else {
+                "已同步"
+            },
+        );
+        self.next_check = Instant::now() + Duration::from_millis(400);
+        true
+    }
     fn save(&mut self, host: &mut WgpuWindowHost, view: &View, session: Arc<Session>) {
         let revision = self.revision;
         let snapshot = host.read_entity(view, |v| Box::new(v.snapshot.clone()));
         status(host, view, "同步中");
-        self.run(move || Ok(Outcome::Saved(session.save(revision, &snapshot)?, snapshot)));
+        let Some(base) = self.base.clone() else {
+            return;
+        };
+        self.run(move || match session.save(revision, &snapshot, &base) {
+            Ok(saved) => {
+                crate::draft::clear(&session.account);
+                Ok(Outcome::Saved(saved, snapshot))
+            }
+            Err(e) => {
+                let backed = crate::draft::save(&session.account, &base, &snapshot).is_some();
+                match e {
+                    Error::Conflict => session.load().map(|s| Outcome::Rebase(Box::new(s))),
+                    Error::Network | Error::Timeout => Ok(Outcome::Offline(backed)),
+                    _ => Err(e),
+                }
+            }
+        });
     }
 
     fn file_action(&mut self, session: Arc<Session>, i: usize, delete: bool) {
@@ -588,6 +678,29 @@ impl Cloud {
             }
             return (true, false);
         };
+        if let Some(body) = host.update_entity(v, |v, _| v.take_link_action()) {
+            let mut cmd = serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default();
+            let id = cmd["id"].as_u64().unwrap_or_default();
+            if cmd["action"] == "copy" {
+                let ok = arboard::Clipboard::new()
+                    .and_then(|mut c| c.set_text(cmd["value"].as_str().unwrap_or_default()))
+                    .is_ok();
+                host.update_entity(v, |v, cx| {
+                    v.finish_link(id, if ok { r#"{"copied":true}"# } else { "{}" }, cx)
+                });
+            } else if cmd["action"] == "share" && (self.dirty(host, v) || self.conflict) {
+                host.update_entity(v, |v, cx| v.finish_link(id, "{}", cx));
+                if !self.conflict {
+                    self.save(host, v, session);
+                }
+            } else {
+                if cmd["action"] == "share" {
+                    cmd["revision"] = self.revision.into();
+                }
+                self.run(move || Ok(Outcome::Link(id, session.links(cmd).unwrap_or_default())));
+            }
+            return (true, false);
+        }
         if let Some(body) = host.update_entity(v, |v, _| v.take_feedback()) {
             self.run(move || Ok(Outcome::Feedback(session.feedback(body))));
             return (true, false);

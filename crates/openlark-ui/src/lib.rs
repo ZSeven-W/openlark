@@ -2,6 +2,9 @@
 //! aligned with OpenLark's visual design system (`#FFFFFF` canvas, `#F5F6F7` sidebar, `#1456F0` primary).
 
 pub mod app_view;
+mod evidence;
+#[path = "sharing.rs"]
+mod cloud_links;
 pub mod block_editor;
 pub mod caret_text;
 pub mod doc_collab;

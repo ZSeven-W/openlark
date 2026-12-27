@@ -444,7 +444,7 @@ fn render_document_canvas(
     };
     let gutter_w = if compact { 0.0 } else { 44.0 };
     // Matching outer gutters keep the text itself centered in the remaining workspace.
-    let page_max_w = 800.0 + gutter_w;
+    let page_max_w = if view.focus_layout.is_some() { 710.0 } else { 800.0 } + gutter_w;
     let page_w = (canvas_w - pad_x * 2.0 - gutter_w).min(page_max_w);
     let content_w = (page_w - gutter_w).max(120.0);
 
@@ -718,7 +718,7 @@ fn render_document_canvas(
         let is_sole_empty = view.doc_blocks.len() == 1
             && block.kind == BlockKind::Paragraph
             && block.text.is_empty();
-        let is_find_hit = find_match_blocks.contains(&block.id);
+        let is_find_hit = view.evidence_block==Some(block.id) || find_match_blocks.contains(&block.id);
 
         blocks_col = blocks_col.child(render_block_row(
             view,
@@ -759,20 +759,16 @@ fn render_document_canvas(
             });
         });
 
-    page = page
-        .child(blocks_col)
-        .child(
-            div()
-                .w_full()
-                .pt(24.0)
-                .child(doc_extras::render_doc_reactions_bar(
-                    view,
-                    compact,
-                    theme,
-                    entity.clone(),
-                )),
-        )
-        .child(end_spacer);
+    page = page.child(blocks_col);
+    if view.web_storage {
+        let count:usize=view.doc_blocks.iter().map(|b|b.text.chars().count()).sum();
+        let locale=view.admin_extras.locale;
+        page=page.child(h_flex().id("doc-statistics").pt(22.).pl(gutter_w).gap(8.).items_center()
+             .child(text(format!("{count} {} · {} {}",locale.text("字","characters"),view.doc_blocks.len(),locale.text("个内容块","blocks"))).size(11.5).color(theme.kit.text_muted)));
+    }else{
+        page=page.child(div().w_full().pt(24.).child(doc_extras::render_doc_reactions_bar(view,compact,theme,entity.clone())));
+    }
+    page=page.child(end_spacer);
 
     h_flex()
         .w_full()

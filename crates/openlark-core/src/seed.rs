@@ -882,6 +882,7 @@ pub fn default_snapshot() -> WorkspaceSnapshot {
     };
 
     WorkspaceSnapshot {
+        visits: Default::default(),
         user,
         workspaces,
         collaborators,

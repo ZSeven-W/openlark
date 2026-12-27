@@ -7,6 +7,7 @@ pub fn workspace(
     created_at: String,
 ) -> WorkspaceSnapshot {
     let mut snapshot = saved.unwrap_or_else(|| WorkspaceSnapshot {
+        visits: Default::default(),
         user: User {
             id: 1,
             name: String::new(),

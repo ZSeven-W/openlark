@@ -98,7 +98,7 @@ impl Error {
             Self::Canceled => "已取消登录",
             Self::Conflict => "云端有新版本，请先导出副本再重新加载",
             Self::Full => "云空间已满，请先清理附件",
-            Self::TooLarge => "工作区上限 8 MB，单个附件上限 20 MB",
+            Self::TooLarge => "工作区快照上限 64 MB，单个附件上限 20 MB",
             Self::File => "无法读写文件，请检查路径和权限",
             Self::Keychain => "无法访问系统凭据，请检查授权",
             Self::Browser => "无法打开系统浏览器",
@@ -384,20 +384,34 @@ impl Session {
         }
         Ok(v)
     }
-    pub fn save(&self, revision: u64, snapshot: &WorkspaceSnapshot) -> Result<Saved> {
+    pub fn save(
+        &self,
+        revision: u64,
+        snapshot: &WorkspaceSnapshot,
+        base: &WorkspaceSnapshot,
+    ) -> Result<Saved> {
         #[derive(serde::Serialize)]
         struct Save<'a> {
             revision: u64,
             snapshot: &'a WorkspaceSnapshot,
         }
-        let result: Saved = read(
+        let request = if revision == 0 {
             self.request(Method::PUT, "snapshot")
-                .json(&Save { revision, snapshot }),
-        )?;
+                .json(&Save { revision, snapshot })
+        } else {
+            self.request(Method::PATCH, "snapshot").json(
+                &openlark_core::cloud_changes::Delta::between(revision, base, snapshot),
+            )
+        };
+        let result: Saved = read(request)?;
         if revision.checked_add(1) != Some(result.revision) {
             return Err(Error::Invalid);
         }
         Ok(result)
+    }
+    pub fn links(&self, body: serde_json::Value) -> Result<String> {
+        let response: serde_json::Value = read(self.request(Method::POST, "snapshot").json(&body))?;
+        Ok(response.to_string())
     }
     pub fn feedback(&self, body: String) -> u16 {
         let Ok(request) = serde_json::from_str::<serde_json::Value>(&body) else {

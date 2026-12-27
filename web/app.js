@@ -1,5 +1,6 @@
 import { initLanguage, t } from "./language.js";
-import { openCloud, bindCloud, readWorkspace } from "./cloud.js";
+import { openShare } from "./share.js";
+import { command, openCloud, bindCloud, readWorkspace } from "./cloud.js";
 import { accountPanel } from "./account.js";
 import { mountHome } from "./home.js";
 
@@ -59,6 +60,13 @@ function progressBox() {
 async function start() {
   const splash = $("openlark-boot");
   const label = splash.querySelector("span");
+  if (location.hash.startsWith("#share=")) {
+    await initLanguage();
+    return openShare(location.hash.slice(7));
+  }
+  window.addEventListener("hashchange",()=>{
+    if(location.hash.startsWith("#share="))location.reload();
+  });
   const [cloud] = await Promise.all([openCloud(), initLanguage()]);
   if (!cloud) {
     const reason = new URLSearchParams(location.search).get("cloud");
@@ -92,6 +100,11 @@ async function start() {
     loader.show(selection.label || t("打开编辑器"), () => {
       ++version;
     });
+    if (cloud.changes && selection.view==="doc" && selection.action==="open") {
+      command("preview",{id:Number(selection.value)}).then(({text})=>{
+        if(current() && !window.__openlarkHost)loader.preview(text);
+      }).catch(()=>{});
+    }
     const data = readWorkspace().then((workspace) => {
       if (current() && selection.view === "doc" && selection.action === "open") {
         const doc = workspace.snapshot?.docContents.find(
@@ -133,7 +146,26 @@ async function start() {
       entering = false;
     }
   }
-  mountHome($("openlark-home"), cloud, enter, ui);
+  const home = $("openlark-home");
+  mountHome(home, cloud, enter, ui);
+  // Only prepare the requested editor after deliberate pointer intent.
+  // Opening a profile or typing in search never pulls in WebAssembly.
+  if (!navigator.connection?.saveData) {
+    let hover;
+    home.addEventListener("pointerover", e => {
+      clearTimeout(hover);
+      const row=e.target.closest("[data-open]");
+      if (!row || e.pointerType!=="mouse") return;
+      const d=cloud.docs.find(doc=>String(doc.id)===row.dataset.open);
+      if (!d || d.kind==="folder")return;
+      hover=setTimeout(()=>{
+        if(!row.isConnected||!row.matches(":hover"))return;
+        import(new URL("./editor.js",import.meta.url).href)
+          .then(m=>m.preload(d.kind==="board"?"whiteboard":d.kind)).catch(()=>{});
+      },450);
+    });
+    home.addEventListener("exit-home",()=>clearTimeout(hover),{once:true});
+  }
   profile.refresh();
   splash.remove();
   performance.mark("openlark-home-ready");

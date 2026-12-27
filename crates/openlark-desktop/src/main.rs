@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod cloud;
+mod draft;
 mod cloud_api;
 mod language;
 mod login;

@@ -257,12 +257,12 @@ pub(crate) fn render(
         let locked = doc && view.doc_locked;
         let state = if locked {
             t(locale, "common.locked")
-        } else if view.server_connected {
+        } else if view.server_connected || view.web_storage {
             &view.live_sync_status
         } else {
             t(locale, "common.saved")
         };
-        let saved = !locked && (!view.server_connected || state == "已同步");
+        let saved = !locked && (!(view.server_connected||view.web_storage) || state.starts_with("已同步") || state.starts_with("已保存") || state.starts_with("Saved"));
         let muted = theme.kit.text_muted;
         let mut sync = h_flex()
             .id("hdr-save-state")
@@ -288,7 +288,20 @@ pub(crate) fn render(
         .flex_shrink_0()
         .items_center()
         .gap(if wide { 5.0 } else { 2.0 });
-    if wide || (!view.remote_peers.is_empty() && width >= 600.0) {
+    if doc && (wide || view.focus_layout.is_some()) {
+        let focus=entity.clone();
+        let active=view.focus_layout.is_some();
+        let title=if active {locale.text("退出专注","Exit focus")}else{locale.text("专注","Focus")};
+        actions=actions.child(h_flex().id("hdr-writing").px(9.).h(29.).rounded(7.).gap(6.).items_center()
+            .when(active,|d|d.bg(theme.active_bg))
+            .hover(|s|s.bg(theme.hover_bg)).cursor_pointer()
+            .a11y_role(jian_ui::accesskit::Role::Button).a11y_label(title)
+            .on_click(move|_,_,app|focus.update(app,|v,cx|{v.toggle_writing();cx.notify()}))
+            .child(icons::SvgIcon::new(15.,vec![icons::IconLayer::Stroke{
+                d:if active{"M9 3V9H3 M15 3V9H21 M3 15H9V21 M15 21V15H21"}else{"M3 9V3H9 M15 3H21V9 M3 15V21H9 M15 21H21V15"},color:if active{accent}else{ink},width:1.8}]))
+            .child(text(title).size(12.5).color(if active{accent}else{ink})));
+    }
+    if view.focus_layout.is_none() && (wide || (!view.remote_peers.is_empty() && width >= 600.0)) {
         actions = actions.child(collaborators(view, theme, entity.clone()));
     }
     let e = entity.clone();

@@ -421,14 +421,17 @@ pub(super) fn render(
                 .child(button("files", tr("刷新", "Refresh"), false))
                 .child(button("hide-files", tr("收起", "Hide"), false)),
         );
-        if files.is_empty() {
-            body = body.child(
-                text(tr("暂无附件", "No attachments"))
-                    .size(13.0)
-                    .color(kit.text_secondary),
-            );
+        let query = cx.read_entity(&view.attachment_filter).value().trim().to_lowercase();
+        if !files.is_empty() {
+            body = body.child(h_flex().items_center().gap(8.)
+                .child(icons::search(15.,kit.text_secondary))
+                .child(text(tr("搜索附件","Search attachments")).size(12.).color(kit.text_secondary))
+                .child(div().flex_1().min_w(0.).child(Input::new("hosted-attachment-filter",view.attachment_filter.clone()).theme(kit))));
         }
-        for (i, (name, size)) in files.iter().enumerate() {
+        if files.is_empty() || !files.iter().any(|(name,_)|name.to_lowercase().contains(&query)) {
+            body=body.child(text(if files.is_empty(){tr("暂无附件","No attachments")}else{tr("没有匹配的附件","No matching attachments")}).size(13.).color(kit.text_secondary));
+        }
+        for (i,(name,size)) in files.iter().enumerate().filter(|(_, (name,_))|name.to_lowercase().contains(&query)) {
             let file_button = |remove: bool| {
                 let e = entity.clone();
                 h_flex()

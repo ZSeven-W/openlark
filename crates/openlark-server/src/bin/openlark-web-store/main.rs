@@ -4,7 +4,9 @@ mod db;
 mod device;
 mod feedback;
 mod files;
+mod links;
 mod vault;
+mod workspace;
 use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Query, State},
@@ -39,6 +41,7 @@ enum Error {
     Missing,
     Busy,
     Quota,
+    TooLarge,
 }
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
@@ -47,6 +50,7 @@ impl IntoResponse for Error {
             Error::BadInput => StatusCode::BAD_REQUEST,
             Error::Conflict => StatusCode::CONFLICT,
             Error::Missing => StatusCode::NOT_FOUND,
+            Error::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Error::Quota => StatusCode::INSUFFICIENT_STORAGE,
             Error::Busy => StatusCode::TOO_MANY_REQUESTS,
             _ => StatusCode::SERVICE_UNAVAILABLE,
@@ -150,7 +154,7 @@ fn home_index(snapshot: Option<&WorkspaceSnapshot>, revision: u64, used: u64) ->
         .unwrap_or_default();
     json!({
         "revision": revision, "used": used, "limit": db::FREE_BYTES,
-        "docs": docs, "workspaces": workspaces,
+        "docs": docs, "workspaces": workspaces, "visits":snapshot.map(|s| &s.visits), "changes":true,
         "memoryCount": snapshot.map_or(0, |s| s.noema.active_memories().len()),
     })
 }
@@ -162,18 +166,7 @@ async fn load(
 ) -> Result<Json<Value>> {
     let space = identity(&a.ticket_key, &h)?;
     let used = a.db.usage(space).await?;
-    let (revision, snapshot) = match a.db.read(space).await? {
-        Some((rev, encrypted)) => {
-            let clear = a.vault.open(
-                &format!("workspace/{}/{rev}", hex::encode(space)),
-                &encrypted,
-            )?;
-            let snapshot: WorkspaceSnapshot =
-                serde_json::from_slice(&clear).map_err(|_| Error::Data)?;
-            (rev, Some(snapshot))
-        }
-        None => (0, None),
-    };
+    let (revision, snapshot) = workspace::load(&a, space).await?;
     match query.view.as_deref() {
         Some("home") => Ok(Json(home_index(snapshot.as_ref(), revision, used))),
         None => Ok(Json(json!({
@@ -207,15 +200,7 @@ struct Save {
 async fn save(State(a): State<Arc<Storage>>, h: HeaderMap, body: Bytes) -> Result<Json<Value>> {
     let space = identity(&a.ticket_key, &h)?;
     let incoming: Save = serde_json::from_slice(&body).map_err(|_| Error::BadInput)?;
-    let rev = incoming.revision.checked_add(1).ok_or(Error::BadInput)?;
-    let clear = serde_json::to_vec(&incoming.snapshot).map_err(|_| Error::BadInput)?;
-    let encrypted = a
-        .vault
-        .seal(&format!("workspace/{}/{rev}", hex::encode(space)), &clear)?;
-    let used = a.db.write(space, incoming.revision, encrypted).await?;
-    Ok(Json(
-        json!({"revision":rev,"used":used,"limit":db::FREE_BYTES}),
-    ))
+    workspace::save(&a, space, incoming.revision, incoming.snapshot, None).await
 }
 
 async fn serve(listen: SocketAddr, router: Router) -> Result<()> {
@@ -296,7 +281,13 @@ async fn main() -> Result<()> {
             "/api/cloud/snapshot",
             get(load)
                 .put(save)
-                .layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+                .patch(workspace::patch)
+                .post(workspace::command)
+                .layer(DefaultBodyLimit::max(66 * 1024 * 1024)),
+        )
+        .route(
+            "/api/public/share",
+            axum::routing::post(links::access).layer(DefaultBodyLimit::max(5 * 1024 * 1024)),
         )
         .route(
             "/api/cloud/files",

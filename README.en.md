@@ -31,6 +31,21 @@
 
 OpenLark is a self-hostable, open-source collaborative office suite. It ships its own binary CRDT and four real-time collaboration hubs, persists to embedded SQLite (WAL), and renders one native interface on desktop, mobile and the web through the [jian](https://github.com/ZSeven-W/jian) GPU UI toolkit (`wgpu` / `winit`). It also provides a single-binary CLI, an MCP server, and 16 `@zseven-w/*` TypeScript SDKs powered by Rust WebAssembly.
 
+## Your data, your choice
+
+Start with [the hosted app in mainland China](https://ol.zseven.cn) or [the international site](https://ol.zseven.tech). You can also run the collaboration server on your own infrastructure.
+
+- **Free hosting.** Each ZSeven account gets 1 GB across Web and desktop. A workspace snapshot can be up to 64 MiB and each cloud attachment up to 20 MiB.
+- **Self-hosting.** Run your own server and manage your own data volumes, accounts and backups. [Move a hosted workspace and its attachments](deploy/cloud-migration.md) into a fresh directory on your server. Keep the unencrypted archive private.
+- **Connection interrupted?** Keep editing an already open desktop workspace. Failed saves try to keep an encrypted recovery draft. Sync resumes on reconnect. Competing document edits are preserved as separate copies. Initial sign-in requires a connection.
+- **Choose your AI provider.** Search runs on the client by default. Only enable a provider if you want your questions and matching excerpts sent to that endpoint. Chat Completions, Responses and Anthropic Messages are supported.
+
+Moving a self-hosted workspace back to the cloud, batch conversion to and from standard formats and scheduled backups to your own storage are on the roadmap.
+
+### New in 0.5.3
+
+Find text and spreadsheet cells, jump to evidence from search and Q&A, and switch to focus mode while writing. Hosted links are view-only by default. Choose an expiry of 1, 7 or 30 days and an optional password. Anyone with the link and required password can open the shared text without signing in. You can enable Markdown edits for documents. Creating a replacement, revoking the link or moving the file to trash invalidates the previous link.
+
 ## Screenshots
 
 <table>

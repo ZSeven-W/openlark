@@ -56,7 +56,15 @@ location = /_openlark_auth {
 - Send the four exact paths `/api/cloud/login`, `callback`, `session` and `logout` to the regional session process. Never log callback URLs, request bodies, cookies, or authorization headers. Keep `/verify` private.
 - For feedback, snapshot, quota, files and file-by-ID requests, use an internal GET authorization subrequest to `/verify`. Replace the incoming `X-OpenLark-Ticket` with the subrequest response header. Strip browser credentials before proxying to the store. Use mutually authenticated TLS on the cross-region link. Keep the store listener and readiness endpoints private.
 - A first login starts with a personal, empty workspace. The snapshot is saved with optimistic revision checks. A stale write returns 409. Cloud storage covers the serialized workspace model and explicitly uploaded files. It does not provide live collaborative editing.
-- Each account gets 1,073,741,824 bytes across both sites, counting serialized workspace content and file payloads. A transaction locks the account row before accepting growth. An over-limit request returns 507. Downloads, deletions and non-growing changes remain possible. A single file may be up to 20 MiB, and a snapshot request up to 8 MiB. There is no billing flow.
+- Each account gets 1,073,741,824 bytes across both sites, counting serialized workspace content and file payloads. A transaction locks the account row before accepting growth. An over-limit request returns 507. Downloads, deletions and non-growing changes remain possible. A single file may be up to 20 MiB, and a snapshot request up to 64 MiB. There is no billing flow.
+
+## 0.5.3 upgrade
+
+Back up the database and vault key. Run the new binary's `init` mode before switching your service. It creates the encrypted snapshot continuation table and the link grants table. Existing single-row snapshots remain readable. Older storage binaries cannot read multi-part snapshots. Keep the new reader installed when rolling back the UI. The snapshot limit is 64 MiB, independent of the per-account limit. Reserve sufficient memory for decoding and validating each workspace.
+
+The protected `/api/cloud/snapshot` route now also accepts PATCH for revision-checked document updates and POST for search, preview, flags and link management. Forward those methods through the existing identity verifier. Allow 66 MiB for snapshot requests on both hops. A 409 must never be retried as an unconditional write.
+
+Expose **only the exact POST path** `/api/public/share` to the store without SSO. Set a 5 MiB request limit, disable caching and request logging, and strip the incoming authorization, ticket and cookie headers. Use the same internal mTLS hop as storage for secondary regions. The visitor submits the capability from the URL fragment and the optional password in the JSON body. Never forward it as a query string. Edits require a current content version and a live editable grant. Never put a user-supplied URL into a proxy destination.
 
 ## Feedback inbox (0.5.2)
 

@@ -600,7 +600,7 @@ pub fn render_home_view(
 
     content = content.child(bar_row);
 
-    let filtered: Vec<&DocMeta> = view
+    let mut filtered: Vec<&DocMeta> = view
         .snapshot
         .docs
         .iter()
@@ -614,6 +614,11 @@ pub fn render_home_view(
         })
         .collect();
 
+    if active_tab==HomeTab::Recent {
+        filtered.sort_by_key(|d|std::cmp::Reverse(view.snapshot.visits.get(&d.id).copied().unwrap_or_default()));
+    }else if active_tab==HomeTab::Updated{
+        filtered.sort_by(|a,b|b.updated_at.cmp(&a.updated_at));
+    }
     let all_ids: Vec<u64> = filtered.iter().map(|d| d.id).collect();
     if !view.selected_doc_ids.is_empty() {
         let e_sel_all = entity.clone();
@@ -1241,7 +1246,9 @@ pub fn render_home_view(
                         .when(!compact, |d| {
                             d.child(
                                 div().w(86.0).flex_shrink_0().child(
-                                    text(doc.updated_at.clone())
+                                    text(if active_tab==HomeTab::Recent {
+                                        crate::evidence::when_opened(view.snapshot.visits.get(&doc.id).copied(),locale)
+                                    }else{doc.updated_at.chars().take(10).collect()})
                                         .size(12.5)
                                         .color(theme.kit.text_muted),
                                 ),

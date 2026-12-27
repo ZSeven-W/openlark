@@ -11,6 +11,9 @@ pub mod grid_write;
 pub mod graph_layout;
 mod graph_svg;
 pub mod hosted;
+#[path = "changes.rs"]
+pub mod cloud_changes;
+pub mod discovery;
 pub mod llm_wiki;
 mod llm_wiki_reverse;
 pub mod model;

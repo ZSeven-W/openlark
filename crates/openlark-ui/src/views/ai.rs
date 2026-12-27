@@ -30,10 +30,7 @@ pub fn render_ai_panel(
     let (extra_pl, extra_pr) =
         super::top_band_extra_insets(window, profile.mode != LayoutMode::Expanded, 96.0);
     let e_model = entity.clone();
-    let e_p0 = entity.clone();
-    let e_p1 = entity.clone();
-    let e_p2 = entity.clone();
-    let e_p3 = entity.clone();
+
     let e_clear = entity.clone();
     let e_send = entity.clone();
     let e_enter = entity.clone();
@@ -395,7 +392,8 @@ pub fn render_ai_panel(
                     let mut cites = h_flex().w_full().gap(6.0).flex_wrap().pt(2.0);
                     for (ci, c) in doc_cites.iter().enumerate() {
                         let e_cite = entity.clone();
-                        let src_id = c.source_id;
+                        let src_id = c.explain.iter().find_map(|x|x.strip_prefix("doc:")?.parse::<u64>().ok()).unwrap_or(c.source_id);
+                        let locator=c.explain.first().cloned().unwrap_or_default();
                         let is_design = c.source_type == "design";
                         let kind = if is_design {
                             "design"
@@ -425,7 +423,7 @@ pub fn render_ai_panel(
                                         if is_design {
                                             this.switch_module(NavModule::Design);
                                         } else {
-                                            this.open_doc(src_id, tcx);
+                                            this.visit_evidence(src_id,&locator,tcx);
                                         }
                                         tcx.notify();
                                     });
@@ -444,89 +442,7 @@ pub fn render_ai_panel(
     }
 
     if !has_conversation || compact_drawer {
-        let prompt_card = |id: &'static str,
-                           kind: &str,
-                           title: &'static str,
-                           desc: &'static str,
-                           prompt: &'static str,
-                           e_target: Entity<OpenLarkAppView>| {
-            v_flex()
-                .id(id)
-                .when(!compact_drawer, |d| d.flex_1().min_w(210.0))
-                .when(compact_drawer, |d| d.w_full())
-                .p(12.0)
-                .gap(4.0)
-                .rounded(10.0)
-                .bg(theme.surface_card)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .hover(|s| s.bg(theme.active_bg).border_color(theme.kit.accent))
-                .cursor_pointer()
-                .on_click(move |_, _, app| {
-                    e_target.update(app, |this, tcx| {
-                        this.ask_ai(prompt, tcx);
-                        tcx.notify();
-                    });
-                })
-                .child(
-                    h_flex()
-                        .gap(6.0)
-                        .items_center()
-                        .child(icons::file_kind(kind, 14.0))
-                        .child(
-                            text(title)
-                                .size(13.0)
-                                .weight(600)
-                                .color(theme.kit.text_primary),
-                        ),
-                )
-                .child(
-                    text(desc)
-                        .size(11.5)
-                        .color(theme.kit.text_muted),
-                )
-        };
-
-        let prompt_grid = if compact_drawer {
-            v_flex()
-                .w_full()
-                .gap(8.0)
-                .child(prompt_card("ai-q-weekly", "doc", "总结本周核心进展", "汇总同步服务与协同内核文档", "总结本周核心进展", e_p0))
-                .child(prompt_card("ai-q-sync", "doc", "梳理 P2 同步设计", "提取 CRDT 水位线与重连机制", "梳理 P2 同步服务设计", e_p1))
-                .child(prompt_card("ai-q-sheet", "sheet", "分析 Q4 营收表", "拆解 D6 联动总营收与产品线", "分析 Q4 营收表", e_p2))
-                .child(prompt_card("ai-q-arch", "board", "解读四端架构", "回顾纯 Rust Jian UI 与 Axum 方案", "OpenLark Jian UI 四端架构", e_p3))
-        } else {
-            v_flex()
-                .w_full()
-                .gap(10.0)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap(10.0)
-                        .child(prompt_card("ai-q-weekly", "doc", "总结本周核心进展", "汇总同步服务与协同内核文档", "总结本周核心进展", e_p0))
-                        .child(prompt_card("ai-q-sync", "doc", "梳理 P2 同步设计", "提取 CRDT 水位线与重连机制", "梳理 P2 同步服务设计", e_p1)),
-                )
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap(10.0)
-                        .child(prompt_card("ai-q-sheet", "sheet", "分析 Q4 营收表", "拆解 D6 联动总营收与产品线", "分析 Q4 营收表", e_p2))
-                        .child(prompt_card("ai-q-arch", "board", "解读四端架构", "回顾纯 Rust Jian UI 与 Axum 方案", "OpenLark Jian UI 四端架构", e_p3)),
-                )
-        };
-
-        turns_inner = turns_inner.child(
-            v_flex()
-                .w_full()
-                .gap(8.0)
-                .child(
-                    text("推荐提问")
-                        .size(12.0)
-                        .weight(600)
-                        .color(theme.kit.text_muted),
-                )
-                .child(prompt_grid),
-        );
+        turns_inner=turns_inner.child(suggestions(view,theme,entity.clone(),compact_drawer));
     }
 
     let scroll_body = if compact_drawer {
@@ -632,4 +548,23 @@ pub fn render_ai_panel(
         .child(header)
         .child(turns_col)
         .child(composer)
+}
+
+pub(super) fn suggestions(view:&OpenLarkAppView,theme:OpenLarkTheme,entity:Entity<OpenLarkAppView>,compact_drawer:bool)->Div{
+    let locale=view.admin_extras.locale;
+        let mut suggestions=v_flex().w_full().gap(8.);
+        let docs=openlark_core::discovery::recent(&view.snapshot);
+        let heading=if docs.is_empty(){locale.text("添加文档后，可在这里查找原文依据","Add a document to get started")}else{locale.text("从最近的资料开始","Ask about recent files")};
+        suggestions=suggestions.child(text(heading).size(12.).color(theme.kit.text_secondary));
+        let mut cards=if compact_drawer{v_flex().gap(7.).w_full()}else{h_flex().gap(8.).w_full()};
+        for (i,d) in docs.into_iter().take(3).enumerate(){
+            let e=entity.clone();let title=d.title.chars().take(if compact_drawer{16}else{10}).collect::<String>();
+            let prompt=format!("{}「{}」",locale.text("总结","Summarize"),d.title);
+            cards=cards.child(h_flex().id(["ws-ai-q1","ws-ai-q2","ws-ai-q3"][i]).when(compact_drawer,|d|d.w_full()).when(!compact_drawer,|d|d.flex_1().min_w(0.)).px(10.).h(50.).gap(7.).items_center().overflow_hidden()
+                .rounded(9.).border_1().border_color(theme.kit.border).cursor_pointer().hover(|d|d.bg(theme.active_bg))
+                .child(icons::file_kind(&d.kind,16.)).child(text(title).size(13.).color(theme.kit.text_primary))
+                .child(div().flex_1()).child(icons::chevron_right(14.,theme.kit.text_muted))
+                .on_click(move|_,_,app|e.update(app,|v,cx|{v.ask_ai(&prompt,cx);cx.notify()})));
+        }
+    suggestions.child(cards)
 }

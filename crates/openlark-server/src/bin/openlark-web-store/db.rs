@@ -9,7 +9,7 @@ pub struct Db(Pool);
 pub type FeedbackRow = (Vec<u8>, Vec<u8>, String, Vec<u8>);
 pub type FileRow = (Vec<u8>, Vec<u8>, u64);
 
-fn db_error(e: mysql::Error) -> Error {
+pub(super) fn db_error(e: mysql::Error) -> Error {
     match e {
         mysql::Error::MySqlError(ref err) if err.code == 1062 => Error::Conflict,
         mysql::Error::MySqlError(ref err) => {
@@ -21,6 +21,7 @@ fn db_error(e: mysql::Error) -> Error {
 }
 
 pub const FREE_BYTES: u64 = 1024 * 1024 * 1024;
+const PART: usize = 2 * 1024 * 1024;
 const ENVELOPE_BYTES: u64 = 12 + 16; // AES-GCM nonce and tag are not user storage.
 
 fn check_quota(used: u64, old: u64, new: u64) -> Result<()> {
@@ -33,10 +34,14 @@ fn check_quota(used: u64, old: u64, new: u64) -> Result<()> {
 
 // Serialize every capacity-increasing mutation against the same account row.
 // An account can upload its first attachment before making its first edit.
-fn lock_usage(tx: &mut mysql::Transaction<'_>, space: Space) -> Result<(u64, u64)> {
+pub(super) fn lock_usage(tx: &mut mysql::Transaction<'_>, space: Space) -> Result<(u64, u64)> {
     tx.exec_drop("INSERT INTO ol_web_spaces(space_id,revision,sealed_snapshot) VALUES (?,0,X'') ON DUPLICATE KEY UPDATE revision=revision",(&space[..],)).map_err(db_error)?;
     let (rev,len):(u64,u64)=tx.exec_first("SELECT revision,OCTET_LENGTH(sealed_snapshot) FROM ol_web_spaces WHERE space_id=? FOR UPDATE",(&space[..],)).map_err(db_error)?.ok_or(Error::Storage)?;
-    Ok((rev, len.saturating_sub(ENVELOPE_BYTES)))
+    Ok((rev, len.saturating_sub(ENVELOPE_BYTES) + extra(tx, space)?))
+}
+
+fn extra(c: &mut impl Queryable, space: Space) -> Result<u64> {
+    c.exec_first("SELECT CAST(COALESCE(SUM(OCTET_LENGTH(payload)),0) AS UNSIGNED) FROM ol_web_chunks WHERE space_id=?",(&space[..],)).map_err(db_error)?.ok_or(Error::Storage)
 }
 
 fn file_usage(c: &mut impl Queryable, space: Space) -> Result<u64> {
@@ -72,7 +77,7 @@ impl Db {
         Pool::new(opts).map(Self).map_err(db_error)
     }
 
-    async fn run<T, F>(&self, f: F) -> Result<T>
+    pub(super) async fn run<T, F>(&self, f: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut PooledConn) -> Result<T> + Send + 'static,
@@ -108,6 +113,8 @@ impl Db {
                 "SELECT space_id,request_id,sealed_body,created_at FROM ol_web_feedback LIMIT 0",
             )
             .map_err(db_error)?;
+            conn.query_drop("SELECT space_id,part,payload FROM ol_web_chunks LIMIT 0").map_err(db_error)?;
+            conn.query_drop("SELECT space_id,doc_id,digest,expires,editable,pass_hash FROM ol_web_links LIMIT 0").map_err(db_error)?;
             conn.query_drop("SELECT space_id,revision,sealed_snapshot FROM ol_web_spaces LIMIT 0")
                 .map_err(db_error)?;
             conn.query_drop(
@@ -146,11 +153,15 @@ impl Db {
 
     pub async fn read(&self, s: Space) -> Result<Option<(u64, Vec<u8>)>> {
         self.run(move |conn| {
-            conn.exec_first(
-                "SELECT revision,sealed_snapshot FROM ol_web_spaces WHERE space_id=? AND revision>0",
-                (&s[..],),
-            )
-            .map_err(db_error)
+            let mut tx=conn.start_transaction(mysql::TxOpts::default()).map_err(db_error)?;
+            let found:Option<(u64,Vec<u8>)>=tx.exec_first("SELECT revision,sealed_snapshot FROM ol_web_spaces WHERE space_id=? AND revision>0",(&s[..],)).map_err(db_error)?;
+            let Some((revision,mut body))=found else{return Ok(None)};
+            if body.len()>=PART {
+                let parts:Vec<Vec<u8>>=tx.exec("SELECT payload FROM ol_web_chunks WHERE space_id=? ORDER BY part",(&s[..],)).map_err(db_error)?;
+                for p in parts{body.extend(p)}
+            }
+            tx.commit().map_err(db_error)?;
+            Ok(Some((revision,body)))
         })
         .await
     }
@@ -166,12 +177,20 @@ impl Db {
                 .unwrap_or(0);
             Ok(len
                 .saturating_sub(ENVELOPE_BYTES)
+                .saturating_add(extra(c, space)?)
                 .saturating_add(file_usage(c, space)?))
         })
         .await
     }
 
-    pub async fn write(&self, space: Space, revision: u64, body: Vec<u8>) -> Result<u64> {
+    pub async fn write(
+        &self,
+        space: Space,
+        revision: u64,
+        body: Vec<u8>,
+        live: std::collections::HashSet<u64>,
+        guard: Option<Vec<u8>>,
+    ) -> Result<u64> {
         self.run(move |c| {
             let mut tx=c.start_transaction(mysql::TxOpts::default()).map_err(db_error)?;
             let (current,previous)=lock_usage(&mut tx,space)?;
@@ -179,7 +198,19 @@ impl Db {
             let files=file_usage(&mut tx,space)?;
             let bytes=(body.len() as u64).saturating_sub(ENVELOPE_BYTES);
             check_quota(files.saturating_add(previous),previous,bytes)?;
-            tx.exec_drop("UPDATE ol_web_spaces SET sealed_snapshot=?,revision=revision+1 WHERE space_id=? AND revision=?",(body,&space[..],revision)).map_err(db_error)?;
+            if let Some(digest)=guard {
+                let ok:Option<u64>=tx.exec_first("SELECT doc_id FROM ol_web_links WHERE space_id=? AND digest=? AND editable=1 AND expires>UNIX_TIMESTAMP() FOR UPDATE",(&space[..],digest)).map_err(db_error)?;
+                if ok.is_none(){return Err(Error::Unauthorized)}
+            }
+            let links:Vec<u64>=tx.exec("SELECT doc_id FROM ol_web_links WHERE space_id=? FOR UPDATE",(&space[..],)).map_err(db_error)?;
+            for id in links.into_iter().filter(|id|!live.contains(id)){
+                tx.exec_drop("DELETE FROM ol_web_links WHERE space_id=? AND doc_id=?",(&space[..],id)).map_err(db_error)?;
+            }
+            tx.exec_drop("DELETE FROM ol_web_chunks WHERE space_id=?",(&space[..],)).map_err(db_error)?;
+            for (i,chunk) in body.chunks(PART).enumerate().skip(1) {
+                tx.exec_drop("INSERT INTO ol_web_chunks(space_id,part,payload) VALUES(?,?,?)",(&space[..],i as u32,chunk)).map_err(db_error)?;
+            }
+            tx.exec_drop("UPDATE ol_web_spaces SET sealed_snapshot=?,revision=revision+1 WHERE space_id=? AND revision=?",(&body[..body.len().min(PART)],&space[..],revision)).map_err(db_error)?;
             if tx.affected_rows()!=1 {return Err(Error::Conflict);}
             tx.commit().map_err(db_error)?;
             Ok(files+bytes)

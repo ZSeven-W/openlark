@@ -271,6 +271,7 @@ pub struct OpenLarkAppView {
     pub theme_mode: ThemeMode,
     pub density_override: Option<Density>,
     pub safe_area: SafeAreaInsets,
+    pub(crate) focus_layout: Option<(bool,bool,bool)>,
     pub sidebar_collapsed: bool,
     pub pinned_open: bool,
     pub docs_tree_open: bool,
@@ -312,6 +313,8 @@ pub struct OpenLarkAppView {
     pub hosted: crate::views::settings::hosted::HostedPanel,
     pub(crate) feedback: crate::views::settings::feedback::Feedback,
     pub(crate) knowledge_model: crate::views::knowledge_model::KnowledgeModel,
+    pub(crate) links:crate::cloud_links::Panel,
+    pub(crate) evidence_block:Option<u64>,
     pub web_storage: bool,
     pub web_action: Option<&'static str>,
     pub server_url: String,
@@ -336,6 +339,8 @@ pub struct OpenLarkAppView {
     pub(crate) wasm_http: Option<openlark_core::wasm_client::WasmHttpBridge>,
 
     pub focus_handle: FocusHandle,
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) attachment_filter: Entity<InputState>,
     pub search_input: Entity<InputState>,
     pub formula_input: Entity<InputState>,
     pub ai_input: Entity<InputState>,
@@ -438,12 +443,14 @@ impl OpenLarkAppView {
         let first_wiki_id = snapshot.wiki_spaces.first().map(|s| s.id);
         let tree_roots = build_drive_tree_nodes(&snapshot.docs);
 
+        #[cfg(not(target_arch="wasm32"))]
+        let attachment_filter=app.new_entity(|_|InputState::new(""));
         let search_input =
             app.new_entity(|_| InputState::new("").with_placeholder("搜索标题和正文…"));
         let formula_input = app
             .new_entity(|_| InputState::new(initial_formula).with_placeholder("输入值或公式，如 =B2*C2"));
         let ai_input = app.new_entity(|_| {
-            InputState::new("").with_placeholder("向知识库 AI 提问（如：分析 Q4 营收表）…")
+            InputState::new("").with_placeholder("输入问题，查找工作区中的依据…")
         });
         let new_title_input =
             app.new_entity(|_| InputState::new("").with_placeholder("输入新文档/表格/看板标题…"));
@@ -596,6 +603,7 @@ impl OpenLarkAppView {
                 theme_mode: ThemeMode::Light,
                 density_override: None,
                 safe_area: SafeAreaInsets::default(),
+                focus_layout: None,
                 sidebar_collapsed: false,
                 pinned_open: true,
                 docs_tree_open: true,
@@ -634,6 +642,8 @@ impl OpenLarkAppView {
                 server_connected: connected,
                 #[cfg(not(target_arch = "wasm32"))]
                 hosted: Default::default(),
+                links:Default::default(),
+                evidence_block:None,
                 feedback: Default::default(),
                 knowledge_model: Default::default(),
                 web_storage,
@@ -659,6 +669,8 @@ impl OpenLarkAppView {
                 #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
                 wasm_http: initial_wasm_http,
                 focus_handle: cx.focus_handle(),
+                #[cfg(not(target_arch="wasm32"))]
+                attachment_filter,
                 search_input,
                 formula_input,
                 ai_input,
@@ -692,6 +704,7 @@ impl OpenLarkAppView {
                 openpencil,
             };
             if web_storage {
+                view.doc_extras.doc_reactions.clear();
                 view.admin_extras.upload_queue.items.clear();
                 view.live_sync_status = "ZSeven".to_owned();
                 view.admin_extras.auth.current_display_name = view.snapshot.user.name.clone();
@@ -869,7 +882,24 @@ impl OpenLarkAppView {
         self.board_resizing_node = None;
     }
 
+    pub(crate) fn toggle_writing(&mut self) {
+        if let Some((sidebar, outline, comments))=self.focus_layout.take() {
+            self.sidebar_collapsed=sidebar;
+            self.doc_outline_open=outline;
+            self.doc_comments_open=comments;
+        } else {
+            self.focus_layout=Some((self.sidebar_collapsed,self.doc_outline_open,self.doc_comments_open));
+            self.sidebar_collapsed=true;
+            self.doc_outline_open=false;
+            self.doc_comments_open=false;
+            self.ai_drawer_open=false;
+            self.share_drawer_open=false;
+        }
+    }
+
     pub fn switch_module(&mut self, module: NavModule) {
+        if module!=NavModule::Doc && self.focus_layout.is_some(){self.toggle_writing()}
+        self.evidence_block=None;
         self.cancel_design_drag();
         self.editor_menu = None;
         self.active_module = module;
@@ -967,6 +997,11 @@ impl OpenLarkAppView {
         else {
             return;
         };
+        if kind!="doc" && self.focus_layout.is_some(){self.toggle_writing()}
+        self.evidence_block=None;
+        if kind!="folder" {
+            self.snapshot.visits.insert(doc_id,crate::evidence::timestamp());
+        }
         if kind == "folder" {
             self.active_drive_folder_id = Some(doc_id);
             self.active_module = NavModule::Drive;

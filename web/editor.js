@@ -53,6 +53,11 @@ function ensure(part) {
   return parts.get(part);
 }
 
+export function preload(view) {
+  // Do not replace an in-flight progress listener.
+  return ensure(routes[view]);
+}
+
 export function prepare(view, progress) {
   notify = progress;
   if (!preparation) {
@@ -64,7 +69,8 @@ export function prepare(view, progress) {
         if (!r.ok) throw new Error("无法加载字体");
         return r.arrayBuffer();
       }),
-    ]).then(([, bytes]) => register_openlark_font(new Uint8Array(bytes)));
+    ]).then(([, bytes]) => register_openlark_font(new Uint8Array(bytes)))
+      .catch(error=>{preparation=null;throw error;});
     preparation.catch(() => {
       preparation = null;
     });
@@ -94,10 +100,10 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
     }
     profile.align(host);
   };
-  let saved;
   try {
-    saved = host.workspace_json();
+    await ui.rescue(host);
     if (!host.launch(selection.action, selection.value)) throw new Error("文件已变更，请刷新目录");
+    if(selection.locator)host.evidence(Number(selection.value),selection.locator);
     await ensure(routes[host.view_key()]);
     if (!isCurrent()) {
       host.free();
@@ -109,7 +115,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
     throw err;
   }
   window.__openlarkHost = host;
-  ui.attach(host, cloud, saved);
+  ui.attach(host, cloud);
   const home = document.getElementById("openlark-home");
   home.dispatchEvent(new Event("exit-home"));
   home.remove();
@@ -207,6 +213,8 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
     if (suspended) return;
     const rect = canvas.getBoundingClientRect();
     host.on_pointer_up(e.clientX - rect.left, e.clientY - rect.top);
+    const link = host.take_link();
+    if (link) ui.link(host,link);
     needsRender = true;
     syncImeOverlay();
   });
@@ -324,6 +332,8 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
   let previous = host.view_key();
   const tick = async () => {
     const syncedCount = host.poll_sync();
+    const link=host.take_link();
+    if(link) ui.link(host,link);
     const report = host.take_feedback();
     if (report) ui.sendFeedback(host, report);
     const action = host.take_web_action();

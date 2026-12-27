@@ -534,6 +534,7 @@ pub fn render_share_panel(
 ) -> Div {
     let locale = view.admin_extras.locale;
     let e_close = entity.clone();
+    if view.web_storage { return crate::cloud_links::render(view,theme,entity); }
     let e_invite = entity.clone();
     let e_invite_key = entity.clone();
     let e_role = entity.clone();
@@ -860,36 +861,14 @@ pub fn render_overlays(
     let e_search_clear = entity.clone();
     let search_inp_clear = view.search_input.clone();
 
-    let matching_docs: Vec<(&openlark_core::model::DocMeta, bool)> = view
-        .snapshot
-        .docs
-        .iter()
-        .filter(|d| !d.trashed && d.kind != "folder")
-        .filter_map(|d| {
-            if search_q.is_empty() {
-                return Some((d, false));
-            }
-            let title_hit = d.title.to_ascii_lowercase().contains(&search_q)
-                || d.location.to_ascii_lowercase().contains(&search_q)
-                || d.creator_name.to_ascii_lowercase().contains(&search_q);
-            if title_hit {
-                return Some((d, false));
-            }
-            let body_hit = view
-                .snapshot
-                .doc_contents
-                .iter()
-                .find(|c| c.doc_id == d.id)
-                .is_some_and(|c| c.markdown.to_ascii_lowercase().contains(&search_q));
-            if body_hit {
-                Some((d, true))
-            } else {
-                None
-            }
-        })
-        .take(6)
-        .collect();
-
+    let matches=if view.search_open && !search_q.is_empty() {
+        openlark_core::discovery::search(&view.snapshot,&search_q,false,10)
+    }else{Vec::new()};
+    let matching_docs:Vec<_>=if !view.search_open{Vec::new()}else if search_q.is_empty(){
+        openlark_core::discovery::recent(&view.snapshot).into_iter().take(6).map(|d|(d,None)).collect()
+    }else{
+        matches.iter().filter_map(|h|view.snapshot.docs.iter().find(|d|d.id==h.doc_id&&!d.trashed).map(|d|(d,Some(h)))).take(6).collect()
+    };
     let match_count = matching_docs.len();
     let active_idx = if match_count == 0 {
         0
@@ -899,7 +878,7 @@ pub fn render_overlays(
         SEARCH_ACTIVE_IDX.with(|c| c.set(clamped));
         clamped
     };
-    let selected_hit_id = matching_docs.get(active_idx).map(|(d, _)| d.id);
+    let selected_hit_id = matching_docs.get(active_idx).map(|(d, hit)| (d.id,hit.map_or(String::new(),|h| h.locator.clone())));
 
     let mut search_results = v_flex().w_full().gap(6.0);
     if matching_docs.is_empty() {
@@ -935,8 +914,9 @@ pub fn render_overlays(
             let did = doc.id;
             let is_selected = idx == active_idx;
             let e_open = entity.clone();
-            let subtitle = if *matched_body {
-                format!("{} · body match", doc.location)
+            let location=matched_body.map_or(String::new(),|h|h.locator.clone());
+            let subtitle = if let Some(hit)=matched_body {
+                hit.snippet.chars().take(if dialog_w<400. {18}else{36}).collect::<String>()
             } else {
                 format!("{} · {}", doc.location, doc.updated_at)
             };
@@ -965,7 +945,7 @@ pub fn render_overlays(
                     .on_click(move |_, _, app| {
                         SEARCH_ACTIVE_IDX.with(|c| c.set(0));
                         e_open.update(app, |this, tcx| {
-                            this.open_doc(did, tcx);
+                            this.visit_evidence(did,&location,tcx);
                             tcx.notify();
                         });
                     })
@@ -1030,10 +1010,10 @@ pub fn render_overlays(
                             true
                         }
                         "enter" => {
-                            if let Some(id) = selected_hit_id {
+                            if let Some((id,location)) = &selected_hit_id {
                                 SEARCH_ACTIVE_IDX.with(|c| c.set(0));
                                 e_search_enter.update(app, |this, tcx| {
-                                    this.open_doc(id, tcx);
+                                    this.visit_evidence(*id,location,tcx);
                                     tcx.notify();
                                 });
                                 return true;
@@ -3352,14 +3332,12 @@ fn render_workspace_ai_dialog(
     theme: OpenLarkTheme,
     entity: Entity<OpenLarkAppView>,
 ) -> Dialog {
+    if !view.workspace_ai_open { return Dialog::new("workspace-ai-dialog",false,""); }
     let e_ai_dismiss = entity.clone();
     let e_ai_close = entity.clone();
     let e_model = entity.clone();
     let e_ai_clear = entity.clone();
     let e_ai_scroll = entity.clone();
-    let e_ai_p1 = entity.clone();
-    let e_ai_p2 = entity.clone();
-    let e_ai_p3 = entity.clone();
     let e_ai_send = entity.clone();
     let e_ai_enter = entity.clone();
     let ai_inp = view.ai_input.clone();
@@ -3524,7 +3502,8 @@ fn render_workspace_ai_dialog(
             for (ci, c) in turn.citations.iter().enumerate() {
                 let is_mem = c.source_type == "memory";
                 let e_cite = entity.clone();
-                let sid = c.source_id;
+                let sid=c.explain.iter().find_map(|s|s.strip_prefix("doc:")?.parse::<u64>().ok()).unwrap_or(c.source_id);
+                let locator=c.explain.first().cloned().unwrap_or_default();
                 let kind = view
                     .snapshot
                     .docs
@@ -3560,7 +3539,7 @@ fn render_workspace_ai_dialog(
                                     this.wiki_tab = crate::app_view::WikiTab::Cortex;
                                     this.switch_module(openlark_core::model::NavModule::Wiki);
                                 } else {
-                                    this.open_doc(sid, tcx);
+                                    this.visit_evidence(sid,&locator,tcx);
                                 }
                                 tcx.notify();
                             });
@@ -3586,95 +3565,9 @@ fn render_workspace_ai_dialog(
         turns_col = turns_col.child(card);
     }
 
-    let make_prompt_card = |id: &'static str,
-                            kind: &str,
-                            title: &'static str,
-                            desc: &'static str,
-                            prompt: &'static str,
-                            e_target: Entity<OpenLarkAppView>| {
-        v_flex()
-            .id(id)
-            .when(ws_ai_w >= 540.0, |d| d.flex_1().min_w(0.0))
-            .when(ws_ai_w < 540.0, |d| d.w_full())
-            .p(12.0)
-            .gap(6.0)
-            .rounded(10.0)
-            .bg(theme.canvas_bg)
-            .border_1()
-            .border_color(theme.kit.border)
-            .hover(|s| s.bg(theme.active_bg).border_color(theme.kit.accent))
-            .cursor_pointer()
-            .on_click(move |_, _, app| {
-                e_target.update(app, |this, tcx| {
-                    this.ask_ai(prompt, tcx);
-                    tcx.notify();
-                });
-            })
-            .child(
-                h_flex()
-                    .gap(6.0)
-                    .items_center()
-                    .child(icons::file_kind(kind, 14.0))
-                    .child(
-                        text(title)
-                            .size(12.5)
-                            .weight(600)
-                            .color(theme.kit.text_primary),
-                    ),
-            )
-            .child(wrapped_text(
-                desc,
-                if ws_ai_w >= 540.0 { 22 } else { 42 },
-                11.5,
-                theme.kit.text_muted,
-                400,
-            ))
-    };
-
     let mut scroll_inner = v_flex().w_full().px(20.0).py(16.0).gap(16.0).child(turns_col);
-    if !has_conversation {
-        let cards_container = if ws_ai_w >= 540.0 {
-            h_flex().w_full().gap(10.0).items_stretch()
-        } else {
-            v_flex().w_full().gap(8.0)
-        }
-        .child(make_prompt_card(
-            "ws-ai-q1",
-            "doc",
-            "总结本周核心进展",
-            "汇总最近更新的文档与交付节点",
-            "总结本周核心进展",
-            e_ai_p1.clone(),
-        ))
-        .child(make_prompt_card(
-            "ws-ai-q2",
-            "sheet",
-            "分析 Q4 营收表",
-            "拆解季度营收数据与增长趋势",
-            "分析 Q4 营收表",
-            e_ai_p2.clone(),
-        ))
-        .child(make_prompt_card(
-            "ws-ai-q3",
-            "base",
-            "梳理待办与风险项",
-            "提取需求池 P0 优先级与未完成项",
-            "梳理待办与风险项",
-            e_ai_p3.clone(),
-        ));
-
-        scroll_inner = scroll_inner.child(
-            v_flex()
-                .w_full()
-                .gap(8.0)
-                .child(
-                    text("你可以试试这样问")
-                        .size(12.0)
-                        .weight(600)
-                        .color(theme.kit.text_muted),
-                )
-                .child(cards_container),
-        );
+    if !has_conversation && view.workspace_ai_open {
+        scroll_inner=scroll_inner.child(super::ai::suggestions(view,theme,entity.clone(),ws_ai_w<520.));
     }
 
     let ws_header = v_flex()
@@ -3791,35 +3684,6 @@ fn render_workspace_ai_dialog(
         )
         .child(div().w_full().h(1.0).bg(theme.kit.border));
 
-    let make_quick_pill = |id: &'static str,
-                           label: &'static str,
-                           prompt: &'static str,
-                           e_target: Entity<OpenLarkAppView>| {
-        h_flex()
-            .id(id)
-            .h(26.0)
-            .px(10.0)
-            .items_center()
-            .rounded(999.0)
-            .bg(theme.sidebar_bg)
-            .border_1()
-            .border_color(theme.kit.border)
-            .hover(|s| s.bg(theme.active_bg).border_color(theme.kit.accent))
-            .cursor_pointer()
-            .on_click(move |_, _, app| {
-                e_target.update(app, |this, tcx| {
-                    this.ask_ai(prompt, tcx);
-                    tcx.notify();
-                });
-            })
-            .child(
-                text(label)
-                    .size(11.5)
-                    .weight(500)
-                    .color(theme.kit.text_secondary),
-            )
-    };
-
     let ws_composer = v_flex()
         .w_full()
         .bg(theme.canvas_bg)
@@ -3831,32 +3695,6 @@ fn render_workspace_ai_dialog(
                 .pt(12.0)
                 .pb(14.0)
                 .gap(8.0)
-                .when(has_conversation, |d| {
-                    d.child(
-                        h_flex()
-                            .w_full()
-                            .gap(6.0)
-                            .flex_wrap()
-                            .child(make_quick_pill(
-                                "ws-ai-q1",
-                                "总结本周核心进展",
-                                "总结本周核心进展",
-                                e_ai_p1,
-                            ))
-                            .child(make_quick_pill(
-                                "ws-ai-q2",
-                                "分析 Q4 营收表",
-                                "分析 Q4 营收表",
-                                e_ai_p2,
-                            ))
-                            .child(make_quick_pill(
-                                "ws-ai-q3",
-                                "梳理待办与风险项",
-                                "梳理待办与风险项",
-                                e_ai_p3,
-                            )),
-                    )
-                })
                 .child(
                     h_flex()
                         .w_full()

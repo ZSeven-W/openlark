@@ -1,4 +1,6 @@
 import { changeLanguage, currentLanguage, languagePicker, t } from "./language.js";
+import { protect, forget, recover, prune } from "./drafts.js";
+import { syncWarning } from "./share.js";
 import { setupFiles } from "./attachments.js";
 import { exportArchive } from "./migration.js";
 import { issuer, sso } from "./session.js";
@@ -15,10 +17,17 @@ async function api(path, options = {}) {
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(path.startsWith("files") ? 120000 : 30000),
+    signal: AbortSignal.timeout(path.startsWith("files") || path==="snapshot" ? 120000 : 30000),
   });
   if (!res.ok) throw Object.assign(new Error("Cloud API " + res.status), { status: res.status });
   return res;
+}
+
+export async function command(action, fields) {
+  return (await api("snapshot", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({ action, ...fields }),
+  })).json();
 }
 
 export async function openCloud() {
@@ -48,6 +57,8 @@ export async function openCloud() {
   if (!Array.isArray(docs)) throw new Error("Invalid workspace directory");
   return {
     ...session,
+    visits: index.visits ?? {},
+    changes: !!index.changes,
     revision,
     used,
     limit,
@@ -82,11 +93,18 @@ export function bindCloud(cloud, profile) {
     blocked = false,
     full = false,
     timer,
-    revision,
-    saved;
+    revision;
   const status = $("status-text");
   const dot = $("status-dot");
-  const changed = () => host && saved !== host.workspace_json();
+  prune();
+  const changed = () => !!host && host.dirty();
+  let discarding = false;
+  let retries = 0;
+  const emit = label => {
+    if (!host) return;
+    host.save_status(label);
+    window.dispatchEvent(new Event("openlark-redraw"));
+  };
   function capacity({ used, limit }) {
     profile.capacity(used, limit);
     const size =
@@ -130,46 +148,73 @@ export function bindCloud(cloud, profile) {
     dot.className = ok ? "status-dot connected" : "status-dot connecting";
   };
 
-  const save = async () => {
+  function backup() {
+    download(new Blob([host.workspace_json()], { type:"application/json" }),
+      "OpenLark-recovery-" + new Date().toISOString().slice(0,10) + ".json");
+  }
+  async function save() {
     clearTimeout(timer);
-    if (!host || busy || blocked || full) return;
-    const current = host.workspace_json();
-    if (current === saved) return;
+    timer = null;
+    if (!host || busy || blocked || full || leaving) return;
+    if (!changed()) {
+      if (host.sync_status()===t("待同步"))emit(t("已保存到云端"));
+      return;
+    }
     busy = true;
     show("正在保存…", false);
+    emit(t("正在保存…"));
     try {
-      const res = await api("snapshot", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: '{"revision":' + revision + ',"snapshot":' + current + "}",
-      });
+      const delta = cloud.changes && revision > 0;
+      const packet = host.start_save(revision);
+      const body = delta || !revision ? packet : JSON.stringify({ revision, snapshot:JSON.parse(host.workspace_json()) });
+      const res = await api("snapshot", {method:delta ? "PATCH" : "PUT",
+        headers:{"Content-Type":"application/json"},body});
       const result = await res.json();
-      if (result.revision !== revision + 1) throw new Error("Invalid revision");
+      if (result.revision !== revision + 1) throw new Error("Revision");
       revision = result.revision;
-      saved = current;
+      host.confirm_save();
+      retries=0;
       capacity(result);
       show("已保存到云端", true);
-      if (host.workspace_json() !== saved) timer = setTimeout(save, 300);
+      emit(t("已保存到云端") + " " + new Date().toTimeString().slice(0,5));
+      if (changed()) timer = setTimeout(save, 300);
+      else await forget(cloud.account);
     } catch (e) {
-      full = e.status === 507;
-      blocked = [409, 401, 413].includes(e.status);
-      const msg = {
-        409: "云端已有新版，请先导出再刷新",
-        401: "登录已过期，请先导出再登录",
-        413: "工作区过大，请导出备份",
-        507: "1 GB 空间已满，请清理附件",
-      };
-      const warning = document.getElementById("save-warning");
-      warning.textContent = msg[e.status] || "保存失败，稍后重试";
-      warning.hidden = false;
-      show(warning.textContent, false);
-    } finally {
-      busy = false;
-    }
-  };
-  const schedule = () => {
+      if (e.status === 409 && retries++ < 3) {
+        try {
+          const latest=await readWorkspace();
+          const count=latest.snapshot ? host.rebase(JSON.stringify(latest.snapshot)) : -1;
+          if (count >= 0) {
+            revision=latest.revision;
+            capacity(latest);
+            const label=changed()?"已合并，正在同步":"已保存到云端";
+            show(label,true);
+            emit(t(label));
+            if (changed()) timer=setTimeout(save,320);
+            else await forget(cloud.account);
+            return;
+          }
+        } catch { /* Preserve the local workspace before offering recovery. */ }
+      }
+      full=e.status===507;
+      blocked=[409,401,413].includes(e.status);
+      const rescued=await protect(cloud.account,host);
+      const label=({409:"版本冲突，修改仍保留",401:"登录过期，请重新登录",
+        413:"工作区过大，请导出备份",507:"1 GB 空间已满，请清理附件"})[e.status]
+        || (rescued ? "网络异常，已保留草稿" : "保存失败，请勿关闭页面");
+      show(label,false);
+      emit(t(label));
+      syncWarning(label,()=>{
+        if(e.status===401 && rescued) location.assign("/api/cloud/login");
+        else {full=blocked=false;retries=0;save();}
+      },backup);
+    } finally { busy=false; }
+  }
+  window.addEventListener("online",save);
+  const schedule = event => {
     if (!host) return;
     full = false;
+    if (!busy && !blocked && host && event?.type !== "pointerup" && !timer) emit(t("待同步"));
     clearTimeout(timer);
     timer = setTimeout(save, 1100);
   };
@@ -183,7 +228,7 @@ export function bindCloud(cloud, profile) {
     if (document.hidden) save();
   });
   window.addEventListener("beforeunload", (e) => {
-    if (busy || changed()) {
+    if (!discarding && (busy || changed())) {
       e.preventDefault();
       e.returnValue = true;
     }
@@ -192,7 +237,8 @@ export function bindCloud(cloud, profile) {
     if (e.persisted) location.reload();
   });
   $("save-btn").onclick = () => {
-    full = false;
+    full = blocked = false;
+    retries=0;
     save();
   };
   const migrate = $("migration-btn");
@@ -205,7 +251,7 @@ export function bindCloud(cloud, profile) {
     const rev = revision;
     migrate.disabled = true;
     try {
-      await exportArchive(api, saved, rev,
+      await exportArchive(api, host.saved_json(), rev,
         () => !leaving && !blocked && !changed() && rev === revision,
         download, (n, count) => show(`正在导出 ${n}/${count}`, false));
       show("迁移包已导出", true);
@@ -230,10 +276,12 @@ export function bindCloud(cloud, profile) {
         document.getElementById("openlark-stage").hidden = false;
         show("会话同步失败，请刷新", false);
         leaving = false;
+        blocked = false;
         return;
       }
     }
-    saved = host?.workspace_json();
+    if (changed()) await protect(cloud.account,host);
+    discarding=true;
     location.replace(reason === "changed" ? "/" : "/?cloud=signed-out");
   };
   let checking = false;
@@ -243,7 +291,9 @@ export function bindCloud(cloud, profile) {
     try {
       const session = await (await api("session")).json();
       if (session.account !== cloud.account) {
-        saved = host?.workspace_json();
+        document.getElementById("openlark-stage").hidden=true;
+        if (changed()) await protect(cloud.account,host);
+        discarding=true;
         location.replace("/");
         return;
       }
@@ -307,6 +357,40 @@ export function bindCloud(cloud, profile) {
   });
   return {
     action,
+    search: query => command("search",{query}),
+    async rescue(editor) {
+      const draft = await recover(cloud.account);
+      if (!draft) return;
+      if (confirm(t("发现未同步草稿，恢复并与云端合并？"))) {
+        if (!editor.recover(...draft)) {
+          download(new Blob([draft[1]], {type:"application/json"}),"OpenLark-recovery.json");
+        }
+      } else if (!confirm(t("放弃这份未同步草稿？"))) {
+        throw new Error("Recovery cancelled");
+      }
+      if (!editor.dirty()) await forget(cloud.account);
+    },
+    async link(editor, raw) {
+      const {action,id,value,...data}=JSON.parse(raw);
+      let result={};
+      try {
+        if(action==="copy"){
+          await navigator.clipboard.writeText(value);
+          result={copied:true};
+        } else {
+          if(action==="share"){
+            while (busy) await new Promise(done=>setTimeout(done,60));
+            await save();
+            if (changed()||busy||blocked||leaving) throw new Error("sync pending");
+            data.revision=revision;
+          }
+          result=await command(action,{id,...data});
+        }
+      } catch { /* A failed request must not display a success confirmation. */ }
+      if(editor!==host||leaving)return;
+      editor.finish_link(id,JSON.stringify(result));
+      window.dispatchEvent(new Event("openlark-redraw"));
+    },
     async sendFeedback(editor, body) {
       let code = 0;
       try {
@@ -337,10 +421,10 @@ export function bindCloud(cloud, profile) {
       return updating;
     },
     active: () => !leaving && !loggingOut,
-    attach(editor, workspace, baseline) {
+    attach(editor, workspace) {
       host = editor;
       revision = workspace.revision;
-      saved = baseline;
+      emit(t("已保存到云端"));
       capacity(workspace);
       $("save-btn").hidden = false;
       $("export-btn").hidden = false;
@@ -353,6 +437,7 @@ export function bindCloud(cloud, profile) {
 // as the editor. Never send the metadata projection as a workspace replacement.
 async function changeFlags(index, ids, flag, value) {
   if (!["pinned", "starred", "trashed"].includes(flag)) throw new Error("Unsupported change");
+  if(index.changes)return command("flags",{ids:ids.map(Number),flag,value,revision:index.revision});
   const { snapshot, revision } = await readWorkspace();
   if (!snapshot || revision !== index.revision) throw new Error("Workspace changed");
   const selected = new Set(ids);

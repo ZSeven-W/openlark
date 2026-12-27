@@ -74,7 +74,7 @@ pub fn export<W: Write>(
     }
     let mut tar = tar::Builder::new(target);
     let json = serde_json::to_vec(snapshot).map_err(err)?;
-    if json.len() > 8 * 1024 * 1024 {
+    if json.len() > 64 * 1024 * 1024 {
         return Err("workspace too large".into());
     }
     append(&mut tar, "workspace.json", &json)?;
@@ -136,7 +136,7 @@ fn scan(path: &Path, mut consume: impl FnMut(usize, &[u8]) -> Result<()>) -> Res
         let name = entry.path_bytes().into_owned();
         let n = entry.size();
         let limit = if snapshot.is_none() {
-            8 * MIB
+            64 * MIB
         } else if name == b"manifest.json" {
             96 * MIB
         } else {

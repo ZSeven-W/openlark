@@ -25,7 +25,7 @@ for (const locale of locales) {
 assert.match(shell, /id="language-dialog"/);
 assert.match(shell, /id="openlark-upload" type="file" multiple hidden/);
 const files = readdirSync(join(assets, "pkg")).filter((f) => f.endsWith(".wasm"));
-assert.equal(files.length, 8);
+assert.equal(files.length, 10);
 function compile(name) {
   const path = join(assets, "pkg", name);
   const bytes = readFileSync(path);
@@ -58,4 +58,4 @@ for (const name of files.filter((f) => f !== "core.wasm")) {
   );
   assert.ok(installed > 0, "Missing render entry points in " + name);
 }
-console.log("Verified the home entry point and all eight linked WebAssembly modules.");
+console.log("Verified the home entry point and all ten linked WebAssembly modules.");

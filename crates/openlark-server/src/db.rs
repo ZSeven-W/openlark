@@ -1635,6 +1635,7 @@ impl Db {
             .unwrap_or(defaults.noema);
 
         Ok(WorkspaceSnapshot {
+            visits: Default::default(),
             user,
             workspaces,
             collaborators: match imported {

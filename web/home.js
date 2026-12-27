@@ -121,10 +121,13 @@ export function mountHome(root, cloud, enter, ui) {
     limit = 60,
     pending = false,
     collapsed = false;
+  let queryVersion = 0, debounce, hits = new Map();
+  search.placeholder=t("搜索标题、正文和单元格");
+  $("kbd").textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
   const pick = (id) => cloud.docs.find((d) => String(d.id) === id);
   function open(action, value, view, label) {
     if (pending) return;
-    enter({ action, value: String(value), view, label });
+    enter({ action, value: String(value), view, label, locator:action==="open"?hits.get(String(value))?.locator:null });
   }
   const fileLink = (d, cls) =>
     `<button class="${cls}" data-open="${d.id}" title="${esc(d.title)}">${glyph(d.kind)}<span>${esc(d.title)}</span></button>`;
@@ -166,11 +169,12 @@ export function mountHome(root, cloud, enter, ui) {
         !d.trashed &&
         (q || d.kind !== "folder") &&
         (!kind || d.kind === kind) &&
-        (!q || [d.title, d.creatorName, d.location].join(" ").toLocaleLowerCase().includes(q)) &&
+        (!q || hits.has(String(d.id)) || [d.title, d.creatorName, d.location].join(" ").toLocaleLowerCase().includes(q)) &&
         (tab !== "star" || d.starred) &&
         (tab !== "mine" || d.creatorName === cloud.name) &&
         (tab !== "shared" || d.creatorName !== cloud.name),
     );
+    if(tab==="recent")docs.sort((a,b)=>(cloud.visits[b.id]||0)-(cloud.visits[a.id]||0));
     if (tab === "updated") docs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     for (const el of root.querySelectorAll("[data-tab]"))
       el.classList.toggle("selected", el.dataset.tab === tab);
@@ -187,16 +191,27 @@ export function mountHome(root, cloud, enter, ui) {
       return;
     }
     const rows = docs.slice(0, limit);
+    const mark = raw => {
+      const i = raw.toLocaleLowerCase().indexOf(q);
+      if (!q || i<0) return esc(raw);
+      return esc(raw.slice(0,i))+"<mark>"+esc(raw.slice(i,i+q.length))+"</mark>"+esc(raw.slice(i+q.length));
+    };
+    const titleLink = d => {
+      const h = hits.get(String(d.id));
+      if (!q) return fileLink(d,"title-link");
+      const text=h && h.locator!=="title" ? "<small>"+mark(h.snippet)+"</small>":"";
+      return `<button class="title-link search-hit" data-open="${d.id}">${glyph(d.kind)}<span>${mark(d.title)}${text}</span></button>`;
+    };
     results.innerHTML = `<div class="doc-list">
       <div class="doc-head"><input type="checkbox" aria-label="${esc(t("全选当前列表"))}" data-all ${rows.every((d) => selected.has(String(d.id))) ? "checked" : ""}><span>${esc(t("标题"))}</span>
-        <span class="loc">${esc(t("位置"))}</span><span class="owner">${esc(t("所有者"))}</span><span class="created">${esc(t("创建时间"))}</span><span class="updated">${esc(t("最近更新"))}</span><span>${esc(t("操作"))}</span>
+        <span class="loc">${esc(t("位置"))}</span><span class="owner">${esc(t("所有者"))}</span><span class="created">${esc(t("创建时间"))}</span><span class="updated">${esc(t(tab==="recent"?"最近访问":"最近更新"))}</span><span>${esc(t("操作"))}</span>
       </div>
       ${rows
         .map(
           (d) => `<div class="doc-row" data-id="${d.id}">
         <input type="checkbox" aria-label="${esc(t("选择"))} ${esc(d.title)}" ${selected.has(String(d.id)) ? "checked" : ""}>
-        ${fileLink(d, "title-link")}<span class="loc">${esc(d.location)}</span><span class="owner">${esc(d.creatorName)}</span>
-        <span class="created">${esc(d.createdAt)}</span><span class="updated">${esc(d.updatedAt)}</span>
+        ${titleLink(d)}<span class="loc">${esc(d.location)}</span><span class="owner">${esc(d.creatorName)}</span>
+        <span class="created">${esc(d.createdAt)}</span><span class="updated">${esc(tab==="recent" ? (cloud.visits[d.id]?new Date(cloud.visits[d.id]).toLocaleString(document.documentElement.lang,{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):"—") : d.updatedAt)}</span>
         <div class="row-controls">${tool("star", d.starred ? "取消收藏" : "收藏", "star", d.starred)}
           ${tool("pin", d.pinned ? "取消置顶" : "置顶", "pin", d.pinned)}
           ${tool("rename", "重命名", "edit")}${tool("copy", "创建副本", "copy")}${tool("share", "分享", "share")}${tool("trash", "移至回收站", "trash")}
@@ -208,6 +223,7 @@ export function mountHome(root, cloud, enter, ui) {
   function reset() {
     tab = "recent";
     section = "home";
+    hits.clear(); ++queryVersion; clearTimeout(debounce);
     search.value = "";
     $("select").value = "";
     selected.clear();
@@ -237,6 +253,25 @@ export function mountHome(root, cloud, enter, ui) {
     }
   }
   root.addEventListener("input", (e) => {
+    if(e.target===search) {
+      const ticket=++queryVersion;
+      const query=search.value.trim();
+      hits.clear();
+      clearTimeout(debounce);
+      if(query && cloud.changes) debounce=setTimeout(async()=>{
+        try{
+          const result=await ui.search(query);
+          if(ticket!==queryVersion||search.value.trim()!==query||!root.isConnected)return;
+          hits=new Map();
+          for(const hit of result.hits)if(!hits.has(String(hit.docId)))hits.set(String(hit.docId),hit);
+          drawList();
+        }catch{
+          if(ticket!==queryVersion)return;
+          $(".notice").hidden=false;
+          $(".notice").textContent=t("暂时仅显示标题匹配");
+        }
+      },220);
+    }
     if (e.target === search || e.target.matches("select")) {
       selected.clear();
       limit = 60;
@@ -334,6 +369,7 @@ export function mountHome(root, cloud, enter, ui) {
   }
   function shortcuts(e) {
     if (document.querySelector("dialog[open]")) return;
+    if (e.key==="Enter" && e.target===search && !e.isComposing) { results.querySelector("[data-open]")?.click();return; }
     if (e.key === "Escape") {
       menu.hidden = true;
       root.classList.remove("folded");
