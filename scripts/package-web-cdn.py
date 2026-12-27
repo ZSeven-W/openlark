@@ -22,6 +22,13 @@ HEADERS = """/assets/*
   Content-Type: application/octet-stream
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
+/home/*
+  Access-Control-Allow-Origin: *
+  Timing-Allow-Origin: *
+  Cross-Origin-Resource-Policy: cross-origin
+  Cache-Control: public, max-age=31536000, immutable
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
 """
 
 
@@ -31,7 +38,7 @@ def package(root, project, archive):
     if not archive or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", project) or len(project) > 63:
         sys.exit("Specify both OPENLARK_PAGES_PROJECT and OPENLARK_PAGES_ZIP")
     files = {}
-    # Never include the host directory, JS, or deployment configuration.
+    # Only explicitly listed, public build outputs belong in this archive.
     names = [f"pkg/{name}.wasm" for name in MODULES] + [f"fonts/{name}" for name in FONTS]
     with ZipFile(archive, "x") as output:
         for name in names:

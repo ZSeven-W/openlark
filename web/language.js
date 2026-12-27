@@ -1,3 +1,4 @@
+import { loadStrings } from "./home-assets.js";
 import { icon } from "./icons.js";
 
 export const languages = {
@@ -28,14 +29,7 @@ function preferred() {
 export async function changeLanguage(code, persist = true) {
   if (!valid(code)) return false;
   const id = ++changeId;
-  let next = {};
-  if (code !== "zh-CN") {
-    const res = await fetch(new URL("./ui-" + code + ".json", import.meta.url), {
-      credentials: "omit", redirect: "error", signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) throw new Error("Language pack unavailable");
-    next = await res.json();
-  }
+  const next = code === "zh-CN" ? {} : await loadStrings(code);
   if (id !== changeId) return false;
   strings = next;
   document.documentElement.lang = code;

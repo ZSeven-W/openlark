@@ -1,5 +1,6 @@
 // Validate the generated binary interface without running any browser APIs.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -10,8 +11,7 @@ const assets = join(root, "assets", version);
 const shell = readFileSync(join(root, "index.html"), "utf8");
 assert.ok(shell.includes("assets/" + version + "/app.js"));
 assert.doesNotMatch(shell, /\.wasm|\.otf|editor\.js/);
-// Simplified Chinese uses inline strings. Other languages load one small
-// same-origin JSON asset on demand, independently from the editor.
+// Simplified Chinese uses inline strings. Other languages keep a local fallback.
 const locales = ["zh-TW", "en-US", "ja", "ko", "fr", "es", "de", "pt", "it", "nl", "pl", "ru", "hi", "tr", "th", "vi", "id"];
 const keys = Object.keys(JSON.parse(readFileSync(join(assets, "ui-en-US.json"), "utf8"))).sort();
 for (const locale of locales) {
@@ -22,8 +22,18 @@ for (const locale of locales) {
   assert.deepEqual(Object.keys(translations).sort(), keys, locale);
   assert.ok(Object.values(translations).every((value) => typeof value === "string" && value.trim()), locale);
 }
-assert.match(shell, /id="language-dialog"/);
-assert.match(shell, /id="openlark-upload" type="file" multiple hidden/);
+const edge = shell.includes('id="home-entry"');
+const ui = edge ? readFileSync(join(assets, "app.js"), "utf8") : shell;
+assert.ok(ui.includes("language-dialog") && ui.includes("openlark-upload"));
+if (edge) {
+  const hash = createHash("sha256").update(ui).digest();
+  assert.ok(shell.includes('data-integrity="sha256-' + hash.toString("base64") + '"'));
+  assert.ok(shell.includes('/home/' + hash.toString("hex") + '.js"'));
+  assert.match(shell, /name="referrer" content="no-referrer"/);
+} else {
+  assert.match(shell, /id="language-dialog"/);
+  assert.match(shell, /id="openlark-upload" type="file" multiple hidden/);
+}
 for (const name of ["noto-color-emoji-ui.ttf", "noto-color-emoji.ttf"]) {
   const file=join(assets,"fonts",name);
   const data=readFileSync(file);

@@ -33,14 +33,23 @@ assets="$tmp/static"
 compress "$assets"/pkg/*.wasm "$assets"/fonts/*.{otf,ttf}
 python3 scripts/package-web-cdn.py "$assets" "$tmp/src/pkg/cdn.js"
 cat web/cloud.css web/home.css web/account.css web/dialogs.css web/workspace.css >"$tmp/src/app.css"
-bun build "$tmp/src/app.js" "$tmp/src/editor.js" "$tmp/src/app.css" \
+bun build "$tmp/src/app.css" --minify --outdir "$tmp/static"
+python3 scripts/package-web-home.py prepare "$assets" "$tmp/src/pkg/home.js"
+bun build "$tmp/src/app.js" "$tmp/src/editor.js" \
   --target browser --format esm --minify --outdir "$tmp/static"
+if [[ -n "${OPENLARK_PAGES_PROJECT:-}" ]]; then
+  bun build "$tmp/src/start-home.js" --target browser --format iife --minify --outfile "$tmp/start.js"
+fi
 python3 - "$tmp/static" "$out" <<'PY'
 from pathlib import Path
 from hashlib import sha256
 import sys, shutil
 source, dest = map(Path, sys.argv[1:])
 digest = sha256()
+launcher = source.parent / "start.js"
+if launcher.exists():
+    for dependency in (launcher, Path("web/edge-entry.html"), Path("assets/brand/openlark-mark.svg")):
+        digest.update(sha256(dependency.read_bytes()).digest())
 for f in sorted(source.rglob('*')):
     if f.is_file() and f.suffix != ".gz":
         digest.update(f.relative_to(source).as_posix().encode())
@@ -54,3 +63,6 @@ PY
 cp assets/brand/openlark-mark.svg "$out/"
 assets="$out/assets/$(cat "$out/bundle-id")"
 compress "$assets"/*.json "$assets"/*.js "$assets"/*.css
+if [[ -n "${OPENLARK_PAGES_PROJECT:-}" ]]; then
+  python3 scripts/package-web-home.py finish "$out" "$tmp/start.js"
+fi

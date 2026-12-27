@@ -1,3 +1,4 @@
+import { markURL } from "./home-assets.js";
 import { localize, t } from "./language.js";
 import { icon } from "./icons.js";
 
@@ -59,7 +60,7 @@ export function mountHome(root, cloud, enter, ui) {
     ${id === "new" ? icon("down", 14) : ""}</button>`;
   root.innerHTML = `
     <aside class="rail">
-      <header><img src="./openlark-mark.svg" alt="" width="24" height="24"><b>云文档</b>${tool("fold", "收起侧栏", "menu")}</header>
+      <header><img src="${markURL}" alt="" width="24" height="24"><b>云文档</b>${tool("fold", "收起侧栏", "menu")}</header>
       <div class="rail-search"><label>${icon("search", 15)}<input placeholder="搜索" type="search" aria-label="搜索文档"><kbd>⌘ K</kbd></label>
         ${tool("new", "新建", "plus")}</div>
       <nav>

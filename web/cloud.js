@@ -30,11 +30,14 @@ export async function command(action, fields) {
   })).json();
 }
 
-export async function openCloud() {
+export async function openCloud(prefetched) {
   if (!secure) throw new Error("HTTPS required");
   let session;
   try {
-    session = await (await api("session")).json();
+    const response = (await prefetched) ?? await api("session");
+    if (response.status === 401) return null;
+    if (!response.ok) throw new Error("Cloud session unavailable");
+    session = await response.json();
   } catch (e) {
     if (e.status === 401) return null;
     throw e;

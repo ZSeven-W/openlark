@@ -1,3 +1,4 @@
+import { editorURL, mountShell, takeSession } from "./home-assets.js";
 import { initLanguage, t } from "./language.js";
 import { openShare } from "./share.js";
 import { command, openCloud, bindCloud, readWorkspace } from "./cloud.js";
@@ -67,7 +68,7 @@ async function start() {
   window.addEventListener("hashchange",()=>{
     if(location.hash.startsWith("#share="))location.reload();
   });
-  const [cloud] = await Promise.all([openCloud(), initLanguage()]);
+  const [cloud] = await Promise.all([openCloud(takeSession()), initLanguage()]);
   if (!cloud) {
     const reason = new URLSearchParams(location.search).get("cloud");
     if (!["signed-out", "login-failed"].includes(reason)) {
@@ -114,7 +115,7 @@ async function start() {
       }
       return workspace;
     });
-    const editor = import(new URL("./editor.js", import.meta.url).href).then(async (module) => {
+    const editor = import(editorURL).then(async (module) => {
       if (current())
         await module.prepare(selection.view, (n) => {
           if (current()) loader.progress(n);
@@ -160,7 +161,7 @@ async function start() {
       if (!d || d.kind==="folder")return;
       hover=setTimeout(()=>{
         if(!row.isConnected||!row.matches(":hover"))return;
-        import(new URL("./editor.js",import.meta.url).href)
+        import(editorURL)
           .then(m=>m.preload(d.kind==="board"?"whiteboard":d.kind)).catch(()=>{});
       },450);
     });
@@ -170,7 +171,7 @@ async function start() {
   splash.remove();
   performance.mark("openlark-home-ready");
 }
-start().catch(() => {
+if (mountShell()) start().catch(() => {
   $("openlark-progress").hidden = true;
   $("openlark-retry").hidden = false;
   $("openlark-boot").querySelector("span").textContent = t("暂时无法打开云空间，请重试。");

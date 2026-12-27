@@ -1,3 +1,4 @@
+import { markURL } from "./home-assets.js";
 import { t } from "./language.js";
 
 // Content is always plain text. Shared documents must never run Markdown HTML,
@@ -5,7 +6,7 @@ import { t } from "./language.js";
 export async function openShare(token) {
   const page = document.createElement("main");
   page.className = "shared-file";
-  page.innerHTML = `<header><a href="/" rel="noreferrer"><img src="/openlark-mark.svg" alt="">OpenLark</a>
+  page.innerHTML = `<header><a href="/" rel="noreferrer"><img src="${markURL}" alt="">OpenLark</a>
     <span></span><button type="button" hidden>${t("保存")}</button></header>
     <article><form hidden><h1>${t("需要访问密码")}</h1>
       <input required type="password" autocomplete="off" maxlength="128" aria-label="${t("访问密码")}">
