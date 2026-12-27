@@ -1,13 +1,16 @@
 import init, { register_openlark_font, start_openlark_web } from "./pkg/openlark_hosts.js";
 import { routes, sizes } from "./pkg/modules.js";
+import manifest from "./pkg/cdn.js";
+import { createAssetLoader } from "./static-assets.js";
 
+const asset = createAssetLoader(manifest);
 const quickEmoji = new Set(Array.from("👍🎉🚀❤️👀🔥😀😊😂🥳👏🙏✅✨💡⭐📌🎯💬😄🤔😍🤝📎📊"));
 let moreEmoji;
 function ensureEmoji(value) {
   if (moreEmoji || value==="") return;
   const symbols = value?.match(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\u200d]|[0-9#*]\ufe0f?\u20e3/gu);
   if (value!==null && !symbols?.some(g => !quickEmoji.has(g))) return;
-  moreEmoji = fetch(new URL("./fonts/noto-color-emoji.ttf",import.meta.url), {priority:"low"})
+  moreEmoji = asset("fonts/noto-color-emoji.ttf", { priority: "low" })
     .then(r=> { if(!r.ok)throw new Error("emoji");return r.arrayBuffer(); })
     .then(bytes=>{register_openlark_font(new Uint8Array(bytes));window.dispatchEvent(new Event("openlark-redraw"));})
     .catch(()=>{moreEmoji=null;console.warn("Additional emoji unavailable")});
@@ -33,10 +36,13 @@ function update(part, count) {
 
 async function fetchPart(part) {
   update(part, 0);
-  const response = await fetch(new URL("./pkg/" + part + ".wasm", import.meta.url), {
-    signal: AbortSignal.timeout(240000),
+  const response = await asset("pkg/" + part + ".wasm", {
+    timeout: 240000,
+    progress: (fraction) => update(part, Math.floor(sizes[part] * fraction)),
   });
   if (!response.ok) throw new Error("无法下载编辑器组件");
+  // Verified edge downloads have already reported progress.
+  if (!response.url) return response;
   const reader = response.clone().body.getReader();
   (async () => {
     let total = 0;
@@ -75,13 +81,11 @@ export function prepare(view, progress) {
   if (!preparation) {
     preparation = Promise.all([
       ensure("core"),
-      fetch(new URL("./fonts/SourceHanSansCN-UI.otf", import.meta.url), {
-        signal: AbortSignal.timeout(60000),
-      }).then((r) => {
+      asset("fonts/SourceHanSansCN-UI.otf", { timeout: 60000 }).then((r) => {
         if (!r.ok) throw new Error("无法加载字体");
         return r.arrayBuffer();
       }),
-      fetch(new URL("./fonts/noto-color-emoji-ui.ttf",import.meta.url),{signal:AbortSignal.timeout(15000)})
+      asset("fonts/noto-color-emoji-ui.ttf", { timeout: 15000 })
         .then(r=>r.ok?r.arrayBuffer():null).catch(()=>null),
     ]).then(([, bytes, emoji]) => {
       register_openlark_font(new Uint8Array(bytes));
@@ -141,7 +145,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
   loader.hide();
   canvas.focus({ preventScroll: true });
   performance.mark("openlark-editor-ready");
-  fetch(new URL("./fonts/SourceHanSansCN-Regular.otf", import.meta.url), { priority: "low" })
+  asset("fonts/SourceHanSansCN-Regular.otf", { priority: "low" })
     .then((r) => {
       if (!r.ok) throw new Error("font");
       return r.arrayBuffer();
