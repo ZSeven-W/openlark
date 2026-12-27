@@ -1,0 +1,173 @@
+import { useEffect, useRef, useState } from 'react'
+import type { Format, Operation, Reply, Request, State } from '../types.ts'
+import { SheetEditor, toOperations, type Edits } from './sheet.tsx'
+import { styles } from './styles.ts'
+
+export type Send = (request: Request) => Promise<Reply>
+type Props = { path: string; send: Send; resource?: string }
+
+// A refreshed tool card should notify only the matching session and file.
+export const refreshBus = new EventTarget()
+
+export function Mark({ sheet = false, size = 17 }: { sheet?: boolean; size?: number }) {
+  return <svg width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.6"
+    strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+    {sheet ? <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M10 9v11"/></>
+      : <><path d="M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h4"/></>}
+  </svg>
+}
+
+export function shortName(path: string) {
+  return path.replace(/\.openlark\.json$/i, '')
+}
+
+function Checklist({ markdown, update, locked }: {
+  markdown: string; update: (next: string) => void; locked: boolean
+}) {
+  const lines = markdown.split('\n')
+  const tasks = lines.flatMap((line, i) => {
+    const hit = /^(\s*[-*+]\s+\[)([ xX])\]\s+(.+)/.exec(line)
+    if (!hit) return []
+    return [<label key={i}><input type="checkbox" checked={hit[2] !== ' '} disabled={locked}
+      onChange={event => {
+        const pos = hit[1].length
+        lines[i] = line.slice(0,pos) + (event.target.checked ? 'x' : ' ') + line.slice(pos + 1)
+        update(lines.join('\n'))
+      }} />{hit[3]}</label>]
+  })
+  return tasks.length ? <details className="ol-card"><summary>待办事项 · {tasks.length}</summary>{tasks}</details> : null
+}
+
+function Review({ pending, busy, decide }: {
+  pending: NonNullable<State['pending']>; busy: boolean; decide: (action: 'apply' | 'discard') => void
+}) {
+  return <section className="ol-card" aria-label="修改预览">
+    <div className="ol-row"><b className="ol-grow">修改预览</b><span className="ol-muted">{pending.changes.length} 处变化</span></div>
+    <div className="ol-changes">
+      {pending.changes.map((item, i) => <div key={i}>
+        <div className="ol-muted">{item.target}{item.derived ? ' · 公式重算' : ''}</div>
+        <del>{item.before || '（空）'}</del> → <ins>{item.after || '（空）'}</ins>
+      </div>)}
+    </div>
+    {pending.warnings.map((warning, i) => <div key={i} className="ol-error">{warning}</div>)}
+    {pending.blocked && <div className="ol-error">检查未通过，请放弃建议后调整。</div>}
+    <div className="ol-bar">
+      <button disabled={busy} onClick={() => decide('discard')}>放弃建议</button>
+      <button className="ol-primary ol-grow" disabled={busy || pending.blocked || !pending.changes.length}
+        onClick={() => decide('apply')}>确认应用</button>
+    </div>
+  </section>
+}
+
+export function OfficePanel(props: Props) {
+  return <Editor key={props.resource || props.path} {...props} />
+}
+
+function Editor({path, send, resource}: Props) {
+  const [state, setState] = useState<State>()
+  const [text, setText] = useState<string>()
+  const [edits, setEdits] = useState<Edits>({})
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [external, setExternal] = useState(false)
+  const seq = useRef(0)
+  const currentSend = useRef(send)
+  currentSend.current = send
+  const dirty = text !== undefined || Object.keys(edits).length > 0
+  const onRefresh = useRef<() => void>(() => {})
+  onRefresh.current = () => {
+    if (dirty || busy) { setExternal(true); return }
+    void run({action:'read',path})
+  }
+  useEffect(() => {
+    const changed = () => onRefresh.current()
+    if (resource) refreshBus.addEventListener(resource, changed)
+    void run({action:'read',path})
+    return () => {
+      seq.current++
+      if (resource) refreshBus.removeEventListener(resource, changed)
+    }
+  }, [path, resource])
+
+  function clear() { setText(undefined); setEdits({}) }
+  async function run(request: Request) {
+    const turn = ++seq.current
+    setBusy(true)
+    setError('')
+    setNotice('')
+    if (request.action === 'read') setExternal(false)
+    try {
+      const reply = await currentSend.current(request)
+      if (turn !== seq.current) return
+      if (!reply.ok) throw new Error(reply.error)
+      setState(reply.state)
+      clear()
+      if (request.action === 'apply') setNotice('已保存到工作区')
+      if (request.action === 'undo') setNotice('已撤销上一次修改')
+      if (request.action === 'discard') setNotice('已放弃建议，原稿未改动')
+    } catch (e) {
+      if (turn === seq.current) setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      if (turn === seq.current) setBusy(false)
+    }
+  }
+
+  const refresh = <button disabled={busy || dirty} onClick={() => run({action:'read',path})}>刷新</button>
+  const feedback = <>
+    {error && <div role="alert" className="ol-error">{error}</div>}
+    {external && <div role="status" className="ol-note">{dirty
+      ? '工作区可能已有新版本。请先保留本地文字，放弃未提交编辑后刷新。'
+      : '工作区有新的操作，请刷新后继续。'}</div>}
+    {notice && !dirty && <div role="status" className="ol-note">{notice}</div>}
+  </>
+  if (!state) return <div className="ol-office ol-panel"><style>{styles}</style>{feedback}
+    {busy ? '正在打开…' : refresh}</div>
+
+  const {revision, view, pending, exported} = state
+  const isSheet = view.kind === 'sheet'
+  const locked = busy || !!pending || external
+  const sendProposal = () => {
+    const operations: Operation[] = text !== undefined
+      ? [{op:'replaceMarkdown', markdown:text}] : toOperations(edits)
+    void run({action:'propose',path,revision,operations})
+  }
+  function download(format: Format, title: string) {
+    return <button disabled={locked || dirty || external}
+      onClick={() => run({action:'export',path,revision,format})}>{title}</button>
+  }
+  return <div className="ol-office ol-panel" aria-busy={busy}>
+    <style>{styles}</style>
+    <div className="ol-bar">
+      <span className="ol-chip"><Mark sheet={isSheet} /></span>
+      <div className="ol-name" title={path}>{shortName(path)}</div>
+      <button disabled={locked || dirty || !state.canUndo || external}
+        onClick={() => run({action:'undo',path,revision})}>撤销</button>
+      {refresh}
+    </div>
+    <div className="ol-path">{path}{dirty ? ' · 尚未保存' : ''}</div>
+    {feedback}
+    {pending && <Review pending={pending} busy={busy || external}
+      decide={action => run({action,path,revision,id:pending.id})} />}
+    {view.kind === 'sheet' ? <SheetEditor view={view} edits={edits} change={setEdits} locked={locked} />
+      : <>
+        <textarea aria-label="Markdown 文档" className="ol-edit" placeholder="写下正文，或用 - [ ] 添加待办"
+          readOnly={locked} value={text ?? view.markdown}
+          onChange={e => {
+            const value = view.markdown.includes('\r\n') ? e.target.value.replace(/\n/g, '\r\n') : e.target.value
+            setText(value === view.markdown ? undefined : value)
+          }} />
+        <Checklist markdown={text ?? view.markdown} locked={locked}
+          update={value => setText(value === view.markdown ? undefined : value)} />
+      </>}
+    {dirty ? <div className="ol-bar ol-section">
+      <button disabled={busy} onClick={clear}>放弃编辑</button>
+      <button className="ol-primary ol-grow" disabled={locked || external} onClick={sendProposal}>预览修改</button>
+    </div> : !pending && <div className="ol-bar ol-section">
+      <span className="ol-muted ol-grow">{busy ? '处理中…' : '导出副本'}</span>
+      {isSheet ? <>{download('csv','CSV 数值')}{download('xlsx','Excel')}</>
+        : <>{download('md','Markdown')}{download('docx','Word')}</>}
+    </div>}
+    {exported && !dirty && <div className="ol-note" role="status">已导出到工作区<br/>{exported}</div>}
+  </div>
+}

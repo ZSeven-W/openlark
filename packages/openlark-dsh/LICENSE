@@ -1,0 +1,227 @@
+OpenLark 许可协议 v1.1（应用部分双轨许可 / SDK 部分免费使用并署名）
+Copyright (c) 2026 ZSeven-W
+https://github.com/ZSeven-W/openlark
+
+本协议以中文与英文两种文本提供，两种文本具有同等效力；如有歧义，以中文文本为准。
+
+一、定义与组件范围
+
+1. “SDK 部分”指本仓库中用于开发者集成的无 UI（Headless）引擎、SDK、UI 组件库
+   及其构建产物，具体为：
+   (a) `packages/` 目录下的全部 npm 包（以 `@zseven-w/*` 名称发布），包括
+       `@zseven-w/openlark-wasm`、`@zseven-w/ooxml`、`@zseven-w/collab`、
+       `@zseven-w/doc-sdk`、`@zseven-w/sheet-sdk`、`@zseven-w/base-sdk`、
+       `@zseven-w/slides-sdk`、`@zseven-w/whiteboard-sdk`、
+       `@zseven-w/openpencil-sdk`、`@zseven-w/wiki-sdk`、`@zseven-w/render-gpu`
+       以及 `@zseven-w/{doc,sheet,base,slides,whiteboard}-ui`；
+   (b) Rust crate `crates/openlark-collab`、`crates/openlark-ooxml` 与
+       `crates/openlark-wasm`。
+
+2. “应用部分”指本仓库中 SDK 部分以外的全部软件、源码、配置与产品资源，包括但
+   不限于 `crates/openlark-core`、`crates/openlark-server`、`crates/openlark-cli`、
+   `crates/openlark-ui`、`crates/openlark-desktop`、`crates/openlark-hosts`、
+   `mobile/`、`web/`、`deploy/`、`design/`、`assets/` 及其编译产物（如桌面应用、
+   服务端、CLI 与 Docker 镜像）。
+
+3. “商业使用”指以营利为目的或在商业经营中使用本软件，包括但不限于：企业或其他
+   组织的内部生产经营使用；向第三方提供托管、SaaS 或其他在线服务；集成进销售、
+   出租或订阅的产品；以本软件为基础提供收费的实施、运维或咨询服务。
+
+4. “二次开发”指修改、扩展、裁剪、翻译、移植本软件源码，或基于其源码衍生新的
+   库、组件或产品。
+
+二、应用部分许可（个人与非商业免费 / 商业使用需授权）
+
+1. 个人与非商业使用：在遵守本协议的前提下，任何个人及非商业组织（如以学习、
+   研究、教学、评估为目的的个人、学校与非营利组织）可免费使用、复制、修改应用
+   部分，并以非商业目的分发修改版本，但须保留本协议全文与原始版权声明。
+
+2. 商业使用：任何对应用部分或其修改版本的商业使用，均须事先取得版权所有者的
+   书面商业授权。在取得有效授权前，不得将应用部分或其修改版本用于商业使用。
+
+3. 评估试用：企业可在非生产环境中免费评估应用部分，期限自首次部署起不超过 90
+   天；评估期满后如需继续使用，应取得商业授权。
+
+4. 商业授权的范围、期限与费用由双方另行签署的商业授权合同约定。如需商业授权，
+   请通过上述仓库地址联系版权所有者。
+
+三、SDK 部分许可（全部免费 / 企业二次开发须公开说明来源）
+
+1. 免费授权：在保留本协议全文与原始版权声明的前提下，任何个人、组织及企业
+   （含商业主体）均可免费使用、复制、集成、分发 SDK 部分，可用于个人项目、企业
+   内部系统、商业产品或收费服务，无需取得商业授权。
+
+2. 二次开发来源说明：企业或其他营利性主体对 SDK 部分进行二次开发的，无论用于
+   内部系统、商业产品或服务，还是对外发布源码或软件包，均须在产品文档、关于
+   页面、官方网站或源码仓库说明（如 `README`、`NOTICE`）等对公众或最终用户清晰
+   可见的位置，声明其基于 OpenLark SDK（Copyright (c) ZSeven-W，
+   https://github.com/ZSeven-W/openlark）开发。
+
+3. 边界：SDK 部分的免费授权不延伸至应用部分；使用或二次开发 SDK 部分不授予
+   应用部分的任何商业使用权。
+
+四、贡献
+
+向本仓库提交贡献（包括代码、文档、设计与翻译）即表示贡献者确认其有权提交该
+内容，并同意该贡献按本协议对相应组件授权，且版权所有者可将该贡献包含在应用部分
+的商业授权中。
+
+五、第三方组件
+
+本软件包含或依赖的第三方组件（如 Rust crate、npm 包与字体）仍适用其各自的许可
+证。例如，品牌字标轮廓基于 Nunito 字体，按 SIL Open Font License 1.1 使用，见
+`assets/brand/NUNITO-OFL.txt`。本协议不改变任何第三方组件的许可条款。
+
+六、通用限制
+
+1. 未经版权所有者书面许可，不得就本软件（含应用部分与 SDK 部分）申请专利，或将
+   其中的原创内容登记为他人的知识产权。
+2. 不得移除、篡改或遮挡本软件中的版权声明、本许可协议及作者信息。
+3. 本协议不授予“OpenLark”名称、标识及相关商标的使用权；为履行第三条第 2 款的
+   来源说明义务所需的合理引述除外。
+
+七、终止
+
+违反本协议任一条款的，依本协议获得的授权自动终止。在收到版权所有者通知后 30 天
+内纠正违约行为的，授权可恢复。
+
+八、免责
+
+本软件按“原样”提供，不提供任何明示或默示的担保，包括但不限于适销性、特定用途
+适用性及不侵权的担保。在任何情况下，作者或版权持有人均不对任何索赔、损害或其他
+责任负责，无论这些责任源自合同、侵权或其他行为，也不论是否与本软件的使用或其他
+交易有关。
+
+---
+
+OpenLark License Agreement v1.1
+(Application: Dual-Track / SDK: Free with Attribution)
+Copyright (c) 2026 ZSeven-W
+https://github.com/ZSeven-W/openlark
+
+This agreement is provided in Chinese and English, and both texts are equally
+authoritative. If they conflict, the Chinese text prevails.
+
+1. Definitions and Scope
+
+   a) "SDK Components" means the headless engines, SDKs, UI component libraries
+      and their build outputs intended for developer integration, namely:
+      (i)  every npm package under `packages/` (published as `@zseven-w/*`):
+           `@zseven-w/openlark-wasm`, `@zseven-w/ooxml`, `@zseven-w/collab`,
+           `@zseven-w/doc-sdk`, `@zseven-w/sheet-sdk`, `@zseven-w/base-sdk`,
+           `@zseven-w/slides-sdk`, `@zseven-w/whiteboard-sdk`,
+           `@zseven-w/openpencil-sdk`, `@zseven-w/wiki-sdk`,
+           `@zseven-w/render-gpu` and `@zseven-w/{doc,sheet,base,slides,whiteboard}-ui`;
+      (ii) the Rust crates `crates/openlark-collab`, `crates/openlark-ooxml` and
+           `crates/openlark-wasm`.
+
+   b) "Application Components" means all software, source code, configuration
+      and product assets in this repository other than the SDK Components,
+      including without limitation `crates/openlark-core`,
+      `crates/openlark-server`, `crates/openlark-cli`, `crates/openlark-ui`,
+      `crates/openlark-desktop`, `crates/openlark-hosts`, `mobile/`, `web/`,
+      `deploy/`, `design/`, `assets/` and their build outputs (such as the
+      desktop app, server, CLI and Docker images).
+
+   c) "Commercial Use" means any use for profit or in the course of business,
+      including without limitation: internal operations of a company or other
+      organization; offering hosted, SaaS or other online services to third
+      parties; bundling into products that are sold, rented or subscribed to;
+      and providing paid implementation, operations or consulting services
+      based on the software.
+
+   d) "Secondary Development" means modifying, extending, trimming,
+      translating or porting the source code, or deriving new libraries,
+      components or products from it.
+
+2. Application License (Free for Personal and Non-Commercial Use /
+   Commercial Use Requires a License)
+
+   a) Personal and non-commercial use: subject to this agreement, any
+      individual or non-commercial organization (for example individuals,
+      schools and non-profits using it for study, research, teaching or
+      evaluation) may use, copy and modify the Application Components free of
+      charge, and distribute modified versions for non-commercial purposes,
+      provided that this agreement and the original copyright notice are
+      retained.
+
+   b) Commercial Use of the Application Components or modified versions of them
+      requires a written commercial license from the copyright holder obtained
+      in advance. Without a valid commercial license, the Application
+      Components and modified versions of them may not be put to Commercial Use.
+
+   c) Evaluation: a company may evaluate the Application Components free of
+      charge in a non-production environment for up to 90 days from first
+      deployment. Continued use after the evaluation period requires a
+      commercial license.
+
+   d) The scope, term and fees of a commercial license are governed by a
+      separate commercial license agreement. To request one, contact the
+      copyright holder through the repository address above.
+
+3. SDK License (Free for All Uses / Public Attribution for Secondary Development)
+
+   a) Free grant: provided that this agreement and the original copyright
+      notice are retained, any individual, organization or company (including
+      commercial entities) may use, copy, integrate and distribute the SDK
+      Components free of charge, including in personal projects, internal
+      business systems, commercial products and paid services, without a
+      commercial license.
+
+   b) Attribution for Secondary Development: a company or other for-profit
+      entity that performs Secondary Development on the SDK Components, whether
+      for internal systems, commercial products or services, or for publishing
+      source code or packages, must state that its work is based on the
+      OpenLark SDK (Copyright (c) ZSeven-W, https://github.com/ZSeven-W/openlark)
+      in a place clearly visible to the public or end users, such as product
+      documentation, an About page, an official website or a source repository
+      notice (for example `README` or `NOTICE`).
+
+   c) Boundary: the free grant for the SDK Components does not extend to the
+      Application Components; using or modifying the SDK Components grants no
+      commercial rights in the Application Components.
+
+4. Contributions
+
+   By submitting a contribution to this repository (including code,
+   documentation, designs and translations), the contributor confirms that they
+   have the right to submit it, agrees that it is licensed under this agreement
+   for the corresponding component, and agrees that the copyright holder may
+   include it in commercial licenses for the Application Components.
+
+5. Third-Party Components
+
+   Third-party components included in or used by this software (such as Rust
+   crates, npm packages and fonts) remain under their own licenses. For
+   example, the brand wordmark outlines are based on the Nunito typeface, used
+   under the SIL Open Font License 1.1 (see `assets/brand/NUNITO-OFL.txt`).
+   This agreement does not change the license terms of any third-party
+   component.
+
+6. General Restrictions
+
+   a) You may not seek patents on this software (Application or SDK
+      Components), or register its original content as the intellectual
+      property of anyone else, without prior written permission from the
+      copyright holder.
+   b) You may not remove, alter or obscure copyright notices, this agreement or
+      author attribution.
+   c) This agreement grants no rights in the "OpenLark" name, logos or related
+      trademarks, except as reasonably necessary for the source attribution
+      required by Section 3(b).
+
+7. Termination
+
+   Any breach of this agreement automatically terminates the rights granted
+   under it. The rights are reinstated if the breach is cured within 30 days of
+   notice from the copyright holder.
+
+8. Disclaimer
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+   IN THE SOFTWARE.

@@ -1,0 +1,250 @@
+import { Document } from '@zseven-w/doc-sdk'
+import { Workbook, evalScalarRaw, formatCsv, parseFormulaAst, writeXlsxAsync } from '@zseven-w/sheet-sdk'
+import type { FormulaAst, XlsxCell } from '@zseven-w/sheet-sdk'
+import type { Cell, Change, Constraint, Draft, Format, Operation, View } from './types.js'
+
+const MAX_ROWS = 200
+const MAX_COLS = 26
+const MAX_MARKDOWN = 32_768
+const MAX_SHEET = 65_536
+const AGGREGATES = new Set([
+  'SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT', 'COUNTA', 'SUMIF', 'COUNTIF', 'AVERAGEIF',
+])
+const FUNCTIONS = new Set([
+  ...AGGREGATES,
+  'ROUND', 'ROUNDUP', 'ROUNDDOWN', 'INT', 'ABS', 'MOD', 'IF', 'IFERROR', 'AND', 'OR', 'NOT',
+])
+
+function check(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message)
+}
+
+function text(value: unknown, max: number): string {
+  check(typeof value === 'string' && value.length <= max, `请输入不超过 ${max} 个字符的文本`)
+  // Keep tabs and real line breaks, but reject values that cannot round-trip through OOXML.
+  check(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(value), '文本含有无法导出的控制字符或无效字符')
+  return value
+}
+
+function finite(n: unknown): n is number {
+  return typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER
+}
+
+function cell(value: unknown): Cell {
+  if (typeof value === 'string') return text(value, value.startsWith('=') ? 512 : 2048)
+  if (value === null || typeof value === 'boolean') return value
+  check(finite(value), '单元格仅支持安全范围内的有限数值、布尔值、文本或 null')
+  return value === 0 ? 0 : value
+}
+
+function address(r: number, c: number) {
+  return String.fromCharCode(65 + c) + (r + 1)
+}
+
+function point(a1: string) {
+  check(typeof a1 === 'string' && /^[a-z][1-9]\d{0,2}$/i.test(a1) && +a1.slice(1) <= MAX_ROWS, '单元格地址须在 A1 到 Z200 之间')
+  return { r: +a1.slice(1) - 1, c: a1.toUpperCase().charCodeAt(0) - 65 }
+}
+
+function rectangular(rows: unknown): Cell[][] {
+  check(Array.isArray(rows) && rows.length > 0 && rows.length <= MAX_ROWS, '表格须包含 1 至 200 行')
+  let budget = MAX_SHEET
+  let width = 1
+  const result = Array.from(rows, row => {
+    check(Array.isArray(row) && row.length <= MAX_COLS, '每行最多 26 格')
+    width = Math.max(width, row.length)
+    return Array.from(row, value => {
+      const v = cell(value)
+      budget -= String(v ?? '').length
+      check(budget >= 0, '表格内容超过 65536 个字符')
+      return v
+    })
+  })
+  for (const row of result) while (row.length < width) row.push(null)
+  return result
+}
+
+// Check the SDK's parsed expression before evaluation or Excel export. Keep v1 local,
+// scalar and deterministic, excluding external references, volatile calls and spills.
+function allowed(ast: FormulaAst | null, rangeAllowed = false): boolean {
+  if (!ast) return false
+  switch (ast.kind) {
+    case 'number': return finite(ast.value)
+    case 'string': case 'boolean': return true
+    case 'cell': return ast.sheetName === undefined && ast.row < MAX_ROWS && ast.col < MAX_COLS
+    case 'range':
+      return rangeAllowed && ast.sheetName === undefined && ast.startRow >= 0 && ast.startCol >= 0
+        && ast.endRow < MAX_ROWS && ast.endCol < MAX_COLS
+    case 'call': return FUNCTIONS.has(ast.name) && ast.args.every(arg => allowed(arg, AGGREGATES.has(ast.name)))
+    case 'binary': return ast.op !== '&' && allowed(ast.left) && allowed(ast.right)
+    case 'unary': case 'percent': return allowed(ast.arg)
+    default: return false
+  }
+}
+
+function isFormula(value: Cell): value is string {
+  return typeof value === 'string' && value.startsWith('=')
+}
+
+// The SDK parses raw text like "0012" as a number. Preserve explicitly typed
+// strings in the calculation model and export them as ordinary text cells.
+function sdkInput(value: Cell): Cell {
+  if (typeof value !== 'string' || !value || value.startsWith('=')) return value
+  return evalScalarRaw(value).kind === 'string' ? value : '="' + value.replaceAll('"', '""') + '"'
+}
+
+function calculate(rows: Cell[][]) {
+  rows.forEach((row, r) => row.forEach((value, c) => {
+    if (isFormula(value)) check(allowed(parseFormulaAst(value)), `${address(r, c)}: 公式有误或暂不支持`)
+  }))
+  const book = Workbook.create({ sheets: [{ name: 'Sheet1', rows: rows.length, cols: rows[0].length }] })
+  const sheet = book.sheet(0).setRange('A1', rows.map(row => row.map(sdkInput)))
+  const error = book.verify().find(item => item.severity === 'error')
+  if (error) throw new Error(`${error.target}: ${error.message}`)
+  let budget = MAX_SHEET * 2
+  const values = rows.map((row, r) => row.map((_, c) => {
+    const value = sheet.getValue(address(r, c))
+    if (typeof value === 'number') check(finite(value), `${address(r, c)}: 公式结果超出安全数值范围`)
+    budget -= String(value ?? '').length
+    check(budget >= 0, '计算结果过长，请缩小表格')
+    return value
+  }))
+  const display = rows.map((row, r) => row.map((_, c) => sheet.getFormatted(address(r, c))))
+  return { values, display }
+}
+
+function parseDraft(input: unknown): Draft {
+  check(typeof input === 'object' && input && 'kind' in input, '请提供文档或表格草稿')
+  if (input.kind === 'doc' && 'markdown' in input) return { kind: 'doc', markdown: text(input.markdown, MAX_MARKDOWN) }
+  check(input.kind === 'sheet' && 'rows' in input, '请提供 doc.markdown 或 sheet.rows')
+  return { kind: 'sheet', rows: rectangular(input.rows) }
+}
+
+export function normalizeDraft(input: unknown): Draft {
+  const draft = parseDraft(input)
+  if (draft.kind === 'sheet') calculate(draft.rows)
+  return draft
+}
+
+export function render(draft: Draft): View {
+  const copy = parseDraft(draft)
+  return copy.kind === 'doc' ? copy : { ...copy, display: calculate(copy.rows).display }
+}
+
+function editText(source: string, operations: Operation[]) {
+  let markdown = source
+  for (const op of operations) {
+    switch (op?.op) {
+      case 'replaceMarkdown':
+        markdown = text(op.markdown, MAX_MARKDOWN)
+        break
+      case 'append': {
+        const eol = markdown.includes('\r\n') ? '\r\n' : '\n'
+        if (markdown && !markdown.endsWith('\n')) markdown += eol
+        markdown += text(op.text, MAX_MARKDOWN)
+        break
+      }
+      case 'setLine': {
+        const lines = markdown.split('\n')
+        check(Number.isInteger(op.line) && op.line >= 1 && op.line <= lines.length, '行号超出文档范围')
+        const value = text(op.text, MAX_MARKDOWN)
+        check(!/[\r\n]/.test(value), 'setLine 仅支持单行文字')
+        const index = op.line - 1
+        lines[index] = value + (lines[index].endsWith('\r') ? '\r' : '')
+        markdown = lines.join('\n')
+        break
+      }
+      default: throw new Error('文档仅支持 setLine、append 或 replaceMarkdown')
+    }
+    check(markdown.length <= MAX_MARKDOWN, '文档超过 32768 个字符')
+  }
+  // Keep the original Markdown as the source of truth, including blank lines and CRLF.
+  // A single changed span avoids reporting every following line as a replacement.
+  const a = source.split('\n'), b = markdown.split('\n')
+  let first = 0, lastA = a.length, lastB = b.length
+  while (first < lastA && first < lastB && a[first] === b[first]) first++
+  while (lastA > first && lastB > first && a[lastA - 1] === b[lastB - 1]) { lastA--; lastB-- }
+  const changes: Change[] = source === markdown ? [] : [{
+    target: `L${first + 1}`,
+    before: a.slice(first, lastA).join('\n') || (first < lastA ? '（空行）' : ''),
+    after: b.slice(first, lastB).join('\n') || (first < lastB ? '（空行）' : ''),
+  }]
+  return { next: { kind: 'doc' as const, markdown }, changes, warnings: [], blocked: false }
+}
+
+export function preview(draft: Draft, operations: Operation[], constraints: Constraint[] = []) {
+  check(Array.isArray(operations) && operations.length > 0 && operations.length <= 200, '每次请提交 1 至 200 项修改')
+  check(Array.isArray(constraints) && constraints.length <= 32, '每次最多检查 32 个数值')
+  const current = parseDraft(draft)
+  if (current.kind === 'doc') {
+    check(!constraints.length, '仅表格支持检查单元格数值')
+    return editText(current.markdown, operations)
+  }
+  const rows = current.rows.map(row => row.slice())
+  for (const op of operations) {
+    check(op?.op === 'setCell', '表格仅支持 setCell')
+    const { r, c } = point(op.a1)
+    while (rows.length <= r) rows.push([])
+    while (rows[r].length <= c) rows[r].push(null)
+    rows[r][c] = cell(op.value)
+  }
+  const next = { kind: 'sheet' as const, rows: rectangular(rows) }
+  const before = calculate(current.rows)
+  const changes: Change[] = [], warnings: string[] = []
+  let after: ReturnType<typeof calculate> | undefined
+  try {
+    after = calculate(next.rows)
+  } catch (error) {
+    warnings.push(error instanceof Error ? error.message : '公式计算失败')
+  }
+  next.rows.forEach((row, r) => row.forEach((value, c) => {
+    const original = current.rows[r]?.[c] ?? null
+    const target = address(r, c)
+    if (original !== value) {
+      const from = String(original ?? ''), to = String(value ?? '')
+      // A text-to-number conversion can affect totals without changing visible digits.
+      changes.push(from === to
+        ? { target, before: JSON.stringify(original), after: JSON.stringify(value) }
+        : { target, before: from, after: to })
+    } else if (after && isFormula(value) && before.values[r][c] !== after.values[r][c]) {
+      changes.push({ target, before: before.display[r][c], after: after.display[r][c], derived: true })
+    }
+  }))
+  for (const rule of constraints) {
+    check(finite(rule?.equals), '请提供有效的目标数值')
+    const { r, c } = point(rule.a1)
+    if (!after) continue
+    const actual = after.values[r]?.[c]
+    if (typeof actual !== 'number' || actual !== rule.equals) {
+      warnings.push(`${address(r, c)}: 目标为 ${rule.equals}，实际为 ${actual ?? '空'}`)
+    }
+  }
+  return { next, changes, warnings, blocked: warnings.length > 0 }
+}
+
+export async function exportFile(draft: Draft, format: Format): Promise<Uint8Array> {
+  const copy = parseDraft(draft)
+  const utf8 = new TextEncoder()
+  if (copy.kind === 'doc') {
+    if (format === 'md') return utf8.encode(copy.markdown)
+    check(format === 'docx', '文档仅支持 md 或 docx 导出')
+    return Document.fromMarkdown(copy.markdown).toDocxAsync({ title: '' })
+  }
+  const { values } = calculate(copy.rows)
+  if (format === 'csv') {
+    // Protect text, including formula-produced strings, from execution on CSV open.
+    const fields = values.map(row => row.map(v =>
+      typeof v === 'string' && /^\s*[=+\-@＝＋－＠]/u.test(v) ? "'" + v : String(v ?? '')))
+    return utf8.encode(formatCsv(fields))
+  }
+  check(format === 'xlsx', '表格仅支持 csv 或 xlsx 导出')
+  const cells: XlsxCell[] = []
+  copy.rows.forEach((line, row) => line.forEach((raw, col) => {
+    if (raw === null) return
+    const value = values[row][col] ?? ''
+    // Also write the current value, for viewers that cannot recalculate formulas.
+    if (isFormula(raw)) cells.push({ row, col, formula: raw, value })
+    else cells.push({ row, col, value })
+  }))
+  return writeXlsxAsync({ sheets: [{ name: 'Sheet1', cells }] })
+}
