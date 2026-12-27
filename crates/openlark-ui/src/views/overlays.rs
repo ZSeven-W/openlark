@@ -3351,6 +3351,9 @@ fn render_workspace_ai_dialog(
     let has_conversation = view.snapshot.ai_turns.len() > 1;
 
     let mut turns_col = v_flex().w_full().gap(12.0);
+    if let Some(panel)=super::knowledge_model::consent_panel(view,theme,entity.clone(),ws_wrap_units) {
+        turns_col=turns_col.child(panel);
+    }
     for (idx, turn) in view.snapshot.ai_turns.iter().enumerate() {
         let is_user = turn.role == "user";
         if is_user {

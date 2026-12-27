@@ -75,6 +75,7 @@ impl Delta {
                 }
             };
         }
+        field!(projects, "projects");
         field!(visits, "visits");
         field!(user, "user");
         field!(workspaces, "workspaces");
@@ -202,8 +203,21 @@ pub fn reconcile(
     let b = serde_json::to_value(base).ok()?;
     let m = serde_json::to_value(mine).ok()?;
     let mut out = serde_json::to_value(other).ok()?;
+    // Independent project domains can change at once. Two incompatible
+    // edits in the same domain must be resolved explicitly, never last-write-wins.
+    let project_keys: BTreeSet<_> = base.projects.keys().chain(mine.projects.keys())
+        .chain(other.projects.keys()).collect();
+    for key in project_keys {
+        let selected = choose(base.projects.get(key), mine.projects.get(key), other.projects.get(key))?;
+        let projects = out["projects"].as_object_mut()?;
+        if let Some(value) = selected {
+            projects.insert(key.clone(), value.clone());
+        } else {
+            projects.remove(key);
+        }
+    }
     for (k, v) in m.as_object()? {
-        if KINDS.contains(&k.as_str()) || matches!(k.as_str(), "visits" | "user") {
+        if KINDS.contains(&k.as_str()) || matches!(k.as_str(), "visits" | "user" | "projects") {
             continue;
         }
         out[k] = choose(b.get(k), Some(v), out.get(k))??.clone();
@@ -234,6 +248,15 @@ pub fn reconcile(
         let old = Value::Object(record(&b, id)?);
         let local = Value::Object(record(&m, id)?);
         let remote = Value::Object(record(&out, id)?);
+        // Two disconnected clients can allocate the same ID. A conflict copy
+        // alone cannot redirect arbitrary project metadata (bindings, daily
+        // notes, automation receipts) safely. Require an explicit import instead.
+        if !old["docs"].is_object() && local["docs"].is_object()
+            && remote["docs"].is_object() && local != remote
+            && (!mine.projects.is_empty() || !other.projects.is_empty()
+                || mine.docs.iter().any(|d| d.parent_id == Some(id))) {
+            return None;
+        }
         let (target, chosen) = if let Some(chosen) = combine(&old, &local, &remote) {
             (id, chosen)
         } else {

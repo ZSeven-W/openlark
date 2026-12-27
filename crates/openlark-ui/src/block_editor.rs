@@ -993,6 +993,16 @@ pub fn parse_doc_to_blocks(
     next_id: &mut u64,
 ) -> Vec<DocBlock> {
     let mut blocks = Vec::new();
+    // A frontmatter header is one source block. Parsing each line as normal
+    // Markdown would turn YAML lists into bullets and discard indentation.
+    let fields = openlark_core::knowledge::properties::Properties::parse(markdown);
+    let markdown = if fields.body != 0 && !fields.fields.is_empty() {
+        let raw = markdown[..fields.body].trim_end_matches(['\r', '\n']);
+        blocks.push(DocBlock::new(alloc_id(next_id), BlockKind::Paragraph, raw));
+        &markdown[fields.body..]
+    } else {
+        markdown
+    };
     if let Some(c) = callout {
         let trimmed = c.trim();
         if !trimmed.is_empty() {

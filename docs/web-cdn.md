@@ -12,7 +12,7 @@ cat target/edge-assets.zip.csp
 
 ## 发布顺序
 
-1. 把 `target/edge-assets.zip` 上传至对应的 Pages 项目。压缩包包含首页模块、17 个按需加载的语言包、10 个 WASM 模块和 4 个字体的 gzip 数据，以及字体许可、缓存规则、索引页和 404 页。请勿上传原站目录或部署配置。
+1. 把 `target/edge-assets.zip` 上传至对应的 Pages 项目。压缩包包含首页模块、17 个按需加载的语言包、11 个 WASM 模块和 4 个字体的 gzip 数据，以及字体许可、缓存规则、索引页和 404 页。请勿上传原站目录或部署配置。
 2. 验证 `/home/<sha256>.js`、`/home/<sha256>.json` 与 `/assets/<sha256>.bin` 均允许跨域读取，内容摘要与文件名一致。JS 必须返回 JavaScript 类型。不要让中间服务重写这些文件。
 3. 若原站设置了 CSP，先把 `edge-assets.zip.csp` 中的两个带引号哈希加入首页的 `script-src`，保留 `'self'` 和 `'wasm-unsafe-eval'`。首个摘要对应入口中的启动脚本，第二个对应带完整性属性的首页模块。每次构建后都应检查新值，切换期间保留上一版摘要。不要放开任意内联脚本或整个第三方脚本域。仅当 `connect-src` 尚未允许该来源时，添加项目的精确 HTTPS 来源。首页样式沿用原站的内联样式策略。
 4. 原子切换原站的 `target/openlark-web`。保留旧版本的 `assets/<bundle-id>`，让已打开的页面仍能回源。只对纯静态入口使用浏览器私有短缓存。登录、会话、云文档、附件、分享内容和管理后台都不走 Pages。

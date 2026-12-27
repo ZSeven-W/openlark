@@ -24,6 +24,7 @@ VIEWS = {
     'slides': (['slides'], ['slides']),
     'board': (['whiteboard'], ['whiteboard']),
     'studio': (['openpencil_studio'], ['design']),
+    'projects': (['project'], ['projects']),
 }
 
 def manifest(module):

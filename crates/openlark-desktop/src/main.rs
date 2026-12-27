@@ -7,6 +7,11 @@ mod cloud_api;
 mod language;
 mod login;
 mod protocol;
+mod project_continuity;
+mod project_formats;
+mod project_delivery;
+mod project_vault;
+mod project_host;
 mod screenshot;
 mod transfer;
 mod updater;
@@ -264,9 +269,12 @@ fn main() {
     let mut cli = parse_args();
     if cli.embedded_server && cli.server.is_none() {
         let db_path = resolve_desktop_db_path(&cli);
+        cli.data_dir=db_path.clone();
         let url = spawn_embedded_server(db_path);
         println!("Embedded pure-Rust openlark-server listening at {url}");
         cli.server = Some(url);
+    } else {
+        cli.embedded_server=false;
     }
 
     if let Some(out_path) = &cli.screenshot {
@@ -289,6 +297,7 @@ fn main() {
         host: None,
         view: None,
         cloud: None,
+        projects: Default::default(),
         language: Default::default(),
         updater: updater::Updater::default(),
         last_presenter_mode: false,
@@ -339,6 +348,7 @@ struct DesktopApp {
     host: Option<WgpuWindowHost>,
     view: Option<Entity<OpenLarkAppView>>,
     cloud: Option<cloud::Cloud>,
+    projects: project_host::Bridge,
     language: language::Preference,
     updater: updater::Updater,
     last_presenter_mode: bool,
@@ -350,22 +360,8 @@ struct DesktopApp {
     modifiers: Modifiers,
 }
 
-fn map_cursor_icon(style: CursorStyle) -> CursorIcon {
-    match style {
-        CursorStyle::Default => CursorIcon::Default,
-        CursorStyle::Pointer => CursorIcon::Pointer,
-        CursorStyle::Text => CursorIcon::Text,
-        CursorStyle::Grab => CursorIcon::Grab,
-        CursorStyle::Grabbing => CursorIcon::Grabbing,
-        CursorStyle::NotAllowed => CursorIcon::NotAllowed,
-        CursorStyle::EwResize => CursorIcon::EwResize,
-        CursorStyle::NsResize => CursorIcon::NsResize,
-        CursorStyle::NwseResize => CursorIcon::NwseResize,
-        CursorStyle::NeswResize => CursorIcon::NeswResize,
-        CursorStyle::Move => CursorIcon::Move,
-        CursorStyle::Crosshair => CursorIcon::Crosshair,
-    }
-}
+mod cursor;
+use cursor::map_cursor_icon;
 
 impl DesktopApp {
     fn schedule_redraw(&mut self) {
@@ -524,6 +520,17 @@ impl ApplicationHandler for DesktopApp {
                 return;
             };
             match event {
+                WindowEvent::DroppedFile(path) => {
+                    if let Some(view)=&self.view {
+                        host.update_entity(view,|v,c|{
+                            if v.workbench.open && v.workbench.section=="formats" && !v.workbench.busy {
+                                v.workbench.request("formats","drop",serde_json::json!({"path":path}));
+                                c.notify();
+                            }
+                        });
+                        want_redraw=true;
+                    }
+                }
                 WindowEvent::CloseRequested => {
                     if self
                         .cloud
@@ -654,6 +661,10 @@ impl ApplicationHandler for DesktopApp {
                         } else {
                             Modifiers::CONTROL
                         };
+                        if project_host::shortcut(host,self.view.as_ref(),&k,self.modifiers,event.repeat){
+                            win.request_redraw();
+                            return;
+                        }
                         if k.eq_ignore_ascii_case("v")
                             && self.modifiers == paste
                             && !event.repeat
@@ -760,7 +771,12 @@ impl ApplicationHandler for DesktopApp {
         if let (Some(host), Some(view)) = (self.host.as_mut(), self.view.as_ref()) {
             host.update_entity(view, |v, vcx| {
                 sync_changed = v.poll_remote_sync(vcx);
+                sync_changed |= v.project_tick(vcx);
             });
+        }
+        if let Some(host)=self.host.as_mut(){
+            let db=if self.cli.embedded_server{self.cli.server.as_deref().zip(self.cli.data_dir.as_deref())}else{None};
+            sync_changed |= self.projects.poll(host,self.view.as_ref(),self.cloud.as_ref(),db);
         }
         if sync_changed {
             self.schedule_redraw();
@@ -778,17 +794,4 @@ impl ApplicationHandler for DesktopApp {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_window_icon_can_be_decoded() {
-        assert!(window_icon().is_some());
-    }
-
-    #[test]
-    fn data_is_kept_in_the_home_directory_by_default() {
-        let home = std::env::home_dir().expect("a home directory");
-        assert_eq!(default_data_dir(), Some(home.join(".openlark")));
-    }
-}
+mod tests;

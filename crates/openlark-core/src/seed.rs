@@ -335,7 +335,7 @@ pub fn default_snapshot() -> WorkspaceSnapshot {
         DocContent {
             doc_id: 11,
             revision: 3,
-            markdown: "## 协同内核规范\n\n- RGA/Fugue CRDT 支持并发插入零冲突收敛\n- 离线编辑保留本地操作日志，重连自动合入主序列\n- 支持 `jian-ui` + `jian-kit` 三端同构视图".to_string(),
+            markdown: "## 协同内核规范\n\n- RGA/Fugue CRDT 支持并发插入零冲突收敛\n- 离线编辑保留本地操作日志，重连自动合入主序列\n- 支持 `jian-ui` + `jian-kit` 三端同构视图\n\n重连时的操作补发与快照回收见 [[P2 同步服务设计]]。".to_string(),
             callout: Some("所有变更通过确定性状态机校验后落盘。".to_string()),
             comments: vec![],
         },
@@ -882,6 +882,7 @@ pub fn default_snapshot() -> WorkspaceSnapshot {
     };
 
     WorkspaceSnapshot {
+        projects: Default::default(),
         visits: Default::default(),
         user,
         workspaces,

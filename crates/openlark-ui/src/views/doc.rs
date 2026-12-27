@@ -701,6 +701,9 @@ fn render_document_canvas(
     // WYSIWYG Block List
     let mut blocks_col = v_flex().id("doc-blocks-stack").w_full().gap(4.0);
     let mut ordered_counter = 0usize;
+    let wiki = crate::workbench::knowledge::Inline::from_view(
+        view, theme, entity.clone(), window, content_w,
+    );
 
     for (idx, block) in view.doc_blocks.iter().enumerate() {
         if block.kind == BlockKind::Ordered {
@@ -737,6 +740,9 @@ fn render_document_canvas(
             theme,
             entity.clone(),
         ));
+        if let Some(extra) = wiki.as_ref().and_then(|panel| panel.render(block, is_active)) {
+            blocks_col = blocks_col.child(extra);
+        }
     }
 
     // Bottom click-to-type blank area
@@ -1147,6 +1153,9 @@ fn render_block_row(
         surface_content = surface_content.child(cursors_bar);
     }
     surface_content = surface_content.child(body_el);
+    if let Some(chip) = crate::workbench::references::shortcuts::paragraph(view,theme,&entity,&block.text) {
+        surface_content = surface_content.child(chip);
+    }
 
     let block_surface = div()
         .id(("doc-blk-body", idx))

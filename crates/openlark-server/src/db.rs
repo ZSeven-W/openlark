@@ -24,6 +24,9 @@ use crate::security::{
     derive_server_key, hash_password, sha256_hex, DlpRule, DEFAULT_PBKDF2_ITERATIONS,
 };
 
+#[path = "migration/db_export.rs"]
+mod db_export;
+
 pub const BACKUP_FORMAT_VERSION: u32 = 1;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
@@ -632,6 +635,11 @@ impl Db {
                     body TEXT NOT NULL,
                     read INTEGER NOT NULL,
                     created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS project_state (
+                    id INTEGER PRIMARY KEY,
+                    state_json TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS noema_state (
@@ -1264,6 +1272,11 @@ impl Db {
             .map_err(|e| e.to_string())?;
         }
 
+        tx.execute(
+            "INSERT INTO project_state (id, state_json) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json",
+            params![serde_json::to_string(&snap.projects).map_err(|e| e.to_string())?],
+        ).map_err(|e| e.to_string())?;
         let noema_json = serde_json::to_string(&snap.noema).map_err(|e| e.to_string())?;
         tx.execute(
             "INSERT INTO noema_state (id, state_json) VALUES (1, ?1)
@@ -1634,7 +1647,15 @@ impl Db {
             .and_then(|raw| serde_json::from_str::<openlark_core::noema::NoemaMemoryState>(&raw).ok())
             .unwrap_or(defaults.noema);
 
+        let projects = guard.query_row(
+            "SELECT state_json FROM project_state WHERE id = 1", [],
+            |row| row.get::<_, String>(0),
+        ).optional().map_err(|e| e.to_string())?
+        .map(|text| serde_json::from_str(&text)).transpose()
+        .map_err(|e| e.to_string())?.unwrap_or_default();
+
         Ok(WorkspaceSnapshot {
+            projects,
             visits: Default::default(),
             user,
             workspaces,

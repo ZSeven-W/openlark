@@ -17,6 +17,11 @@ jian = ["dep:jian-kit", "dep:jian-platform"]
 noema = ["dep:noema-core"]
 
 [dependencies]
+chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+urlencoding.workspace = true
+encoding_rs = "0.8"
 base64.workspace = true
 jian-kit = { workspace = true, optional = true }
 jian-platform = { workspace = true, optional = true }

@@ -1,5 +1,6 @@
 //! A single in-flight operation keeps revisions ordered. Neither login nor cloud
 //! I/O runs on the UI thread. No session ever falls back to the sample workspace.
+mod pinned;
 use crate::{
     cloud_api::{browser, Error, File, Loaded, Region, Result, Saved, Session, Usage},
     login::{Action, Login},
@@ -48,6 +49,7 @@ enum Outcome {
     Rebase(Box<Loaded>),
     Link(u64, String),
     Offline(bool),
+    Pin(pinned::Step),
     Discard(Box<Loaded>, Box<WorkspaceSnapshot>),
     Logout,
     Feedback(u16),
@@ -73,6 +75,9 @@ pub struct Cloud {
     pending_since: Option<Instant>,
     next_check: Instant,
     next_quota: Instant,
+    backups: crate::project_continuity::Scheduler,
+    pinned:Option<pinned::Active>,
+    pin_to_clear:Option<String>,
     files: Vec<File>,
     conflict: bool,
     sign_out: bool,
@@ -119,6 +124,10 @@ fn usage(host: &mut WgpuWindowHost, view: &View, usage: Usage) {
     })
 }
 impl Cloud {
+    pub fn project_session(&self)->(Option<Arc<Session>>,u64){
+        (if self.sign_out||self.locked.is_some(){None}else{self.session.clone()},self.revision)
+    }
+
     pub fn start(host: &mut WgpuWindowHost, region: Region) -> Self {
         let login = host.app_mut().new_entity(|_| Login::new(region));
         host.mount_root_view(&login);
@@ -133,6 +142,9 @@ impl Cloud {
             pending_since: None,
             next_check: Instant::now(),
             next_quota: Instant::now() + Duration::from_secs(60),
+            backups: Default::default(),
+            pinned:None,
+            pin_to_clear:None,
             files: Vec::new(),
             conflict: false,
             sign_out: false,
@@ -158,6 +170,7 @@ impl Cloud {
             v.region = region;
             v.busy = true;
             v.retry = false;
+            v.pin_allowed=false;
             v.message = if interactive {
                 "请在浏览器中确认登录，完成后自动返回"
             } else {
@@ -167,6 +180,9 @@ impl Cloud {
         });
         self.run(move || {
             let result = Session::connect(region, interactive, &cancel);
+            if pinned::can_offer(interactive,result.as_ref().err(),||region.pinned_account().is_ok_and(|account|crate::project_continuity::has_pin(&account))) {
+                return Ok(Outcome::Pin(pinned::Step::Offer));
+            }
             if matches!(result, Err(Error::Auth)) {
                 let _ = region.forget();
             }
@@ -182,6 +198,7 @@ impl Cloud {
         message: &'static str,
         retry: bool,
     ) {
+        crate::project_continuity::release_review();
         self.session = None;
         self.photo = None;
         self.files.clear();
@@ -192,6 +209,7 @@ impl Cloud {
             v.busy = false;
             v.message = message;
             v.retry = retry;
+            v.pin_allowed=false;
             cx.notify()
         });
         host.mount_root_view(&self.login);
@@ -239,6 +257,7 @@ impl Cloud {
                 });
             }
         }
+        self.recover_pin(host,&editor);
         self.pending_since = None;
         self.conflict = false;
         self.next_quota = Instant::now() + Duration::from_secs(60);
@@ -275,6 +294,7 @@ impl Cloud {
 
     fn finish(&mut self, host: &mut WgpuWindowHost, view: &mut Option<View>, result: Task) {
         match result {
+            Ok(Outcome::Pin(step))=>self.pin_step(host,view,step),
             Ok(Outcome::Login(Some((session, loaded)))) => {
                 if let Some((account, editor)) = self.locked.take() {
                     if account != session.account {
@@ -301,6 +321,7 @@ impl Cloud {
                 self.gate(host, view, "使用 ZSeven 账号访问你的云文档和附件", false)
             }
             Ok(Outcome::Logout) => {
+                self.pin_to_clear=None;
                 self.base = None;
                 self.pending_since = None;
                 self.conflict = false;
@@ -321,12 +342,13 @@ impl Cloud {
                 host,
                 view,
                 e.message(),
-                matches!(e, Error::Network | Error::Keychain),
+                matches!(e, Error::Network | Error::Keychain | Error::Unavailable),
             ),
             result => {
                 let Some(v) = view.as_ref() else { return };
                 match result {
                     Ok(Outcome::Saved(saved, snapshot)) => {
+                        if let Some(key)=self.pin_to_clear.take(){crate::draft::clear(&key)}
                         self.base = Some(Arc::from(snapshot));
                         self.revision = saved.revision;
                         self.pending_since = None;
@@ -479,7 +501,7 @@ impl Cloud {
                 let backed = crate::draft::save(&session.account, &base, &snapshot).is_some();
                 match e {
                     Error::Conflict => session.load().map(|s| Outcome::Rebase(Box::new(s))),
-                    Error::Network | Error::Timeout => Ok(Outcome::Offline(backed)),
+                    Error::Network | Error::Timeout | Error::Unavailable => Ok(Outcome::Offline(backed)),
                     _ => Err(e),
                 }
             }
@@ -661,11 +683,13 @@ impl Cloud {
             self.finish(host, view, result);
             return (true, false);
         }
+        if let Some(editor)=view.as_ref().filter(|_|self.pinned.is_some()){return self.poll_pin(host,editor)}
         let (Some(v), Some(session)) = (view.as_ref(), self.session.clone()) else {
             let action = host.update_entity(&self.login, |v, _| v.action.take());
             match action {
                 Some(Action::SignIn) => self.authenticate(host, true),
                 Some(Action::Retry) => self.authenticate(host, false),
+                Some(Action::Pin)=>self.open_pin(host),
                 Some(Action::Switch) => {
                     self.region = if self.region == Region::Cn {
                         Region::Global
@@ -678,6 +702,7 @@ impl Cloud {
             }
             return (true, false);
         };
+        self.backup_status(host,v,&session);
         if let Some(body) = host.update_entity(v, |v, _| v.take_link_action()) {
             let mut cmd = serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default();
             let id = cmd["id"].as_u64().unwrap_or_default();

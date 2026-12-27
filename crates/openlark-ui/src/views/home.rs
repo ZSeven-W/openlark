@@ -91,6 +91,9 @@ pub fn render_home_view(
                 .flex_shrink_0()
                 .gap(8.0)
                 .items_center()
+                .when(!is_subpage, |d| d.child(crate::workbench::controls::button(
+                    "home-workbench", locale.text("工作台","Workbench"),false,theme,entity.clone(),
+                    |v,c|v.go_project("palette",c))))
                 .when(!is_subpage, |d| {
                     d.child(
                         h_flex()

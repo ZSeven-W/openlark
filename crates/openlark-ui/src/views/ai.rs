@@ -198,6 +198,9 @@ pub fn render_ai_panel(
         .py(18.0)
         .gap(14.0);
 
+    if let Some(panel)=super::knowledge_model::consent_panel(view,theme,entity.clone(),wrap_units) {
+        turns_inner=turns_inner.child(panel);
+    }
     for (idx, turn) in view.snapshot.ai_turns.iter().enumerate() {
         let is_user = turn.role == "user";
         if is_user {

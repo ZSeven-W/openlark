@@ -62,6 +62,7 @@ export async function openCloud(prefetched) {
     ...session,
     visits: index.visits ?? {},
     changes: !!index.changes,
+    hasReferences: !!index.hasReferences,
     revision,
     used,
     limit,
@@ -110,6 +111,7 @@ export function bindCloud(cloud, profile) {
   };
   function capacity({ used, limit }) {
     profile.capacity(used, limit);
+    host?.project_quota(used,limit);
     const size =
       used < 1024
         ? used + " B"
@@ -422,6 +424,10 @@ export function bindCloud(cloud, profile) {
         updating = null;
       });
       return updating;
+    },
+    projectCloud: {
+      get account() { return !leaving && !loggingOut ? cloud.account : null; },
+      get revision() { return revision; },
     },
     active: () => !leaving && !loggingOut,
     attach(editor, workspace) {

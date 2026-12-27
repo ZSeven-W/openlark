@@ -8,7 +8,7 @@ import re
 import sys
 from zipfile import ZipFile
 
-MODULES = "base board browse core library manage sheet slides studio writer".split()
+MODULES = "base board browse core library manage projects sheet slides studio writer".split()
 FONTS = [
     "SourceHanSansCN-Regular.otf", "SourceHanSansCN-UI.otf",
     "noto-color-emoji.ttf", "noto-color-emoji-ui.ttf",

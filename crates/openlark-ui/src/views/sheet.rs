@@ -757,7 +757,7 @@ fn render_formula_bar(
     let formula_state_enter = view.formula_input.clone();
     let formula_state_fx = view.formula_input.clone();
     let e_enter = entity.clone();
-    let e_apply = entity;
+    let e_apply = entity.clone();
 
     let mut formula_input_theme = theme.kit;
     formula_input_theme.density = Density::Compact;
@@ -877,6 +877,7 @@ fn render_formula_bar(
                 .h_full()
                 .flex_shrink_0()
                 .items_center()
+                .child(crate::workbench::references::shortcuts::from_sheet(view,theme,entity))
                 .when(sel_is_formula && !sel_computed.is_empty(), |d| {
                     let is_err = sel_computed.starts_with('#');
                     d.child(
@@ -1253,7 +1254,9 @@ fn render_grid(
             let is_editing = view.sheet_editing_cell == Some((r, c));
             let cell = ws.get_cell(r, c);
             let cell_key = (tab_idx, r, c);
-            let raw_display = cell.map(|x| x.computed.as_str()).unwrap_or("");
+            let raw_display = cell.map(|x|
+                openlark_core::formats::display_value(&view.snapshot, view.active_sheet_doc_id, x)
+            ).unwrap_or("");
             let is_formula = cell.is_some_and(|x| x.raw.starts_with('='));
             let is_error = raw_display.starts_with('#');
             let is_numeric =
@@ -1784,7 +1787,9 @@ pub fn render_sheet_view(
     let (sel_r, sel_c) = view.selected_cell;
     let sel_a1 = format!("{}{}", col_index_to_letters(sel_c), sel_r + 1);
     let sel_cell = ws.get_cell(sel_r, sel_c);
-    let sel_computed = sel_cell.map(|c| c.computed.clone()).unwrap_or_default();
+    let sel_computed = sel_cell.map(|c|
+        openlark_core::formats::display_value(&view.snapshot, view.active_sheet_doc_id, c).to_owned()
+    ).unwrap_or_default();
     let sel_is_formula = sel_cell.is_some_and(|c| c.raw.starts_with('='));
     let stats = compute_sheet_stats(ws);
     let grid_line = theme.kit.border;

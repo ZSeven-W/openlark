@@ -9,12 +9,14 @@ pub enum Action {
     Switch,
     Cancel,
     Retry,
+    Pin,
 }
 pub struct Login {
     pub region: Region,
     pub message: &'static str,
     pub busy: bool,
     pub retry: bool,
+    pub pin_allowed: bool,
     pub action: Option<Action>,
 }
 impl Login {
@@ -24,6 +26,7 @@ impl Login {
             message: "使用 ZSeven 账号访问你的云文档和附件",
             busy: false,
             retry: false,
+            pin_allowed: false,
             action: None,
         }
     }
@@ -80,6 +83,14 @@ impl Render for Login {
         } else {
             if self.retry {
                 actions = actions.child(button("retry", "重新连接", Action::Retry, true));
+            }
+            if self.pin_allowed {
+                actions = actions.child(button(
+                    "offline-pin",
+                    "打开已固定的离线项目",
+                    Action::Pin,
+                    false,
+                ));
             }
             actions = actions
                 .child(button(

@@ -14,6 +14,9 @@ use std::{
     path::Path,
 };
 
+mod return_pack;
+pub use return_pack::{export_for_cloud, Reader};
+
 type Result<T> = std::result::Result<T, String>;
 const MIB: u64 = 1024 * 1024;
 const MAX_FILES: usize = 100_000;
@@ -117,8 +120,15 @@ struct Checked {
     manifest: Manifest,
     summary: Summary,
 }
-fn scan(path: &Path, mut consume: impl FnMut(usize, &[u8]) -> Result<()>) -> Result<Checked> {
-    let file = fs::File::open(path).map_err(err)?;
+fn scan(path: &Path, consume: impl FnMut(usize, &[u8]) -> Result<()>) -> Result<Checked> {
+    let mut file = fs::File::open(path).map_err(err)?;
+    scan_file(&mut file, consume, &mut Vec::new())
+}
+fn scan_file(
+    file: &mut fs::File,
+    mut consume: impl FnMut(usize, &[u8]) -> Result<()>,
+    offsets: &mut Vec<u64>,
+) -> Result<Checked> {
     if file.metadata().map_err(err)?.len() > 1280 * MIB {
         return Err("archive exceeds size limit".into());
     }
@@ -164,6 +174,7 @@ fn scan(path: &Path, mut consume: impl FnMut(usize, &[u8]) -> Result<()>) -> Res
             if total > 1024 * MIB {
                 return Err("archive exceeds account size limit".into());
             }
+            offsets.push(entry.raw_file_position());
             consume(files.len(), &b)?;
             files.push((n, digest(&b)));
         } else {
@@ -247,6 +258,14 @@ pub fn import(
         .tempdir_in(parent)
         .map_err(err)?;
     let db = Db::for_import(stage.path())?;
+    let original_urls = openlark_core::continuity::sources(&snapshot);
+    if !original_urls.is_empty() && original_urls.len() != manifest.files.len() {
+        return Err("Malformed attachment source index".into());
+    }
+    snapshot.projects.remove("continuity");
+    openlark_core::continuity::reset_grants(&mut snapshot)?;
+    snapshot.org_members.clear();
+    snapshot.collaborators.clear();
     snapshot.user.email = owner.trim().to_ascii_lowercase();
     // Only the new owner can sign in. Imported directory members have no usable password.
     db.persist_full_snapshot_internal(&snapshot, Some("!"))?;
@@ -262,6 +281,7 @@ pub fn import(
         let space = &snapshot.workspaces[0];
         let now = chrono::Utc::now().to_rfc3339();
         let mut links = String::new();
+        let mut remapped = std::collections::BTreeMap::new();
         let second = scan(path, |i, bytes| {
             let item = manifest.files.get(i).ok_or("archive changed")?;
             if item.sha256 != digest(bytes) {
@@ -275,6 +295,9 @@ pub fn import(
                 bytes,
                 None,
             )?;
+            if let Some(original) = original_urls.get(i) {
+                remapped.insert(original.clone(), f.meta.url.clone());
+            }
             let name = item
                 .name
                 .replace('[', "(")
@@ -287,6 +310,9 @@ pub fn import(
         if second.manifest != manifest {
             return Err("archive changed during import".into());
         }
+        let ids = snapshot.docs.iter().map(|d| d.id).collect();
+        openlark_core::continuity::rewrite_urls(&mut snapshot, &remapped, &ids);
+        let space = &snapshot.workspaces[0];
         snapshot.docs.push(DocMeta {
             id,
             workspace_id: space.id,

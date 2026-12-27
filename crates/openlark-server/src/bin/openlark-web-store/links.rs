@@ -169,8 +169,23 @@ fn content(s: &WorkspaceSnapshot, id: u64, kind: &str) -> Option<String> {
 fn version(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
-pub async fn access(State(a): State<Arc<Storage>>, body: Bytes) -> Result<Json<Value>> {
-    let request: Request = serde_json::from_slice(&body).map_err(|_| Error::BadInput)?;
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Access {
+    Link(Request),
+    Delivery(delivery::GuestEnvelope),
+}
+
+pub async fn access(State(a): State<Arc<Storage>>, body: Bytes) -> Result<Response> {
+    let response = match serde_json::from_slice(&body).map_err(|_| Error::BadInput)? {
+        Access::Link(request) => single(a, request).await?.into_response(),
+        Access::Delivery(envelope) => delivery::guest(a, envelope).await?,
+    };
+    Ok(([("cache-control", "private, no-store"), ("referrer-policy", "no-referrer"),
+          ("x-content-type-options", "nosniff")], response).into_response())
+}
+
+async fn single(a: Arc<Storage>, request: Request) -> Result<Json<Value>> {
     let (space, id, editable) = authorize(&a, &request).await?;
     let _permit = a.transfers.try_acquire().map_err(|_| Error::Busy)?;
     let (rev, s) = workspace::load(&a, space).await?;

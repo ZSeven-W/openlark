@@ -2,6 +2,7 @@
 mod activity;
 mod auth;
 mod db;
+mod delivery;
 mod device;
 mod feedback;
 mod files;
@@ -157,6 +158,7 @@ fn home_index(snapshot: Option<&WorkspaceSnapshot>, revision: u64, used: u64) ->
         "revision": revision, "used": used, "limit": db::FREE_BYTES,
         "docs": docs, "workspaces": workspaces, "visits":snapshot.map(|s| &s.visits), "changes":true,
         "memoryCount": snapshot.map_or(0, |s| s.noema.active_memories().len()),
+        "hasReferences": snapshot.is_some_and(|s| s.projects.contains_key("references")),
     })
 }
 
@@ -195,13 +197,54 @@ fn index_is_read_only_metadata_for_existing_and_new_accounts() {
 #[serde(deny_unknown_fields)]
 struct Save {
     revision: u64,
-    snapshot: WorkspaceSnapshot,
+    snapshot: Value,
+}
+
+impl Save {
+    fn is_legacy(&self) -> bool {
+        self.revision > 0 && self.snapshot.get("projects").is_none()
+    }
+
+    fn decode(self, existing: Option<WorkspaceSnapshot>) -> Result<WorkspaceSnapshot> {
+        let legacy = self.is_legacy();
+        let mut snapshot: WorkspaceSnapshot =
+            serde_json::from_value(self.snapshot).map_err(|_| Error::BadInput)?;
+        if legacy {
+            // Older full-snapshot writers don't know about project metadata.
+            // A missing field must not erase references, assets or automations.
+            snapshot.projects = existing.ok_or(Error::Conflict)?.projects;
+        }
+        Ok(snapshot)
+    }
 }
 
 async fn save(State(a): State<Arc<Storage>>, h: HeaderMap, body: Bytes) -> Result<Json<Value>> {
     let space = identity(&a.ticket_key, &h)?;
     let incoming: Save = serde_json::from_slice(&body).map_err(|_| Error::BadInput)?;
-    workspace::save(&a, space, incoming.revision, incoming.snapshot, None).await
+    let rev = incoming.revision;
+    let existing = if incoming.is_legacy() {
+        let (current, snapshot) = workspace::load(&a, space).await?;
+        if current != rev {
+            return Err(Error::Conflict);
+        }
+        snapshot
+    } else {
+        None
+    };
+    workspace::save(&a, space, rev, incoming.decode(existing)?, None).await
+}
+
+#[test]
+fn legacy_writers_cannot_drop_projects() {
+    let mut current = openlark_core::seed::default_snapshot();
+    let empty = serde_json::to_value(&current).unwrap();
+    current.projects.insert("references".into(), json!({"example": 1}));
+    let mut legacy = empty.clone();
+    legacy.as_object_mut().unwrap().remove("projects");
+    let restored = Save {revision: 1, snapshot: legacy}.decode(Some(current.clone())).unwrap();
+    assert_eq!(restored.projects, current.projects);
+    let explicit = Save {revision: 1, snapshot: empty}.decode(None).unwrap();
+    assert!(explicit.projects.is_empty());
 }
 
 async fn serve(listen: SocketAddr, router: Router) -> Result<()> {

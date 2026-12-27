@@ -16,7 +16,16 @@ impl Session {
         let mut pending = tempfile::NamedTempFile::new_in(path.parent().ok_or(Error::File)?)
             .map_err(|_| Error::File)?;
         let mut fault = None;
-        migration::export(&mut pending, snapshot, &entries, |i| {
+        let mut portable = snapshot.clone();
+        portable.projects.remove("delivery");
+        openlark_core::continuity::source_index(
+            &mut portable,
+            files
+                .iter()
+                .map(|f| format!("/api/cloud/files/{}", f.id))
+                .collect(),
+        );
+        migration::export(&mut pending, &portable, &entries, |i| {
             self.attachment(files[i].id).map_err(|e| {
                 fault = Some(e);
                 "download interrupted".to_string()

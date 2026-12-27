@@ -4,6 +4,8 @@
 //! `callout`, `quote`, `code`, `divider`, `table`, `math`, `diagram`, `image`, `file`)
 //! and inline marks (`bold`, `italic`, `underline`, `strike`, `code`, `link`).
 
+mod source;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -361,6 +363,15 @@ fn parse_inline_into(
                 }
             }
         }
+        if matches!(bytes[i], b'[' | b'!') {
+            if let Some(len) = source::syntax(&text[i..]) {
+                push_span(spans, &plain, marks);
+                plain.clear();
+                spans.push(source::literal(&text[i..i + len], marks));
+                i += len;
+                continue;
+            }
+        }
         if bytes[i] == b'[' {
             if let Some((label, url, end)) = find_link_at(text, i) {
                 if !label.is_empty() {
@@ -464,7 +475,9 @@ fn max_backtick_run(text: &str) -> usize {
 pub fn serialize_inline(spans: &[MdSpan]) -> String {
     let mut result = String::new();
     for s in spans {
-        let mut piece = if s.is_code() {
+        let mut piece = if source::valid(s) {
+            s.text.clone()
+        } else if s.is_code() {
             let ticks = "`".repeat(max_backtick_run(&s.text) + 1);
             let padded = s.text.starts_with('`')
                 || s.text.ends_with('`')
@@ -703,6 +716,9 @@ pub fn parse_markdown(md: &str) -> Vec<MdBlock> {
         let line = lines[i];
         let trimmed = line.trim();
         if trimmed.is_empty() {
+            if i + 1 < lines.len() {
+                source::blank(blocks.last_mut());
+            }
             i += 1;
             continue;
         }
@@ -805,7 +821,9 @@ pub fn parse_markdown(md: &str) -> Vec<MdBlock> {
         if let Some(rest) = line.strip_prefix("![") {
             if let Some((alt, after_alt)) = rest.split_once("](") {
                 if let Some(url) = after_alt.strip_suffix(')') {
-                    if !alt.contains(']') && !url.is_empty() && !url.chars().any(char::is_whitespace) {
+                    if !alt.contains(']') && !url.is_empty()
+                        && (!url.chars().any(char::is_whitespace)
+                            || (url.starts_with('<') && url.ends_with('>'))) {
                         let mut props = BTreeMap::new();
                         props.insert("url".to_string(), url.to_string());
                         props.insert(
@@ -932,10 +950,24 @@ fn parse_list_line(line: &str) -> Option<(usize, &'static str, Option<bool>, &st
 
 /// Serialize [`MdBlock`]s into Markdown.
 pub fn to_markdown(blocks: &[MdBlock]) -> String {
+    render_markdown(blocks, false)
+}
+
+/// Project a CRDT replica using its existing wire representation: one line
+/// per paragraph and a blank separator on each side of each table. Source
+/// spacing is an import/export concern and may differ between replicas.
+pub fn to_collab_markdown(blocks: &[MdBlock]) -> String {
+    render_markdown(blocks, true)
+}
+
+fn render_markdown(blocks: &[MdBlock], collaborative: bool) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut ordered_no = 0usize;
 
-    for b in blocks {
+    for (idx, b) in blocks.iter().enumerate() {
+        if !collaborative && idx > 0 {
+            source::separate(&mut out, &blocks[idx - 1]);
+        }
         if b.kind == "title" {
             continue;
         }
@@ -1015,7 +1047,9 @@ pub fn to_markdown(blocks: &[MdBlock]) -> String {
             "table" => {
                 ordered_no = 0;
                 if let Some(rows) = markdown_table_rows(b.props.get("tableData").map(String::as_str)) {
-                    out.push(String::new());
+                    if collaborative {
+                        out.push(String::new());
+                    }
                     let fmt_row = |cells: &[String]| -> String {
                         let inner: Vec<String> =
                             cells.iter().map(|c| table_cell_to_markdown(c)).collect();
@@ -1027,7 +1061,9 @@ pub fn to_markdown(blocks: &[MdBlock]) -> String {
                     for r in &rows[1..] {
                         out.push(fmt_row(r));
                     }
-                    out.push(String::new());
+                    if collaborative {
+                        out.push(String::new());
+                    }
                 }
             }
             "image" => {

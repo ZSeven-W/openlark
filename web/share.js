@@ -4,6 +4,10 @@ import { t } from "./language.js";
 // Content is always plain text. Shared documents must never run Markdown HTML,
 // load remote media or receive a workspace cookie.
 export async function openShare(token) {
+  if (token.startsWith("delivery.")) {
+    const { openDelivery } = await import("./delivery-guest.js");
+    return openDelivery(token.slice("delivery.".length), markURL);
+  }
   const page = document.createElement("main");
   page.className = "shared-file";
   page.innerHTML = `<header><a href="/" rel="noreferrer"><img src="${markURL}" alt="">OpenLark</a>

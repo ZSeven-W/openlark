@@ -1,5 +1,6 @@
 import init, { register_openlark_font, start_openlark_web } from "./pkg/openlark_hosts.js";
 import { routes, sizes } from "./pkg/modules.js";
+import { connectProjects } from "./project-host.js";
 import manifest from "./pkg/cdn.js";
 import { createAssetLoader } from "./static-assets.js";
 
@@ -157,6 +158,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
     .catch(() => console.warn("Full CJK font unavailable"));
 
   let needsRender = true;
+  const projectJobs = connectProjects(host, ui, () => { needsRender = true; });
   window.addEventListener("openlark-redraw", () => {
     needsRender = true;
   });
@@ -292,7 +294,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
     if (text) {
       e.preventDefault();
       ensureEmoji(text);
-      host.on_text_input(text);
+      if (!host.project_paste(text)) host.on_text_input(text);
       needsRender = true;
     }
   };
@@ -331,6 +333,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
 
     if (
       (hasMod && APP_SHORTCUT_KEYS.has(lower)) ||
+      ((e.ctrlKey || e.metaKey) && e.shiftKey && lower === "p") ||
       (e.key === "Enter" && document.activeElement === ime) ||
       e.key === "Tab" ||
       e.key === "Backspace" ||
@@ -357,6 +360,7 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
   let previous = host.view_key();
   const tick = async () => {
     const syncedCount = host.poll_sync();
+    projectJobs();
     const link=host.take_link();
     if(link) ui.link(host,link);
     const report = host.take_feedback();

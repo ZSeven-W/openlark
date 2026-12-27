@@ -43,7 +43,8 @@ for (const name of ["noto-color-emoji-ui.ttf", "noto-color-emoji.ttf"]) {
 }
 assert(readFileSync(join(assets,"fonts","noto-color-emoji-license.txt"),"utf8").includes("Open Font License"));
 const files = readdirSync(join(assets, "pkg")).filter((f) => f.endsWith(".wasm"));
-assert.equal(files.length, 10);
+assert.equal(files.length, 11);
+assert(files.includes("projects.wasm"));
 function compile(name) {
   const path = join(assets, "pkg", name);
   const bytes = readFileSync(path);
@@ -76,4 +77,4 @@ for (const name of files.filter((f) => f !== "core.wasm")) {
   );
   assert.ok(installed > 0, "Missing render entry points in " + name);
 }
-console.log("Verified the home entry point and all ten linked WebAssembly modules.");
+console.log("Verified the home entry point and all eleven linked WebAssembly modules.");

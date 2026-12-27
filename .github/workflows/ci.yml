@@ -85,7 +85,7 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Test Web asset integrity and origin fallback
-        run: node --test scripts/test-web-cdn.mjs
+        run: node --test scripts/test-web-cdn.mjs scripts/test-continuity.mjs
 
       - name: Install matching wasm-bindgen-cli
         run: |

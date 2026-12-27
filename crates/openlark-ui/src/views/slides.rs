@@ -1093,6 +1093,7 @@ pub fn render_slides_view(
         studio_body = studio_body
             .child(div().w(1.0).h_full().bg(theme.kit.border))
             .child(render_inspector_panel(
+                view,
                 active_page,
                 selected_elem,
                 page_idx,
@@ -3118,7 +3119,11 @@ fn render_slide_objects_overlay(
         let target_key = format!("elem:{eid}");
         let is_editing = edit_target == Some(target_key.as_str());
 
-        let inner_body: Div = if elem.kind.starts_with("shape") {
+        let inner_body: Div = if elem.kind == "image" {
+            crate::workbench::formats::picture(&view.snapshot, view.active_slides_doc_id, &elem.body)
+                .unwrap_or_else(|| h_flex().size_full().items_center().justify_center()
+                    .child(icons::image_cover(24., muted_fg)))
+        } else if elem.kind.starts_with("shape") {
             let shape_key = elem.kind.strip_prefix("shape:").unwrap_or("rounded-rectangle");
             let is_line = matches!(shape_key, "line" | "line-arrow" | "line-double-arrow");
             let mut box_inner = div()
@@ -3600,6 +3605,7 @@ fn render_speaker_notes_strip(
 
 #[allow(clippy::too_many_arguments)]
 fn render_inspector_panel(
+    view: &OpenLarkAppView,
     page: &SlidePage,
     selected_elem: Option<&SlideElement>,
     page_idx: usize,
@@ -3615,6 +3621,7 @@ fn render_inspector_panel(
         let eid = elem.id;
         let elem_accent = elem.accent_hex.trim().to_ascii_uppercase();
         let kind_label = match elem.kind.as_str() {
+            "image" => "图片",
             "text" => "文本框",
             "table" => "数据表格",
             "chart" => "统计图表",
@@ -3684,6 +3691,7 @@ fn render_inspector_panel(
 
         return v_flex()
             .id("slides-inspector")
+            .when_some(crate::workbench::references::shortcuts::slide(view,theme,&entity,page.id,eid),|d,b|d.child(b))
             .w(224.0)
             .h_full()
             .flex_shrink_0()

@@ -114,6 +114,7 @@ impl OpenLarkAppView {
             return None;
         }
         let active = self.active_doc_meta().map(|d| d.id);
+        crate::workbench::continuity::record_conflicts(self,base,server);
         let merged = cloud_changes::reconcile(base, &self.snapshot, server)?;
         let n = merged.copies.len();
         self.snapshot = merged.snapshot;

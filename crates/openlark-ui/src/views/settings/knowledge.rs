@@ -174,7 +174,7 @@ pub(super) fn render(
             .when(!compact, |d| d.flex_1().min_w(0.))
     };
     let model = locale.text("模型名称", "Model ID");
-    let key = locale.text("API 密钥", "API key");
+    let key = locale.text("API 密钥（本机服务可留空）", "API key (optional for loopback)");
     let endpoint = locale.text("模型地址", "Model address");
     form = form
         .child(
@@ -327,9 +327,9 @@ pub(super) fn footer(
                 if !KnowledgeModel::valid(&cfg) {
                     v.push_toast(
                         if en {
-                            "Enter an HTTPS or loopback URL, a model and a new API key."
+                            "Enter a valid HTTPS or loopback URL, a model and a key for remote services."
                         } else {
-                            "请填写 HTTPS 或本机服务地址、模型名称和密钥。"
+                            "请填写有效地址及模型名称。远端服务还需要密钥。"
                         },
                         ToastKind::Error,
                         cx,

@@ -2573,6 +2573,7 @@ pub fn render_whiteboard_view(
                     .rounded_full()
                     .bg(hex_color(&node.color_hex, theme.kit.accent)),
             )
+            .when_some(crate::workbench::references::shortcuts::board(view,theme,&entity,&node.id),|d,b|d.child(b))
             .child(
                 text(preview)
                     .size(12.0)

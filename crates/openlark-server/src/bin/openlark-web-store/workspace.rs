@@ -58,9 +58,11 @@ pub async fn patch(
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
+    Delivery { request: Box<delivery::Operation> },
     Search {
         query: String,
     },
+    ReferenceImpact { ids: Vec<u64>, revision: u64 },
     Preview {
         id: u64,
     },
@@ -91,10 +93,16 @@ pub async fn command(
     body: Bytes,
 ) -> Result<Json<Value>> {
     let space = identity(&a.ticket_key, &h)?;
-    if body.len() > 65536 {
+    if body.len() > 256 * 1024 {
         return Err(Error::BadInput);
     }
     let cmd: Command = serde_json::from_slice(&body).map_err(|_| Error::BadInput)?;
+    if let Command::Delivery { request } = cmd {
+        return delivery::owner(a, space, *request).await;
+    }
+    if body.len() > 65536 {
+        return Err(Error::BadInput);
+    }
     if let Command::Revoke { id } = cmd {
         return links::revoke(&a, space, id).await;
     }
@@ -112,6 +120,17 @@ pub async fn command(
         Command::Search { query } => {
             let results = discovery::search(&s, &query, false, 150);
             Ok(Json(json!({"hits":results,"revision":rev})))
+        }
+        Command::ReferenceImpact { ids, revision } => {
+            if rev != revision {
+                return Err(Error::Conflict);
+            }
+            if ids.is_empty() || ids.len() > 1000 {
+                return Err(Error::BadInput);
+            }
+            let impacts = openlark_core::references::impacts(&s, &ids, None)
+                .map_err(|_| Error::BadInput)?;
+            Ok(Json(json!({"impacts": impacts, "revision": rev})))
         }
         Command::Preview { id } => {
             if !s.docs.iter().any(|d| d.id == id && !d.trashed) {

@@ -858,6 +858,15 @@ impl OpenLarkAppView {
             .active_slide_deck()
             .cloned()
             .ok_or_else(|| "无活动演示文稿".to_string())?;
+        if deck.pages.iter().flat_map(|p| &p.elements).any(|e| e.kind == "image") {
+            let mut warnings = Vec::new();
+            let bytes = openlark_core::formats::presentation_bytes(&self.snapshot, &deck, &mut warnings)?;
+            let status = warnings.first().cloned().unwrap_or_else(|| format!("PPTX · {} KB", bytes.len().div_ceil(1024)));
+            self.slides_extras.last_exported_pptx = Some(bytes.clone());
+            self.slides_extras.last_pptx_status = status.clone();
+            self.push_toast(&status, ToastKind::Success, cx);
+            return Ok(bytes);
+        }
         let kit = &self.slides_extras.brand_kit;
         let mut pptx_pages = Vec::with_capacity(deck.pages.len());
 

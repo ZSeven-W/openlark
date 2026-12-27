@@ -65,7 +65,24 @@ impl Region {
     fn entry(self) -> Result<keyring::Entry> {
         keyring::Entry::new("dev.openlark.desktop.sso", self.issuer()).map_err(|_| Error::Keychain)
     }
+    fn offline_entry(self) -> Result<keyring::Entry> {
+        keyring::Entry::new("dev.openlark.offline.v1", self.issuer()).map_err(|_|Error::Keychain)
+    }
+    /// The pin must match this region's still-present device credential.
+    pub(crate) fn pinned_account(self) -> Result<String> {
+        let token=self.entry()?.get_password().map_err(|_|Error::Keychain)?;
+        let binding=self.offline_entry()?.get_password().map_err(|_|Error::Keychain)?;
+        Self::validate_binding(&token,&binding)
+    }
+    fn validate_binding(token:&str,binding:&str)->Result<String>{
+        let (fingerprint,account)=binding.split_once('/').ok_or(Error::Keychain)?;
+        if !valid_token(token) || fingerprint!=hex::encode(Sha256::digest(token.as_bytes())) || account.len()!=64 || !account.bytes().all(|c|c.is_ascii_hexdigit()) {
+            return Err(Error::Keychain)
+        }
+        Ok(account.into())
+    }
     pub fn forget(self) -> Result<()> {
+        if let Ok(entry)=self.offline_entry(){let _=entry.delete_credential();}
         match self.entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(Error::Keychain),
@@ -77,6 +94,7 @@ impl Region {
 pub enum Error {
     Auth,
     Network,
+    Unavailable,
     Invalid,
     Canceled,
     Conflict,
@@ -94,6 +112,7 @@ impl Error {
         match self {
             Self::Auth => "登录已失效，请重新登录",
             Self::Network => "连接失败，请检查网络后重试",
+            Self::Unavailable => "服务暂时不可用，请稍后重试",
             Self::Invalid => "服务响应异常，请稍后重试",
             Self::Canceled => "已取消登录",
             Self::Conflict => "云端有新版本，请先导出副本再重新加载",
@@ -138,7 +157,7 @@ fn send(request: RequestBuilder) -> Result<Response> {
         409 => Err(Error::Conflict),
         413 => Err(Error::TooLarge),
         507 => Err(Error::Full),
-        429 | 500..=599 => Err(Error::Network),
+        429 | 500..=599 => Err(Error::Unavailable),
         _ => Err(Error::Invalid),
     }
 }
@@ -283,7 +302,7 @@ impl Session {
             .timeout(Duration::from_secs(30))
             .user_agent(concat!("OpenLark/", env!("CARGO_PKG_VERSION")))
             .build()
-            .map_err(|_| Error::Network)?;
+            .map_err(|_| Error::Invalid)?;
         let token = if interactive {
             authorize(&client, region, cancel)?
         } else {
@@ -409,6 +428,9 @@ impl Session {
         }
         Ok(result)
     }
+    pub(crate) fn delivery_origin(&self) -> &'static str {
+        self.region.origin()
+    }
     pub fn links(&self, body: serde_json::Value) -> Result<String> {
         let response: serde_json::Value = read(self.request(Method::POST, "snapshot").json(&body))?;
         Ok(response.to_string())
@@ -464,6 +486,20 @@ impl Session {
         )?;
         Ok(())
     }
+    /// Upload a migration entry under its reviewed name, never as a path.
+    pub fn upload_bytes(&self, name: &str, bytes: Vec<u8>) -> Result<File> {
+        if bytes.is_empty() || bytes.len() > 20 * 1024 * 1024 {
+            return Err(Error::TooLarge);
+        }
+        read(self.request(Method::POST, "files")
+            .header("X-OpenLark-Name", urlencoding::encode(name).as_ref())
+            .timeout(Duration::from_secs(120))
+            .body(bytes))
+    }
+    pub(crate) fn enable_pins(&self) -> Result<()> {
+        let digest=hex::encode(Sha256::digest(self.token.as_bytes()));
+        self.region.offline_entry()?.set_password(&format!("{digest}/{}",self.account)).map_err(|_|Error::Keychain)
+    }
     pub fn attachment(&self, id: Uuid) -> Result<Vec<u8>> {
         let bytes = send(
             self.request(Method::GET, &format!("files/{id}"))
@@ -503,6 +539,17 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pin_requires_matching_device_and_account_material() {
+        let token = "a".repeat(43);
+        let account = "c".repeat(64);
+        let digest = hex::encode(Sha256::digest(token.as_bytes()));
+        let claim=format!("{digest}/{account}");
+        assert_eq!(Region::validate_binding(&token,&claim).unwrap(),account);
+        for (t,b) in [("",claim.clone()),(&"d".repeat(43),claim.clone()),(&token,String::new()),(&token,format!("{digest}/../bad"))] {
+            assert_eq!(Region::validate_binding(t,&b),Err(Error::Keychain));
+        }
+    }
     #[test]
     fn hosted_server_and_browser_links_are_exactly_scoped() {
         assert!(Region::hosted(None).is_some());

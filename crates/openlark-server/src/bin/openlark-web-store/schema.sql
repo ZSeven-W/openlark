@@ -56,3 +56,17 @@ CREATE TABLE IF NOT EXISTS ol_web_daily (
   downloads BIGINT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (day,actor,client)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ol_web_deliveries (
+  space_id BINARY(32) NOT NULL,
+  delivery_id BINARY(16) NOT NULL,
+  digest BINARY(32) NOT NULL,
+  expires BIGINT UNSIGNED NOT NULL,
+  visits BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  sealed_summary BLOB NOT NULL,
+  sealed_body MEDIUMBLOB NOT NULL,
+  body_size BIGINT UNSIGNED NOT NULL,
+  updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (space_id, delivery_id),
+  UNIQUE KEY delivery_grant (digest)
+) ENGINE=InnoDB;

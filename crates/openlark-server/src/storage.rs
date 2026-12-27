@@ -117,9 +117,25 @@ pub fn sign_s3_v4(
     region: &str,
     now: DateTime<Utc>,
 ) -> SigV4Headers {
+    sign_s3_digest(method, host, canonical_uri, query_params, Sha256::digest(payload).into(), access_key, secret_key, region, now)
+}
+
+/// Streaming callers pre-hash a verified file and send that exact file handle.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_s3_digest(
+    method: &str,
+    host: &str,
+    canonical_uri: &str,
+    query_params: &BTreeMap<String, String>,
+    payload_digest: [u8; 32],
+    access_key: &str,
+    secret_key: &str,
+    region: &str,
+    now: DateTime<Utc>,
+) -> SigV4Headers {
     let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
     let date_stamp = now.format("%Y%m%d").to_string();
-    let payload_sha256 = sha256_hex_bytes(payload);
+    let payload_sha256 = hex::encode(payload_digest);
 
     let encoded_uri = if canonical_uri.is_empty() {
         "/".to_string()

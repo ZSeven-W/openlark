@@ -2,7 +2,7 @@ use super::*;
 use axum::extract::Path;
 use uuid::Uuid;
 
-fn object(space: &Space, id: Uuid) -> String {
+pub(super) fn object(space: &Space, id: Uuid) -> String {
     format!("web/v1/{}/{}", hex::encode(space), id.simple())
 }
 fn filename(h: &HeaderMap) -> Result<String> {
@@ -40,7 +40,7 @@ pub async fn list(State(a): State<Arc<Storage>>, h: HeaderMap) -> Result<Json<Va
     Ok(Json(json!(result)))
 }
 
-fn oss_error(err: opendal::Error) -> Error {
+pub(super) fn oss_error(err: opendal::Error) -> Error {
     eprintln!("OSS operation failed: {:?}", err.kind());
     Error::Storage
 }

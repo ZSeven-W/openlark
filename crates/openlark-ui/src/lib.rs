@@ -17,6 +17,7 @@ pub mod line_text;
 pub mod text_wrap;
 pub mod theme;
 pub mod views;
+pub mod workbench;
 
 pub use app_view::OpenLarkAppView;
 pub use theme::OpenLarkTheme;

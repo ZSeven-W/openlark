@@ -179,6 +179,7 @@ fn slide_shape_display_name(shape_key: &str) -> &'static str {
 }
 
 pub struct OpenLarkAppView {
+    pub workbench: crate::workbench::Workbench,
     pub snapshot: WorkspaceSnapshot,
     pub active_module: NavModule,
     pub active_workspace_id: u64,
@@ -394,6 +395,10 @@ impl OpenLarkAppView {
         let resolved_url = server_url
             .clone()
             .unwrap_or_else(|| "http://127.0.0.1:8080".to_string());
+        #[cfg(any(
+            all(not(target_arch = "wasm32"), feature = "native-http"),
+            all(target_arch = "wasm32", feature = "wasm-http")
+        ))]
         let server_url = if web_storage { None } else { server_url };
 
         #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
@@ -516,6 +521,7 @@ impl OpenLarkAppView {
 
         app.new_entity(|cx| {
             let mut view = Self {
+                workbench: Default::default(),
                 snapshot,
                 active_module: NavModule::Home,
                 active_workspace_id: 1,
@@ -2160,8 +2166,9 @@ impl OpenLarkAppView {
 
     pub fn batch_trash_selected(&mut self, cx: &mut Context<Self>) {
         let ids = self.selected_doc_ids.clone();
+        if self.reference_delete_guard(&ids, None, cx) {return;}
         for id in &ids {
-            self.trash_doc(*id, cx);
+            self.trash_after_review(*id, cx);
         }
         self.selected_doc_ids.clear();
     }
@@ -2249,7 +2256,7 @@ impl OpenLarkAppView {
         let Some(src) = self.snapshot.docs.iter().find(|d| d.id == doc_id).cloned() else {
             return;
         };
-        let next_id = self.snapshot.docs.iter().map(|d| d.id).max().unwrap_or(100) + 1;
+        let next_id = openlark_core::project::next_id(&self.snapshot);
         let copy_title = format!("{} 副本", src.title);
         let mut copy_meta = src.clone();
         copy_meta.id = next_id;
@@ -2313,6 +2320,11 @@ impl OpenLarkAppView {
     }
 
     pub fn trash_doc(&mut self, doc_id: u64, cx: &mut Context<Self>) {
+        if self.reference_delete_guard(&[doc_id], None, cx) {return;}
+        self.trash_after_review(doc_id,cx);
+    }
+
+    pub(crate) fn trash_after_review(&mut self, doc_id: u64, cx: &mut Context<Self>) {
         #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
         if self.server_connected {
             if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
@@ -2366,6 +2378,11 @@ impl OpenLarkAppView {
     }
 
     pub fn purge_doc(&mut self, doc_id: u64, cx: &mut Context<Self>) {
+        if openlark_core::references::forget_document(&mut self.snapshot,doc_id).is_err() {
+            self.go_project("references", cx);
+            self.workbench.status = self.admin_extras.locale.text("引用索引损坏，无法安全删除", "Cannot remove a document with an invalid reference index").into();
+            return;
+        }
         #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
         if self.server_connected {
             if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
@@ -2818,7 +2835,15 @@ impl OpenLarkAppView {
         });
     }
 
-    pub fn delete_base_record(&mut self, record_id: u64, _cx: &mut Context<Self>) {
+    pub fn delete_base_record(&mut self, record_id: u64, cx: &mut Context<Self>) {
+        if self.reference_delete_guard(&[self.active_base_doc_id], Some(record_id), cx) {return;}
+        self.delete_record_after_review(record_id);
+    }
+
+    pub(crate) fn delete_record_after_review(&mut self, record_id: u64) {
+        if openlark_core::references::forget_record(&mut self.snapshot,self.active_base_doc_id,record_id).is_err() {
+            return;
+        }
         self.push_base_undo();
         let doc_id = self.active_base_doc_id;
         if let Some(table) = self.snapshot.bases.iter_mut().find(|b| b.doc_id == doc_id) {
@@ -4087,29 +4112,9 @@ impl OpenLarkAppView {
             created_at: "刚刚".to_string(),
         });
 
-        #[allow(unused_mut)]
-        let mut resp: Option<WorkspaceAskResponse> = None;
-        #[cfg(all(not(target_arch = "wasm32"), feature = "native-http"))]
-        if self.server_connected && self.knowledge_model.config.is_none() {
-            if let Ok(client) = openlark_core::client::OpenLarkHttpClient::new(&self.server_url) {
-                if let Ok(remote_resp) = client.ask_workspace(q) {
-                    resp = Some(remote_resp);
-                }
-            }
-        }
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-http"))]
-        if self.server_connected && self.knowledge_model.config.is_none() {
-            if let Some(bridge) = &self.wasm_http {
-                bridge.ask_workspace(q.to_string());
-                let ai_handle = self.ai_input.clone();
-                cx.update_entity(&ai_handle, |inp, icx| {
-                    inp.set_value("");
-                    icx.notify();
-                });
-                return;
-            }
-        }
-        let final_resp = resp.unwrap_or_else(|| {
+        // Search locally first. Only the dedicated consent action may send
+        // excerpts or the question to a configured provider.
+        let final_resp = {
             let q_low = q.to_ascii_lowercase();
             let is_op_dsl_query = q_low.contains(".op")
                 || q_low.contains("openpencil")
@@ -4148,7 +4153,7 @@ impl OpenLarkAppView {
             } else {
                 ask_workspace_local(&self.snapshot, q)
             }
-        });
+        };
         let answer = AiTurn {
             id: next_id + 1,
             role: "assistant".to_string(),
@@ -4291,6 +4296,7 @@ impl OpenLarkAppView {
             name: clean.to_string(),
             owner_id: self.snapshot.user.id,
         });
+        self.workbench.reset_scope();
         self.active_workspace_id = next_id;
         self.account_menu_open = false;
         let h = self.new_workspace_input.clone();
@@ -4301,6 +4307,8 @@ impl OpenLarkAppView {
     }
 
     pub fn switch_workspace(&mut self, ws_id: u64, _cx: &mut Context<Self>) {
+        if !self.snapshot.workspaces.iter().any(|w|w.id==ws_id) {return}
+        if self.active_workspace_id != ws_id {self.workbench.reset_scope();}
         self.active_workspace_id = ws_id;
         self.account_menu_open = false;
     }
@@ -4589,7 +4597,7 @@ impl OpenLarkAppView {
                 );
             }
         }
-        let next_id = self.snapshot.docs.iter().map(|d| d.id).max().unwrap_or(100) + 1;
+        let next_id = openlark_core::project::next_id(&self.snapshot);
         self.snapshot.docs.push(DocMeta {
             id: next_id,
             workspace_id: self.active_workspace_id,
@@ -4677,7 +4685,7 @@ impl OpenLarkAppView {
                 );
             }
         }
-        let next_id = self.snapshot.docs.iter().map(|d| d.id).max().unwrap_or(100) + 1;
+        let next_id = openlark_core::project::next_id(&self.snapshot);
         let icon = kind;
         let location = parent_id
             .and_then(|pid| self.snapshot.docs.iter().find(|d| d.id == pid))
@@ -5629,6 +5637,13 @@ impl Render for OpenLarkAppView {
         let profile = self.layout_profile(window);
         let theme = self.theme(profile);
         let entity = cx.entity();
+
+        if self.workbench.open {
+            let body=crate::workbench::render_project_view(self,theme,entity.clone(),window,cx);
+            return div().id("workspace-project").size_full().bg(theme.canvas_bg)
+                .track_focus(&self.focus_handle).key_context("ProjectWindow")
+                .child(body).child(ToastStack::new(self.toasts.clone()).theme(theme.kit))
+        }
 
         let e_search = entity.clone();
         let e_ai = entity.clone();

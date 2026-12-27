@@ -47,7 +47,12 @@ export async function exportArchive(api, workspace, revision, current, download,
   };
   try {
     const files = await list();
-    const snapshot = utf8.encode(workspace);
+    const content = JSON.parse(workspace);
+    content.projects ??= {};
+    content.projects.continuity = { fileUrls: files.map(file => "/api/cloud/files/" + file.id) };
+    delete content.projects.delivery;
+    const snapshot = utf8.encode(JSON.stringify(content));
+    if (snapshot.length > 64 * 1024 * 1024) throw new Error("Migration pack exceeds snapshot limit");
     await add("workspace.json", snapshot);
     const manifest = { format: "openlark-cloud-1", workspace: await hash(snapshot), files: [] };
     for (const [i, file] of files.entries()) {

@@ -192,6 +192,17 @@ impl OpenLarkWebHost {
         if meta {
             mods |= Modifiers::META;
         }
+        if key.eq_ignore_ascii_case("escape") && self.host.read_entity(&self.view, |v|v.workbench.open){
+            self.host.update_entity(&self.view, |v,c|v.close_project(c));
+            return
+        }
+        if (ctrl||meta)&&shift&&(key.eq_ignore_ascii_case("p")||key.eq_ignore_ascii_case("j")){
+            self.host.update_entity(&self.view,|v,c|{
+                if key.eq_ignore_ascii_case("p"){v.go_project("palette",c)}
+                else{openlark_ui::workbench::vault::capture(v,c)}
+            });
+            return
+        }
         if let Some(norm) = normalize_web_key(&key, mods) {
             self.host.key_down(&norm, mods, false);
         }
@@ -217,6 +228,47 @@ impl OpenLarkWebHost {
         Some(vec![r.origin.x, r.origin.y, r.size.x, r.size.y])
     }
 
+    pub fn project_quota(&mut self, used: f64, limit: f64) {
+        self.host.update_entity(&self.view,|v,_|{
+            v.workbench.remaining = (limit.is_finite() && limit>0. && used.is_finite() && used>=0.)
+                .then(|| (limit as u64).saturating_sub(used as u64));
+        });
+    }
+
+    pub fn take_project(&mut self) -> Option<String> {
+        self.host.update_entity(&self.view, |v, _| {
+            let job = v.workbench.take()?;
+            serde_json::to_string(&job).ok()
+        })
+    }
+
+    pub fn finish_project(&mut self, id: f64, payload: &str) {
+        let parsed = serde_json::from_str::<serde_json::Value>(payload);
+        let result = match parsed {
+            Ok(mut data) if data.get("ok").is_some() => Ok(data["ok"].take()),
+            Ok(data) => Err(data["error"].as_str().unwrap_or("Invalid response").to_owned()),
+            _ => Err("Invalid browser response".to_owned()),
+        };
+        self.host.update_entity(&self.view, |v,c|v.finish_project(id as u64, result, c));
+    }
+
+    pub fn project_drop(&mut self, payload: &str) {
+        self.host.update_entity(&self.view, |v, c| {
+            if v.workbench.busy {return}
+            v.go_project("formats",c);
+            let result=serde_json::from_str(payload).map_err(|_|"Invalid drop".into());
+            openlark_ui::workbench::formats::finish(v,"drop",result,c)
+        });
+    }
+
+    pub fn project_paste(&mut self, value:&str)->bool{
+        let focus=self.host.window().focused();
+        self.host.update_entity(&self.view,|v,c|{
+            if v.workbench.paste(focus,value){c.notify();true}else{false}
+        })
+    }
+
+
     pub fn take_feedback(&mut self) -> Option<String> {
         self.host.update_entity(&self.view, |v, _| v.take_feedback())
     }
@@ -239,6 +291,7 @@ impl OpenLarkWebHost {
         let mut count = 0u32;
         self.host.update_entity(&self.view, |v, vcx| {
             count = v.poll_remote_sync_count(vcx);
+            if v.project_tick(vcx) {count=count.saturating_add(1)}
         });
         count
     }
@@ -427,6 +480,8 @@ impl OpenLarkWebHost {
                     };
                     v.switch_module(module);
                 }
+                "projects" if value=="capture"=> openlark_ui::workbench::vault::capture(v,cx),
+                "projects" => v.go_project(value,cx),
                 "templates" => v.template_dialog_open = true,
                 "ask" => v.workspace_ai_open = true,
                 "theme" => v.cycle_theme(),
@@ -457,7 +512,7 @@ impl OpenLarkWebHost {
     /// The JS scheduler loads this view's render functions before presenting it.
     pub fn view_key(&self) -> String {
         self.host
-            .read_entity(&self.view, |v| v.active_module.slug().to_owned())
+            .read_entity(&self.view, |v| if v.workbench.open { "projects".to_owned() } else { v.active_module.slug().to_owned() })
     }
 
     pub fn language(&self) -> String {
@@ -498,8 +553,11 @@ impl OpenLarkWebHost {
     }
 
     pub fn switch_module(&mut self, slug: String) {
-        if let Some(m) = NavModule::from_slug(&slug) {
+        if slug == "projects" {
+            self.host.update_entity(&self.view, |v, cx| v.go_project(v.workbench.section, cx));
+        } else if let Some(m) = NavModule::from_slug(&slug) {
             self.host.update_entity(&self.view, |v, vcx| {
+                v.close_project(vcx);
                 v.switch_module(m);
                 vcx.notify();
             });

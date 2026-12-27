@@ -557,6 +557,10 @@ pub struct WorkspaceAskResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceSnapshot {
+    /// Versioned, account-scoped project data. Local vault handles, drafts,
+    /// authentication material and provider credentials never belong here.
+    #[serde(default)]
+    pub projects: std::collections::BTreeMap<String, serde_json::Value>,
     /// Last successful open, in Unix milliseconds. Older archives have no history.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub visits: std::collections::BTreeMap<u64,u64>,

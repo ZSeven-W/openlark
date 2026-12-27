@@ -17,6 +17,9 @@ fn file(account: &str) -> Option<PathBuf> {
             .join(format!("recover-{account}.bin")),
     )
 }
+pub fn exists(account: &str) -> bool {
+    file(account).is_some_and(|path| path.exists())
+}
 fn cipher(account: &str, create: bool) -> Option<Aes256Gcm> {
     let item = keyring::Entry::new("dev.openlark.recovery.v1", account).ok()?;
     let key = match item.get_password() {

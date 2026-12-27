@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use openlark_collab::{parse_key, reconcile_marks, CollabError, Doc, Op, OpId, ROOT};
-use openlark_ooxml::markdown::{parse_markdown, to_markdown, MdBlock, MdSpan};
+use openlark_ooxml::markdown::{parse_markdown, to_collab_markdown, MdBlock, MdSpan};
 
 use super::align::increasing_run;
 use super::text::{MergedChar, RichText};
@@ -43,7 +43,7 @@ pub fn doc_blocks(doc: &mut Doc) -> Vec<(OpId, OpId, MdBlock)> {
 /// Markdown projection of the visible document.
 pub fn doc_to_markdown(doc: &mut Doc) -> String {
     let blocks: Vec<MdBlock> = doc_blocks(doc).into_iter().map(|(_, _, b)| b).collect();
-    to_markdown(&blocks)
+    to_collab_markdown(&blocks)
 }
 
 /// Older documents keep the banner on top outside the text. Returns the document

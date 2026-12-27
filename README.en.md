@@ -40,7 +40,9 @@ Start with [the hosted app in mainland China](https://ol.zseven.cn) or [the inte
 - **Connection interrupted?** Keep editing an already open desktop workspace. Failed saves try to keep an encrypted recovery draft. Sync resumes on reconnect. Competing document edits are preserved as separate copies. Initial sign-in requires a connection.
 - **Choose your AI provider.** Search runs on the client by default. Only enable a provider if you want your questions and matching excerpts sent to that endpoint. Chat Completions, Responses and Anthropic Messages are supported.
 
-Moving a self-hosted workspace back to the cloud, batch conversion to and from standard formats and scheduled backups to your own storage are on the roadmap.
+### New in 0.5.4
+
+Open Workbench from the web or desktop home screen. Import a folder or archive, connect notes and live spreadsheet values, review changes across files, and publish a fixed client edition. The desktop app can prepare offline projects and scheduled encrypted backups. Import a verified self-hosted archive into an empty cloud workspace after checking account ownership and available storage. See the [Workbench guide](docs/workbench.md) and [migration steps](deploy/cloud-migration.md) for details and format limits.
 
 ### New in 0.5.3
 

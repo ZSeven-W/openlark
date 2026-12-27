@@ -24,7 +24,7 @@ pub const FREE_BYTES: u64 = 1024 * 1024 * 1024;
 const PART: usize = 2 * 1024 * 1024;
 const ENVELOPE_BYTES: u64 = 12 + 16; // AES-GCM nonce and tag are not user storage.
 
-fn check_quota(used: u64, old: u64, new: u64) -> Result<()> {
+pub(super) fn check_quota(used: u64, old: u64, new: u64) -> Result<()> {
     if new > old && used.saturating_add(new - old) > FREE_BYTES {
         Err(Error::Quota)
     } else {
@@ -44,10 +44,11 @@ fn extra(c: &mut impl Queryable, space: Space) -> Result<u64> {
     c.exec_first("SELECT CAST(COALESCE(SUM(OCTET_LENGTH(payload)),0) AS UNSIGNED) FROM ol_web_chunks WHERE space_id=?",(&space[..],)).map_err(db_error)?.ok_or(Error::Storage)
 }
 
-fn file_usage(c: &mut impl Queryable, space: Space) -> Result<u64> {
+pub(super) fn file_usage(c: &mut impl Queryable, space: Space) -> Result<u64> {
     c.exec_first(
-        "SELECT CAST(COALESCE(SUM(byte_size),0) AS UNSIGNED) FROM ol_web_files WHERE space_id=?",
-        (&space[..],),
+        "SELECT CAST((SELECT COALESCE(SUM(byte_size),0) FROM ol_web_files WHERE space_id=?) + \
+         (SELECT COALESCE(SUM(body_size),0) FROM ol_web_deliveries WHERE space_id=?) AS UNSIGNED)",
+        (&space[..], &space[..]),
     )
     .map_err(db_error)?
     .ok_or(Error::Storage)
@@ -113,6 +114,7 @@ impl Db {
                 "SELECT space_id,request_id,sealed_body,created_at FROM ol_web_feedback LIMIT 0",
             )
             .map_err(db_error)?;
+            conn.query_drop("SELECT space_id,delivery_id,digest,expires,sealed_summary,sealed_body,body_size,visits FROM ol_web_deliveries LIMIT 0").map_err(db_error)?;
             conn.query_drop("SELECT space_id,part,payload FROM ol_web_chunks LIMIT 0").map_err(db_error)?;
             conn.query_drop("SELECT space_id,doc_id,digest,expires,editable,pass_hash FROM ol_web_links LIMIT 0").map_err(db_error)?;
             conn.query_drop("SELECT space_id,revision,sealed_snapshot FROM ol_web_spaces LIMIT 0")

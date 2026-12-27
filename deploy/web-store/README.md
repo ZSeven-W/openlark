@@ -81,3 +81,19 @@ Self-hosted desktop sessions can open the project's public GitHub issue form. Th
 ## Hosted usage counters
 
 The optional hosted store aggregates successful cloud home opens (desktop counts workspace loads), saves, uploads and downloads by UTC+8 date, pseudonymous account and client family. The counter does not store IP addresses, document identifiers, filenames, content or questions. Daily rows are retained for at most 90 reporting days with daily cleanup during normal activity. These are best-effort product metrics, never used for billing. Self-hosted collaboration servers do not send activity to OpenLark.
+
+## Client deliveries (0.5.4)
+
+Before rolling out the new storage service, run `openlark-web-store init /path/to/store.json` against the selected database. This idempotently creates `ol_web_deliveries`. Keep the table, vault key and ticket key in the backup plan. The service includes stored delivery copies and reviews in the owner's existing 1 GiB quota. The original attachments are counted once.
+
+The existing authenticated `POST /api/cloud/snapshot` route handles owner requests with action `delivery`. Public viewers use the existing exact `POST /api/public/share` route. Keep the public route credential-free, uncached and unlogged. There are no public OSS URLs or separate attachment routes. A file response is binary and carries `Content-Disposition: attachment`. The gateway must permit responses up to the existing 20 MiB attachment limit.
+
+Create one delivery per customer in the project workbench. Each link is a bearer capability. The recipient label is private and does not verify the visitor's legal identity. Send it only to the intended audience. The client previews checked display fields and explicitly approved files. The server verifies that the selected values still match the owner's saved workspace and that the file metadata belongs to that account. Sync local edits before publishing. Original file metadata is not stripped. Check each attachment separately before approval.
+
+Editing source documents never changes a published copy. New releases use the same link and require explicit review. History is private by default. A later update cannot reopen previously hidden history. Each release accepts up to 40 materials and 20 approved original attachments, with a 192 KiB material and metadata limit. Five editions are retained. Resolve pending feedback on the oldest edition before rolling it off. Links expire in 1, 7 or 30 days. Revoke immediately blocks subsequent edition, review and download requests. Previously obtained copies cannot be recalled. After revocation an owner can separately clear the stored copies and feedback, retaining the audit entry.
+
+The opt-in integration test uses a disposable MySQL 8 schema named `openlark_delivery_test` on 127.0.0.1, a dedicated user named `delivery_test`, and in-memory object storage. Only in that test environment set `OPENLARK_TEST_MYSQL_PORT` and `OPENLARK_TEST_MYSQL_PASSWORD` and run the command below.
+
+```sh
+cargo test --locked --release -p openlark-server --features web-store --bin openlark-web-store delivery::mysql_test -- --ignored
+```

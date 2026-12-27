@@ -662,7 +662,7 @@ fn render_action_sub_toolbar(
     let e_rbac = entity.clone();
     let e_height = entity.clone();
     let e_undo = entity.clone();
-    let e_redo = entity;
+    let e_redo = entity.clone();
 
     let can_undo = view.can_undo_active();
     let can_redo = view.can_redo_active();
@@ -728,6 +728,7 @@ fn render_action_sub_toolbar(
             h_flex()
                 .items_center()
                 .gap(2.0)
+                .child(crate::workbench::references::shortcuts::from_base(view,theme,entity))
                 .child(toolbar_pill(
                     "base-tb-filter",
                     icons::search(

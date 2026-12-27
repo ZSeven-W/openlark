@@ -1050,81 +1050,21 @@ impl OpenLarkAppView {
     }
 
     pub fn compute_doc_backlinks(&self) -> Vec<DocBacklink> {
-        let active_id = self.active_doc_id;
-        let active_title = self
-            .snapshot
-            .docs
-            .iter()
-            .find(|d| d.id == active_id)
-            .map(|d| d.title.clone())
-            .unwrap_or_default();
-        let needle_id = format!("#{active_id}");
-        let needle_title = active_title.to_lowercase();
-        let mut links = Vec::new();
-
-        // Scan other docs
-        for content in &self.snapshot.doc_contents {
-            if content.doc_id == active_id {
-                continue;
-            }
-            let hay = content.markdown.to_lowercase();
-            let hit = (!needle_title.is_empty() && hay.contains(&needle_title))
-                || content.markdown.contains(&needle_id)
-                || content.markdown.contains("OpenLark");
-            if hit {
-                let title = self
-                    .snapshot
-                    .docs
-                    .iter()
-                    .find(|d| d.id == content.doc_id)
-                    .map(|d| d.title.clone())
-                    .unwrap_or_else(|| format!("文档 #{}", content.doc_id));
-                let excerpt = content
-                    .markdown
-                    .lines()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("")
-                    .chars()
-                    .take(64)
-                    .collect();
-                links.push(DocBacklink {
-                    source_id: content.doc_id,
-                    source_kind: "doc".into(),
-                    source_title: title,
-                    excerpt,
-                });
-            }
-        }
-
-        // Scan Base records
-        for base in &self.snapshot.bases {
-            if let Some(rec) = base.records.iter().find(|r| {
-                (!needle_title.is_empty() && r.title.to_lowercase().contains(&needle_title))
-                    || r.module_tag.contains("文档")
-                    || r.title.contains("文档")
-            }) {
-                links.push(DocBacklink {
-                    source_id: base.doc_id,
-                    source_kind: "base".into(),
-                    source_title: base.name.clone(),
-                    excerpt: format!("任务关联：{}（{}）", rec.title, rec.owner),
-                });
-            }
-        }
-
-        // Scan Slides
-        for deck in &self.snapshot.slides {
-            if let Some(page) = deck.pages.first() {
-                links.push(DocBacklink {
-                    source_id: deck.doc_id,
-                    source_kind: "slides".into(),
-                    source_title: deck.title.clone(),
-                    excerpt: format!("演示引用：{}", page.title),
-                });
-            }
-        }
-
-        links
+        let index = openlark_core::knowledge::Index::new(&self.snapshot, self.active_workspace_id);
+        let mut seen = std::collections::BTreeSet::new();
+        index.graph().edges.into_iter()
+            .filter(|edge| edge.to == self.active_doc_id && seen.insert(edge.from))
+            .filter_map(|edge| {
+                let source = index.pages.get(&edge.from)?;
+                let excerpt = source.text.lines().nth(edge.line).unwrap_or_default();
+                Some(DocBacklink {
+                    source_id: edge.from,
+                    source_kind: source.meta.kind.clone(),
+                    source_title: source.path.clone(),
+                    excerpt: excerpt.chars().take(96).collect(),
+                })
+            })
+            .collect()
     }
 
     // ── DOCX / Markdown / PDF Export & Import (`openlark-ooxml`) ─────────────
@@ -1881,6 +1821,16 @@ pub fn render_rich_block(
 
         BlockKind::Image => {
             let media = MediaCardData::parse(BlockKind::Image, &block.text);
+            if let Some(picture) = crate::workbench::formats::picture(
+                &view.snapshot, view.active_doc_id, &media.url,
+            ) {
+                return v_flex().id(("doc-rich-image", idx)).w_full().my(6.)
+                    .rounded(8.).border_1().border_color(border_col).p(8.)
+                    .child(div().w_full().h((content_w * 0.48).clamp(120., 380.)).child(picture))
+                    .when(!media.meta_a.is_empty(), |d| d.child(
+                        text(media.meta_a.clone()).size(11.5).color(theme.kit.text_secondary)
+                    ));
+            }
             v_flex()
                 .id(("doc-rich-image", idx))
                 .w_full()

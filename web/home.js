@@ -1,3 +1,4 @@
+import { command as workspaceCommand } from "./cloud.js";
 import { markURL } from "./home-assets.js";
 import { localize, t } from "./language.js";
 import { icon } from "./icons.js";
@@ -64,7 +65,8 @@ export function mountHome(root, cloud, enter, ui) {
       <div class="rail-search"><label>${icon("search", 15)}<input placeholder="搜索" type="search" aria-label="搜索文档"><kbd>⌘ K</kbd></label>
         ${tool("new", "新建", "plus")}</div>
       <nav>
-        ${nav(["home", "folder", "wiki", "design", "ai"])}<hr>${nav(["recent", "star"])}
+        ${nav(["home", "folder", "wiki", "design", "ai"])}
+        <button data-event="projects">${icon("grid")}${t("工作台")}</button><hr>${nav(["recent", "star"])}
         <div class="rail-docs"></div>${nav(["org", "trash"])}
       </nav>
       <footer>
@@ -235,10 +237,25 @@ export function mountHome(root, cloud, enter, ui) {
     const flag = { star: "starred", pin: "pinned", trash: "trashed" }[event];
     const ids = id ? [id] : [...selected];
     if (pending || !ids.length) return;
-    if (event === "trash" && !confirm(t("将所选文档移至回收站？"))) return;
     pending = true;
     root.setAttribute("aria-busy", "true");
     try {
+      if (event === "trash") {
+        let warning = "";
+        if (cloud.hasReferences) {
+          const { impacts } = await workspaceCommand("referenceImpact", {
+            ids: ids.map(Number), revision: cloud.revision,
+          });
+          if (impacts.length) {
+            const zh = document.documentElement.lang.startsWith("zh");
+            const label = zh ? "以下引用将失去来源" : "These references will lose their source";
+            const rows = impacts.slice(0, 10).map(({ title, location, owner }) =>
+              [title, location, owner].map(s => String(s).replace(/[\r\n]/g, " ").slice(0, 60)).join(" · "));
+            warning = label + " (" + impacts.length + ")\n" + rows.join("\n") + "\n\n";
+          }
+        }
+        if (!root.isConnected || !confirm(warning + t("将所选文档移至回收站？"))) return;
+      }
       const update = await ui.flag(cloud, ids, flag, !id || !pick(id)[flag]);
       Object.assign(cloud, update);
       ui.capacity(update);
@@ -291,6 +308,7 @@ export function mountHome(root, cloud, enter, ui) {
     if (!b) return;
     const { event, nav, tab: filter, open: id, create } = b.dataset;
     const row = b.closest("[data-id]")?.dataset.id;
+    if (event === "projects") return open("projects", "palette", "projects", t("工作台"));
     if (event === "fold") {
       root.classList.toggle("folded");
       return;
@@ -370,6 +388,11 @@ export function mountHome(root, cloud, enter, ui) {
   }
   function shortcuts(e) {
     if (document.querySelector("dialog[open]")) return;
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && ["p", "j"].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      if (!e.repeat) open("projects", e.key.toLowerCase() === "j" ? "capture" : "palette", "projects", t("工作台"));
+      return;
+    }
     if (e.key==="Enter" && e.target===search && !e.isComposing) { results.querySelector("[data-open]")?.click();return; }
     if (e.key === "Escape") {
       menu.hidden = true;
