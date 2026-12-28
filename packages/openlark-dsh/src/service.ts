@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { Workspace, filename, checkedSource, type Files, type Policy } from './storage.js'
 import type { Draft, Reply, Request, State, Proposal, Source, Recent, CheckResult, Constraint, Receipt } from './types.js'
 
-import { checkedBrief, quoteTable, quoteText, syncQuote } from './quote.js'
+import { checkedBrief, quoteTable, quoteText, syncQuote, linkedTable } from './quote.js'
 import { Recents } from './recents.js'
 
 // scripts/build.mjs emits the WASM-initializing runtime as dist/engine.js.
@@ -53,7 +53,7 @@ export class Office {
   private proposals = new Map<string, Pending>()
   private locks = new Map<string, Promise<void>>()
 
-  async run(scope: Scope, request: Request): Promise<Reply> {
+  async run(scope: Scope, request: Request, access: 'user'|'model'|'inspect' = 'user'): Promise<Reply> {
     try {
       if (!scope.session || !request || typeof request !== 'object') throw new Error('无效的会话或请求')
       const path = filename(request.path)
@@ -69,14 +69,14 @@ export class Office {
         if (last) await last
         scope.signal?.throwIfAborted()
         let receipt: Receipt | undefined
-        const state = await this.dispatch(workspace, JSON.stringify([key, scope.session]), request, value => { receipt = value })
+        const state = await this.dispatch(workspace, JSON.stringify([key, scope.session]), request, value => { receipt = value }, access==='model')
         if (request.action === 'read') {
           const last = this.recents.receipt(scope.policy, path)
           if (last) state.lastExport = {
             name: last.name, matchesDraft: last.revision === state.revision, file: await workspace.exportStatus(last),
           }
         }
-        await this.recents.touch(scope.policy, scope.session, state, receipt)
+        if (access!=='inspect' || request.action !== 'read') await this.recents.touch(scope.policy, scope.session, state, receipt)
         return { ok: true, state }
       } finally {
         release()
@@ -90,7 +90,7 @@ export class Office {
     }
   }
 
-  private async dispatch(ws: Workspace, key: string, r: Request, record: (receipt: Receipt) => void): Promise<State> {
+  private async dispatch(ws: Workspace, key: string, r: Request, record: (receipt: Receipt) => void, fromModel: boolean): Promise<State> {
     const { normalizeDraft, render, preview, exportFile, importOffice } = await runtime()
     const { path } = r
     const now = Date.now()
@@ -146,6 +146,7 @@ export class Office {
       case 'read':
         break
       case 'propose': {
+        if (pending && r.unlessPending) throw new Error('已有待确认建议，请先处理后再同步')
         const source = r.source === undefined ? undefined : checkedSource(r.source)
         let operations = r.operations
         let review: { checks: CheckResult[]; warnings: string[]; blocked: boolean } | undefined
@@ -166,10 +167,19 @@ export class Office {
         }
         const result = preview(draft, operations, source ? undefined : r.constraints)
         const { next, changes } = result
+        if (fromModel && state.brief && draft.kind==='doc' && next.kind==='doc' &&
+            (!source || source.revision===link?.revision)) {
+          const table=linkedTable(draft.markdown)
+          if (!table || table!==linkedTable(next.markdown))
+            throw new Error('保留「报价明细」标题和表格原文。金额请改来源表后同步，正文仅改用户指定的段落。')
+        }
         const { checks, warnings, blocked } = review ?? result
         if (source && source.revision !== link?.revision)
           changes.push({ target: '来源版本', before: link ? '此前保存的表格版本' : '', after: '同步到「' + source.path.replace(/\.openlark\.json$/, '') + '」当前版本' })
-        const proposal = { id: randomUUID(), changes, checks, warnings, blocked }
+        const check = r.budget && draft.kind==='sheet' ? checks.find(c=>c.a1===r.budget?.a1) : undefined
+        const budget = r.budget && Number.isFinite(r.budget.limit) && r.budget.limit>0 && typeof check?.actual==='number'
+          ? {limit:r.budget.limit,actual:check.actual} : undefined
+        const proposal = { id: randomUUID(), stamp:randomUUID(), changes, checks, warnings, blocked, ...(budget?{budget}:{}) }
         if (this.proposals.size >= 32 && !pending) throw new Error('待确认建议过多，请先处理已有建议')
         this.proposals.set(key, { proposal, revision, next, source, expires: now + 30 * 60_000 })
         break

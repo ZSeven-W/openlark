@@ -155,7 +155,7 @@ test('model tools cannot request approval through extra arguments and emit only 
   })
   assert.deepEqual(
     [...tools.keys()],
-    ['openlark_recent','openlark_create', 'openlark_read', 'openlark_propose', 'openlark_report', 'openlark_import', 'openlark_export'],
+    ['openlark_recent','openlark_cloud','openlark_create', 'openlark_read', 'openlark_propose', 'openlark_report', 'openlark_import', 'openlark_export'],
   )
   const exec = { agent: { session: { id: scope.session } } }
   const { revision } = await tools.get('openlark_create').execute(create, exec)
@@ -175,6 +175,11 @@ test('model tools cannot request approval through extra arguments and emit only 
     return response.json()
   }
   const pending = (await cmd(read)).state
+  assert.equal(meta.card.stamp,pending.pending.stamp)
+  assert.notEqual(meta.card.stamp,pending.pending.id)
+  assert.ok(!JSON.stringify(meta).includes(pending.pending.id))
+  assert.ok(!tool.output.render({},result)[0].text.includes(meta.card.stamp))
+  assert.equal((await cmd({action:'inspect',path})).state.pending.stamp,meta.card.stamp)
   assert.equal((await cmd(read, 'missing')).ok, false)
   assert.equal((await cmd(approve(pending), scope.session, 'text/plain')).ok, false)
   const reader = tools.get('openlark_read')
@@ -190,11 +195,16 @@ test('model tools cannot request approval through extra arguments and emit only 
   const suggest = (equals) => tool.execute({
     path: sheet, revision: saved.revision,
     operations: [{ op: 'setCell', a1: 'B1', value: 8 }, { op: 'setCell', a1: 'B2', value: 22 }],
-    constraints: [{ a1: 'B3', equals }],
+    constraints: [{ a1: 'B3', equals }], budget:{a1:'B3',limit:28},
   }, exec)
   const review = async () => (await cmd({ action: 'read', path: sheet })).state
   const fail = await suggest(31)
   assert.equal(fail.pending.blocked, true)
+  const failedCard=tool.output.presentationMeta({},fail).card
+  assert.deepEqual(failedCard.budget,{limit:28,actual:30})
+  assert.equal(failedCard.blocked,true)
+  assert.equal(failedCard.rows.length,2)
+  assert.equal(failedCard.rows[0].label,'设计')
   const blocked = await review()
   assert.equal((await cmd({ ...approve(blocked), path: sheet })).ok, false)
   const ok = await suggest(30)
@@ -292,6 +302,15 @@ test('a client quote is built only from whole brief lines and an explicit sheet 
   }
   const saved=await run(request)
   assert.deepEqual(saved.brief.lines,[3,4])
+  for(const rewrite of [saved.view.markdown.replace('## 报价明细','## 报价'),saved.view.markdown.replaceAll('100','101')]){
+    const rejected=await office.run(scope,propose(saved.revision,rewrite),'model')
+    assert.equal(rejected.ok,false)
+    assert.match(rejected.error,/保留「报价明细」/)
+  }
+  assert.equal((await run(read)).pending,undefined)
+  const revised=await office.run(scope,propose(saved.revision,saved.view.markdown.replace('付款方式','付款时间')),'model')
+  assert.ok(revised.ok && revised.state.pending)
+  await run({...approve(revised.state),action:'discard'})
   assert.match(saved.view.markdown,/只交付首页和活动页，不含购买。\n\n付款方式待确认。{{B2}}/)
   assert.doesNotMatch(saved.view.markdown,/内部|详情|首付/)
   assert.match(saved.view.markdown,/\| 合计 \| 100 \|/)
@@ -323,4 +342,271 @@ test('read verifies a local static export separately from its saved draft, inclu
   assert.equal((await run(read)).lastExport.file,'missing')
   await symlink(join(root,path),join(root,output))
   assert.equal((await run(read)).lastExport.file,'unverified')
+})
+
+async function cloudTest(t, throttle) {
+  const {scope,root}=await setup(t)
+  const tools=new Map(), files=[], calls=[]
+  let route, challenge, limit=1048576, authOK=true, spoof=false, denied=false
+  const pair='p'.repeat(43),secret='S'.repeat(43),owner='12345678-1234-1234-1234-123456789012'
+  const {createHash,randomUUID}=await import('node:crypto')
+  const h=(s,enc)=>createHash('sha256').update(s).digest(enc)
+  const send=async (input,init)=>{
+    const u=new URL(input), path=u.pathname
+    calls.push(path)
+    assert.ok(['ol.zseven.cn','sso.zseven.cn','ol.zseven.tech','sso.zseven.tech'].includes(u.hostname))
+    assert.equal(init.redirect,'error')
+    assert.equal(init.credentials,'omit')
+    const headers=new Headers(init.headers)
+    if (path.endsWith('/start')) {
+      const body=JSON.parse(init.body)
+      challenge=body.challenge
+      assert.equal(body.challenge_method,'S256')
+      assert.equal(headers.has('authorization'),false)
+      return Response.json({pairing_id:pair,verification_uri:(spoof?'https://example.com':u.origin)+'/login?device_pairing='+pair,poll_interval_seconds:3})
+    }
+    if (throttle && path.endsWith(throttle.path) && !throttle.used) {
+      throttle.used=true
+      return new Response(null,{status:429,headers:throttle.headers})
+    }
+    if (path.endsWith('/poll')) return Response.json({status:denied?'denied':'approved'})
+    if (path.endsWith('/exchange')) {
+      assert.equal(h(JSON.parse(init.body).verifier,'base64url'),challenge)
+      return Response.json({device_token:secret})
+    }
+    assert.equal(headers.get('authorization'),'Bearer '+secret)
+    if (path.endsWith('/account')) return Response.json({id:owner,username:'测试账号'})
+    if (path.endsWith('/logout')) return new Response(null,{status:204})
+    assert.equal(headers.get('x-openlark-account'),h('openlark-web/v1/'+owner,'hex'))
+    if (!authOK) return new Response('private error '+secret,{status:401})
+    if (path.endsWith('/quota')) return Response.json({used:0,limit})
+    if (path.endsWith('/files')) {
+      if (init.method==='POST') {
+        const meta={id:randomUUID(),name:decodeURIComponent(headers.get('x-openlark-name')),size:init.body.length}
+        files.push({meta,data:init.body});return Response.json(meta)
+      }
+      return Response.json(files.map(f=>f.meta))
+    }
+    const obj=files.find(f=>path.endsWith('/'+f.meta.id))
+    if (obj) return new Response(obj.data)
+    throw Error('unexpected network path')
+  }
+  const dispose=[]
+  const real=globalThis.fetch
+  try {
+    globalThis.fetch=send
+    apply({fs:scope.fs,sandboxPolicy:{resolve:()=>scope.policy},tools:{register:def=>tools.set(def.name,def)},
+      inject:(services,fn)=>{if(services.includes('connection'))fn({
+        effect:fn=>dispose.push(fn()),connection:{fetch:{register:def=>{route=def;return async()=>{}}}},
+        sessionController:{resolveAgent:async id=>({agent:{session:{id}}})},
+      })}})
+  } finally {globalThis.fetch=real}
+  t.after(async()=>{for (const fn of dispose) await fn()})
+  const tab='a'.repeat(48)
+  let key
+  const cmd=async (command,sessionId='local')=>{
+    const request=command.action?command:{...command,action:'cloud',tab:command.tab||tab,key:command.key||key}
+    const res=await route.fetch(new Request('https://localhost/api/openlark/request',{method:'POST',
+      headers:{'content-type':'application/json'},body:JSON.stringify({sessionId,request})}))
+    const text=await res.text()
+    assert.ok(!text.includes(secret)&&!text.includes(owner)&&!text.includes('private error'))
+    return JSON.parse(text)
+  }
+  async function connect(region='cn') {
+    const result=await cmd({op:'login',region})
+    assert.equal(result.ok,true,result.error)
+    assert.equal(result.url,'https://sso.zseven.'+region+'/login?device_pairing='+pair)
+    assert.ok((await cmd({op:'poll'})).wait>0)
+    const now=Date.now
+    try {
+      Date.now=()=>now()+5000
+      const reply=await cmd({op:'poll'})
+      key=reply.account?.key
+      return reply
+    } finally {Date.now=now}
+  }
+  return {scope,root,cmd,connect,tools,calls,files,expire:()=>authOK=false,full:()=>limit=2,spoof:()=>spoof=true,deny:()=>denied=true}
+}
+test('model cloud card only prepares an action, scoped SSO and logout never return a bearer',async t=>{
+  const {cmd,connect,tools,calls,expire}=await cloudTest(t)
+  const state=(await cmd(create)).state
+  const tool=tools.get('openlark_cloud')
+  const exec={agent:{session:{id:'local'}}}
+  assert.deepEqual(await tool.execute({intent:'save',path},exec),{path,revision:state.revision,intent:'save',kind:'doc'})
+  assert.deepEqual(await tool.execute({intent:'open',op:'login'},exec),{intent:'open'})
+  const guide=JSON.parse(tool.output.render({},{intent:'open'})[0].text)
+  assert.match(guide.status,/只有一个.*勾选多份.*不自动回传/)
+  assert.equal(calls.length,0)
+  assert.equal((await connect()).account.region,'cn')
+  assert.equal((await cmd({op:'list',tab:'b'.repeat(48)})).ok,false)
+  assert.equal((await cmd({op:'quota',key:'old-login'})).ok,false)
+  assert.equal((await cmd({op:'logout'})).ok,true)
+  assert.equal((await cmd({op:'list'})).ok,false)
+  assert.equal((await connect('tech')).account.region,'tech')
+  expire()
+  assert.equal((await cmd({op:'list'})).reset,true)
+  assert.equal((await cmd({op:'status'})).account,undefined)
+})
+test('device status backs off after 429 and resumes the same approval without starting over',async t=>{
+  for(const [headers,delay] of [[{'retry-after':'19'},19000],[{},60000],[{'retry-after':'invalid'},60000]]) {
+    const {cmd,connect,calls}=await cloudTest(t,{path:'/poll',headers})
+    const real=Date.now
+    let time=real()
+    try {
+      Date.now=()=>time
+      const reply=await connect()
+      assert.deepEqual(reply,{ok:true,wait:delay})
+      time+=5000+delay-100
+      assert.deepEqual(await cmd({op:'poll'}),{ok:true,wait:100})
+      assert.equal(calls.filter(path=>path.endsWith('/poll')).length,1)
+      time+=100
+      assert.equal((await cmd({op:'poll'})).account.region,'cn')
+      assert.equal(calls.filter(path=>path.endsWith('/start')).length,1)
+      assert.equal(calls.filter(path=>path.endsWith('/exchange')).length,1)
+    } finally {Date.now=real}
+  }
+})
+test('a throttle longer than the remaining device lifetime expires without a second poll',async t=>{
+  const {cmd,connect,calls}=await cloudTest(t,{path:'/poll',headers:{'retry-after':'900'}})
+  const real=Date.now, time=real()
+  try {
+    Date.now=()=>time
+    assert.deepEqual(await connect(),{ok:true,wait:295000})
+    Date.now=()=>time+300000
+    assert.match((await cmd({op:'poll'})).error,/过期/)
+    assert.equal(calls.filter(path=>path.endsWith('/poll')).length,1)
+  } finally {Date.now=real}
+})
+test('a throttled exchange is never repeated by the device polling loop',async t=>{
+  const {cmd,connect,calls}=await cloudTest(t,{path:'/exchange'})
+  assert.equal((await connect()).ok,false)
+  assert.equal((await cmd({op:'poll'})).ok,false)
+  assert.equal(calls.filter(path=>path.endsWith('/exchange')).length,1)
+})
+test('denied and misdirected login requests stay disconnected',async t=>{
+  const x=await cloudTest(t)
+  x.deny()
+  assert.equal((await x.connect()).ok,false)
+  x.spoof()
+  assert.equal((await x.cmd({op:'login',region:'cn'})).ok,false)
+  assert.equal((await x.cmd({op:'status'})).account,undefined)
+  assert.ok(!x.calls.some(x=>x.endsWith('exchange')))
+})
+test('cloud copies round trip actual XLSX, DOCX and draft bytes without overwriting or importing history',async t=>{
+  const {cmd,connect,files,root}=await cloudTest(t)
+  await connect()
+  for(const [i,draft] of [{kind:'sheet',rows:[['金额','两倍'],[500,'=A2*2']]},{kind:'doc',markdown:'# 需求\n\n只做两页'}, {kind:'doc',markdown:'保留\n\n\n原文'}].entries()){
+    const path='云样例'+i+'.openlark.json'
+    const state=(await cmd({action:'create',path,draft})).state
+    const original=await readFile(join(root,path))
+    const {saved}=await cmd({op:'save',native:i===2,path,revision:state.revision})
+    assert.equal(saved.name,'云样例'+i+['.xlsx','.docx','.openlark.json'][i])
+    assert.equal((await cmd({op:'list'})).files.length,i+1)
+    const opened=await cmd({op:'open',id:saved.id},'another-session')
+    assert.equal(opened.opened,'云样例'+i+' (云端).openlark.json',opened.error)
+    const copy=JSON.parse(await readFile(join(root,opened.opened)))
+    assert.deepEqual(await readFile(join(root,path)),original)
+    assert.ok(!copy.source && !copy.previous)
+    if (i===1) assert.ok(copy.draft.markdown.includes('只做两页'))
+    else assert.deepEqual(copy.draft,draft)
+  }
+  assert.deepEqual(Object.keys(JSON.parse(files[2].data)),['schema','draft'])
+  files[0].meta.name='../bad.xlsx'
+  assert.equal((await cmd({op:'open',id:files[0].meta.id})).ok,false)
+  files[1].meta.size++
+  assert.equal((await cmd({op:'open',id:files[1].meta.id})).ok,false)
+})
+test('pending, out-of-date, read-only and over-quota saves send no files',async t=>{
+  const {cmd,connect,scope,files,full}=await cloudTest(t)
+  await connect()
+  const state=(await cmd(create)).state
+  const save={op:'save',path,native:true,revision:state.revision}
+  assert.equal((await cmd({...save,revision:'old'})).ok,false)
+  scope.policy.mode='read-only'
+  assert.equal((await cmd(save)).ok,false)
+  scope.policy.mode='workspace-write'
+  const pending=(await cmd(propose(state.revision))).state
+  assert.equal((await cmd(save)).ok,false)
+  await cmd({...approve(pending),action:'discard'})
+  full()
+  assert.equal((await cmd(save)).ok,false)
+  assert.equal(files.length,0)
+})
+
+test('card inspection does not change recents and a sync cannot replace pending edits',async t=>{
+  const {scope,office,run}=await setup(t)
+  const {revision}=await run(create)
+  const first=await run(propose(revision))
+  const before=office.recents.list(scope.policy,scope.session)
+  const other=await office.run({...scope,session:'history'},read,'inspect')
+  assert.equal(other.ok,true)
+  assert.equal(other.state.pending,undefined)
+  assert.deepEqual(office.recents.list(scope.policy,scope.session),before)
+  const refused=await office.run(scope,{...propose(revision,'覆盖'),unlessPending:true})
+  assert.equal(refused.ok,false)
+  assert.match(refused.error,/待确认/)
+  assert.equal((await run(read)).pending.stamp,first.pending.stamp)
+  const newer=await run(propose(revision,'另一个预览'))
+  assert.notEqual(newer.pending.stamp,first.pending.stamp)
+  assert.equal((await office.run(scope,approve(first))).ok,false)
+  assert.equal((await run(read)).view.markdown,'原稿')
+})
+
+test('model reads scoped receipts without account data, remote listing, transfers or a new card',async t=>{
+  const {cmd,connect,calls,tools,files,expire}=await cloudTest(t)
+  const tool=tools.get('openlark_cloud')
+  const execute=(args,id='local')=>tool.execute(args,{agent:{session:{id}}})
+  const query=async (id='local')=>{
+    const count=calls.length
+    const result=await execute({intent:'status'},id)
+    assert.equal(calls.length,count)
+    assert.deepEqual(tool.output.presentationMeta({},result),{})
+    assert.doesNotMatch(JSON.stringify(result),/测试账号|openlark\.json|Bearer|secret|revision|sessionId|device|原稿|12345678-/)
+    return result
+  }
+  assert.equal((await query()).login,'无法确认')
+  await cmd({op:'observe'})
+  assert.equal((await query()).login,'未登录')
+  await cmd({op:'login',region:'cn'})
+  assert.match((await query()).login,/等待/)
+  await cmd({op:'cancel'})
+  assert.equal((await query()).login,'未登录')
+  await connect()
+  assert.equal((await execute({intent:'login'})).login,'已登录中国大陆站')
+  const state=(await cmd(create)).state
+  const second={action:'create',path:'费用.openlark.json',draft:{kind:'sheet',rows:[[100]]}}
+  await cmd(second)
+  for (const name of [path,second.path]) await execute({intent:'save',path:name})
+  assert.ok((await query()).files.every(f=>f.state.includes('尚未')))
+  const save={op:'save',path,native:false,revision:state.revision}
+  assert.ok((await cmd(save)).saved)
+  assert.equal(files.length,1)
+  const result=await query()
+  assert.equal(result.files.length,2)
+  assert.deepEqual(result.files.find(f=>f.file==='报价'),{file:'报价',state:'此版本已保存到云端',lastFormat:'docx'})
+  assert.deepEqual((await cmd({op:'observe'})).confirmed,[state.revision])
+  assert.equal((await query('other')).login,'无法确认')
+  await cmd({op:'observe'},'other')
+  assert.deepEqual(await query('other'),{intent:'status',login:'已登录中国大陆站',files:[]})
+  const pending=(await cmd(propose(state.revision))).state
+  assert.match((await query()).files.find(f=>f.file==='报价').preview,/未确认/)
+  await cmd(approve(pending))
+  assert.match((await query()).files.find(f=>f.file==='报价').state,/旧版.*未回传/)
+  await cmd({op:'logout'})
+  assert.deepEqual(await query(),{intent:'status',login:'未登录',files:[]})
+  await connect('tech')
+  assert.deepEqual(await query(),{intent:'status',login:'已登录全球站',files:[]})
+  expire()
+  await cmd({op:'quota'})
+  assert.equal((await query()).login,'未登录')
+})
+test('status does not trust a different tab or assume an interrupted save succeeded',async t=>{
+  const {cmd,connect,tools}=await cloudTest(t,{path:'/files'})
+  const query=()=>tools.get('openlark_cloud').execute({intent:'status'},{agent:{session:{id:'local'}}})
+  await connect()
+  const state=(await cmd(create)).state
+  assert.equal((await cmd({op:'save',native:false,path,revision:state.revision})).ok,false)
+  assert.match((await query()).files[0].state,/结果未确认/)
+  await cmd({op:'observe',tab:'b'.repeat(48)})
+  assert.deepEqual(await query(),{intent:'status',login:'未登录',files:[]})
 })

@@ -14,13 +14,13 @@ const work = [...read, 'openlark_propose', 'openlark_import', 'openlark_report',
 const all = [...work, 'bash', 'read', 'write', 'run_code', 'grep']
 const file = (name, bytes = 10) => ({ type: 'file', attachment: { name, bytes } })
 
-function host() {
+function host(cloudActive=false) {
   const hooks = {}
   let dispose
   const mode = installOfficeTurns({
     on: (name, fn) => { hooks[name] = fn },
     effect: fn => { dispose = fn() },
-  }, agent => agent.recent)
+  }, agent => agent.recent, ()=>cloudActive)
   function session(recent = [sheet, doc], names = all) {
     let visible = names
     const definitions = names.map(name => ({ name }))
@@ -157,4 +157,51 @@ test('missing services and unavailable tools leave ordinary chat untouched', () 
   b.send(prompts[5])
   assert.equal(b.mode(), undefined)
   assert.deepEqual(b.visible(), all)
+})
+
+test('cloud actions and a natural brief request stay in Office without a shell',()=>{
+  for (const text of ['从云端打开报价表','请把这份方案保存到 OpenLark 云端','登录 OpenLark','按这份需求做一份能继续编辑的改版方案']) {
+    const s=host().session([])
+    s.send(text,text.includes('需求')?[file('需求.docx')]:[])
+    assert.equal(s.mode(),'work',text)
+    assert.equal(s.visible().includes('bash'),false)
+  }
+})
+
+test('questions about already opened copies restrict to reads, including cross-file checks',()=>{
+  for (const text of ['刚从云端打开的两份副本，报价表和方案里的单项、合计、需求和交付日期能对上吗？帮我核对一下，别修改文件。',
+    '我确认改动了。帮我检查这份报价的新总价，再和刚打开的方案对比，云端那份会跟着变吗？先别改方案。']) {
+    const s=host().session()
+    s.send(text)
+    assert.deepEqual(s.visible(),read,text)
+  }
+})
+
+test('quote previews followed by plain-language adjustments stay in Office',()=>{
+  for (const [text,files] of [
+    ['海风书店的报价要改，视觉设计单价降到 4500，省下来的全部补给前端，测试验收在原价上加 500。总预算 3 万，先给我看看调整后还剩多少，别直接改。',[file('报价.xlsx')]],
+    ['测试验收再加 200，其他费用不动。预算还是 3 万，先给我看看。'],
+    ['测试验收的费用再增加 200 元，还是 3 万元预算，预览一下。'],
+    ['等等，刚才那条先不要确认。测试验收改为 5100 元，其他不变，总预算 3 万，重新给我预览。'],
+  ]) {
+    const s=host().session()
+    s.send(text,files)
+    assert.deepEqual(s.visible(),work,text)
+  }
+})
+test('cloud receipt questions are restricted to status while unrelated or new transfers stay separate',()=>{
+  const enabled=[...all,'openlark_cloud']
+  for (const text of ['我现在登录 OpenLark 了吗？','刚才两份都传上去了吗？','哪份还没保存？','我刚才是不是已经登录成功，两份文件都传上去了？告诉我现在怎么核实，先别再上传。']){
+    const s=host(true).session([],enabled)
+    s.send(text)
+    assert.deepEqual(s.visible(),['openlark_cloud'],text)
+  }
+  for (const text of ['帮我登录 OpenLark','帮我把方案保存到云端','已经登录了，从云端打开两个文件','帮我调试登录接口成功了吗？']){
+    const s=host(true).session([],enabled)
+    s.send(text)
+    assert.notEqual(s.mode(),'status',text)
+  }
+  const other=host().session([],enabled)
+  other.send('我现在登录了吗？')
+  assert.equal(other.mode(),undefined)
 })

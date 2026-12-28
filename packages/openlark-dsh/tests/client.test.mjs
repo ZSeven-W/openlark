@@ -57,22 +57,24 @@ test('DSH registration exposes the guide, document tab, OpenLark cards and authe
   const request = { action: 'read', path }
   let result = { ok: true, state: { path, view: { kind: 'doc', markdown: '今天' } } }
   apply({
+    uiConversation: {events:{register(def){assert.equal(def.kind,'openlark-results')}}},
     effect: (fn) => fn(),
     slots: {
       inject: (_, fn) => fn(),
       register: (config, body) => {
         assert.equal(typeof body, 'function')
-        slots.set(config.key, config)
+        slots.set(config.key??config.name, config)
       },
     },
     sidebarRightTabs: { register: (tab) => tabs.push(tab) },
   })
   assert.equal(slots.get('openlark').name, 'conversation.chat.commandview')
+  assert.equal(slots.get('conversation.chat.turnTail').id,'@zseven-w/dsh-openlark')
   assert.equal(tabs.length, 2)
   const tab = tabs.find((t) => t.canOpen)
   assert.equal(tab.title(address('abc', path)), '讲义')
   assert.ok(tabs.find((t) => t.guide)?.guide.length)
-  for (const action of ['create', 'read', 'propose', 'export', 'report', 'import', 'recent']) {
+  for (const action of ['create', 'read', 'propose', 'export', 'report', 'import', 'recent', 'cloud']) {
     assert.ok(slots.has('openlark_' + action))
   }
   const { dispatch } = slots.get(tab.id).inject()
@@ -110,4 +112,60 @@ test('tab-separated paste is atomic, preserves identifiers and uses the selected
     assert.throws(() => pasteGrid(text, row, col, [], initial))
   }
   assert.equal(initial.B2, '旧内容')
+})
+
+test('closed-turn cards use matched append events, coalesce files and ignore failed or read-only tools', () => {
+  let def
+  plugin().apply({
+    uiConversation:{events:{register(value){def=value}}},
+    effect:fn=>fn(), slots:{inject:(_,fn)=>fn(),register(){}}, sidebarRightTabs:{register(){}},
+  })
+  const turn=7, start={type:'turn/start',data:{turn}}
+  let state=def.start(null,{event:start})
+  let n=0
+  const data=()=>def.buildLocationData({state},'turn')
+  const send=(name,meta,isError=false,linked=true)=>{
+    const callId=String(++n)
+    const call={type:'tool/call',data:{turn,callId,name:'openlark_'+name}}
+    const result={type:'tool/result',surfaceOp:'append',data:{turn,meta,message:{isError,source:{callId:linked?callId:'x'}}}}
+    assert.ok(def.match(call))
+    assert.equal(def.match({...result,surfaceOp:'replace'}),null)
+    state=def.update({state},{event:call})
+    state=def.update({state},{event:result})
+  }
+  const path='报价.openlark.json', revision='a'.repeat(64), kind='sheet'
+  const card={path,revision,kind,action:'import'}
+  send('recent',{})
+  send('read',{card})
+  send('import',{card},true)
+  send('import',{card},false,false)
+  send('import',{card:{...card,path:'../报价.openlark.json'}})
+  send('propose',{card:{...card,action:'propose'}})
+  assert.equal(data(),null)
+  send('import',{card})
+  send('propose',{card:{...card,action:'propose',stamp:'a'}})
+  assert.equal(data().value.length,1)
+  assert.equal(data().value[0].stamp,'a')
+  const brief={...card,path:'需求.openlark.json',kind:'doc'}
+  send('import',{card:brief})
+  const report={...brief,action:'report',path:'方案.openlark.json',briefPath:brief.path}
+  send('report',{card:report})
+  assert.deepEqual(Array.from(data().value,c=>c.action),['propose','report'])
+  send('cloud',{...card,intent:'save'})
+  send('cloud',{...card,intent:'save'})
+  send('cloud',{...report,intent:'save'})
+  assert.deepEqual(Array.from(data().value,c=>c.action),['save','save'])
+  assert.equal(def.buildLocationData({state},'session'),null)
+  send('cloud',{intent:'open'})
+  send('cloud',{intent:'open'})
+  assert.equal(data().value.length,3)
+})
+
+test('shipped UI follows DSH surfaces, foregrounds and interaction colors', () => {
+  const bundle = readFileSync(new URL('../dist/client.js', import.meta.url), 'utf8')
+  for (const token of ['button-primary-fill', 'button-primary-hover', 'label-primary-foreground',
+    'interactive-bg-active', 'interactive-bg-hover', 'link']) {
+    assert.ok(bundle.includes('var(--dsw-alias-' + token + ','), token)
+  }
+  assert.ok(!/--dsw-alias-interactive-primary|#116b5d|#147161/i.test(bundle))
 })

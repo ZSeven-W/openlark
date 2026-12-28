@@ -1,3 +1,4 @@
+import { CloudBox } from './cloud.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { Mark, refreshBus, shortName, useOfficeDrop, type Send } from './panel.tsx'
 import { styles } from './styles.ts'
@@ -71,7 +72,7 @@ function RecentFiles({session, open, loadRecent, busy}: Pick<Props, 'session' | 
         <div className="ol-muted">{title}</div>
         {group.map(item => <button key={item.path} className="ol-file ol-row"
           disabled={busy} title={item.path} onClick={() => open(session, item.path)}>
-          <span className={item.kind === 'sheet' ? 'ol-chip' : 'ol-chip ol-doc'}><Mark sheet={item.kind === 'sheet'} /></span>
+          <span className="ol-chip"><Mark sheet={item.kind === 'sheet'} /></span>
           <span className="ol-grow">
             <span className="ol-truncate">{shortName(item.path)}</span>
             {item.sourcePath && <span className="ol-muted ol-truncate">来自 {shortName(item.sourcePath)}</span>}
@@ -112,10 +113,11 @@ export function Home({session, send, open, loadRecent, importFile}: Props) {
     <style>{styles}</style>
     {drop.hint}
     <div className="ol-row"><b className="ol-name">OpenLark</b><span className="ol-muted">工作区</span></div>
+    <CloudBox home session={session} disabled={busy} open={p=>{refreshBus.dispatchEvent(new Event('openlark:recent'));open(session,p)}} />
     <section className="ol-import" aria-label="导入 Office 文件">
       <div className="ol-row">
         <span className="ol-chip"><Mark sheet size={21} /></span>
-        <span className="ol-chip ol-doc"><Mark size={21} /></span>
+        <span className="ol-chip"><Mark size={21} /></span>
       </div>
       <b>拖入 Excel 或 Word 文件</b>
       <span className="ol-muted">一次一个 .xlsx 或 .docx，最大 2 MiB</span>

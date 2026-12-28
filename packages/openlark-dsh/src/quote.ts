@@ -47,6 +47,19 @@ export function quoteTable(view: Extract<View, { kind: 'sheet' }>, brief: Brief)
   return data.join('\n')
 }
 
+// Model-proposed prose edits must leave the linked section usable. Only a
+// verified source sync may replace its data. Manual editing remains available.
+export function linkedTable(markdown:string) {
+  const lines=markdown.split(/\r?\n/)
+  const header=lines.indexOf(costs)
+  if(header<0 || header!==lines.lastIndexOf(costs)) return
+  let first=header+1
+  while(first<lines.length && !lines[first].trim()) first++
+  let end=first
+  while(lines[end]?.startsWith('|')) end++
+  return end>first ? lines.slice(first,end).join('\n') : undefined
+}
+
 // Keep unrelated edits intact. Don't overwrite a table the user has reorganized.
 export function syncQuote(markdown: string, table: string) {
   const lines = markdown.split(/\r?\n/)
