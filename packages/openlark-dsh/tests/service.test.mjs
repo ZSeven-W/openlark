@@ -142,6 +142,7 @@ test('model tools cannot request approval through extra arguments and emit only 
     sandboxPolicy: { resolve: () => scope.policy },
     tools: { register: (def) => tools.set(def.name, def) },
     inject: (required, fn) => {
+      if (!required.includes('connection')) return
       assert.deepEqual(required, ['connection', 'sessionController'])
       fn({
         effect: (fn) => fn(),
@@ -154,7 +155,7 @@ test('model tools cannot request approval through extra arguments and emit only 
   })
   assert.deepEqual(
     [...tools.keys()],
-    ['openlark_create', 'openlark_read', 'openlark_propose', 'openlark_export'],
+    ['openlark_recent','openlark_create', 'openlark_read', 'openlark_propose', 'openlark_report', 'openlark_import', 'openlark_export'],
   )
   const exec = { agent: { session: { id: scope.session } } }
   const { revision } = await tools.get('openlark_create').execute(create, exec)
@@ -201,4 +202,77 @@ test('model tools cannot request approval through extra arguments and emit only 
   assert.deepEqual(ok.pending.checks, [
     { a1: 'B3', label: '总额', expected: 30, actual: 30, passed: true, formula: '=SUM(B1:B2)' },
   ])
+})
+
+test('linked reports bind exact sheet versions, block stale export and recheck proposals on apply', async (t) => {
+  const { scope, run, office } = await setup(t)
+  const quote = '客户报价.openlark.json'
+  const original = await run({ action:'create', path:quote, draft:{kind:'sheet', rows:[['金额',100],['合计','=SUM(B1:B1)']]} })
+  const source = { path:quote, revision:original.revision }
+  const make = { ...create, source, draft:{kind:'doc', markdown:'合计 {{B2}} 元'} }
+  const report = await run(make)
+  assert.equal(report.view.markdown,'合计 100 元')
+  assert.equal(report.source.stale,false)
+  const change = async (rev, value) => {
+    const pending = await run({ action:'propose', path:quote, revision:rev, operations:[{op:'setCell',a1:'B1',value}] })
+    return run({...approve(pending),path:quote})
+  }
+  const revised = await change(original.revision, 200)
+  assert.equal((await run(read)).source.stale,true)
+  assert.equal((await office.run(scope, {...make, path:'过期.openlark.json'})).ok,false)
+  const exp = {action:'export', path, revision:report.revision, format:'md'}
+  assert.equal((await office.run(scope,exp)).ok,false)
+  const sync = revision => run({...propose(report.revision, '合计 {{B2}} 元'), source:{path:quote, revision}})
+  const checked = equals => run({...propose(report.revision, '合计 {{B2}} 元'), source:{path:quote, revision:revised.revision},
+    constraints:[{a1:'B2', equals}]})
+  const mismatch = await checked(199)
+  assert.equal(mismatch.pending.blocked, true)
+  assert.equal((await office.run(scope,approve(mismatch))).ok,false)
+  const pending = await checked(200)
+  assert.equal(pending.pending.checks[0].actual,200)
+  assert.equal(pending.pending.blocked,false)
+  const latest = await change(revised.revision, 300)
+  assert.equal((await office.run(scope,approve(pending))).ok,false)
+  const updated = await run(approve(await sync(latest.revision)))
+  assert.equal(updated.view.markdown,'合计 300 元')
+  assert.equal(updated.source.stale,false)
+  await run({...exp, revision:updated.revision})
+  const undone = await run({action:'undo',path,revision:updated.revision})
+  assert.equal(undone.source.stale,true)
+  assert.equal(undone.source.revision,original.revision)
+})
+
+test('recent files are scoped, persist across host restarts and disappear when no longer present', async (t) => {
+  const { scope, run, office, file } = await setup(t)
+  const rows = {}
+  const unit = {loadAll: async () => ({tables:{workspaces:rows}}), putRecord: async (_, id, entries) => {rows[id]=entries}, close:async()=>{}}
+  const mount = async o => {
+    let ready
+    o.recents.mount({storage:{backend:{get:()=>({kv:{open:async()=>unit}})}},effect:f=>{ready=f()}})
+    return await ready
+  }
+  const close = await mount(office)
+  await run(create)
+  assert.equal((await office.recent(scope))[0].current, true)
+  assert.equal((await office.recent({...scope, session:'new'}))[0].current, false)
+  assert.deepEqual(await office.recent({...scope, policy:{...scope.policy,workspaceRoot:'/other'}}), [])
+  assert.ok(!JSON.stringify(rows).includes('原稿'))
+  await close()
+  const restarted = new Office()
+  await mount(restarted)
+  assert.equal((await restarted.recent(scope))[0].path,path)
+  await rm(file)
+  assert.deepEqual(await restarted.recent(scope),[])
+})
+
+test('import creates a separate checked copy and cannot replace an existing draft', async (t) => {
+  const { scope, run, root, office } = await setup(t)
+  const { revision } = await run(create)
+  const out = await run({ action:'export', path, revision, format:'docx' })
+  const data = (await readFile(join(root, out.exported))).toString('base64')
+  const copy = {action:'import', name:out.exported, path:'副本.openlark.json', data}
+  assert.match((await run(copy)).view.markdown, /原稿/)
+  assert.equal((await office.run(scope, copy)).ok,false)
+  assert.equal((await office.run(scope, {...copy,path:'其他.openlark.json',data:'broken'})).ok,false)
+  assert.equal((await run(read)).revision, revision)
 })

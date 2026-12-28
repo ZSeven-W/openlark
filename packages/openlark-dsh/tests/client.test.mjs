@@ -43,7 +43,7 @@ test('sidebar resource addresses round-trip Unicode and reject unrelated paths',
   assert.equal(parseAddress('dsh-resource://openlark/session/s/%GG'), undefined)
 })
 
-test('DSH registration exposes the guide, document tab, four cards and authenticated Fetch without chat commands', async () => {
+test('DSH registration exposes the guide, document tab, OpenLark cards and authenticated Fetch without chat commands', async () => {
   const { apply, address } = plugin(async (route, options) => {
     assert.equal(route, 'api/openlark/request')
     assert.equal(options.mode, 'same-origin')
@@ -72,7 +72,7 @@ test('DSH registration exposes the guide, document tab, four cards and authentic
   const tab = tabs.find((t) => t.canOpen)
   assert.equal(tab.title(address('abc', path)), '讲义')
   assert.ok(tabs.find((t) => t.guide)?.guide.length)
-  for (const action of ['create', 'read', 'propose', 'export']) {
+  for (const action of ['create', 'read', 'propose', 'export', 'report', 'import', 'recent']) {
     assert.ok(slots.has('openlark_' + action))
   }
   const { dispatch } = slots.get(tab.id).inject()

@@ -129,6 +129,14 @@ test('XLSX carries editable formulas with cached results and keeps IDs as plain 
   assert.match(readXml(xlsx, 'xl/sharedStrings.xml'), /0012/)
 })
 
+test('XLSX includes usable row heights and CJK column widths in the DSH preview', async () => {
+  const data = sheet(['交付项', '每项报价（元）'], ['设计', 4500], [null, '=B2'])
+  const xml = readXml(await exportFile(data, 'xlsx'), 'xl/worksheets/sheet1.xml')
+  assert.equal(xml.match(/ht="21" customHeight="1"/g)?.length, 3)
+  assert.match(xml, /<col min="2" max="2" width="17"/)
+  assert.match(xml, /<f>B2<\/f><v>4500<\/v>/)
+})
+
 test('one-based edits preserve Markdown spacing, CRLF and UTF-8 on disk', async () => {
   const source = doc('# 验收 📎\r\n\r\n- [ ] 模板  \r\n')
   const result = preview(source, [setLine(3, '- [ ] 模板  ', '- [x] 模板  '), { op: 'append', text: '结束' }])
@@ -189,4 +197,16 @@ test('DOCX has a single heading and a visible task checkbox', async () => {
   assert.equal(xml.match(/样品验收/g)?.length, 1)
   assert.match(xml, /Heading1/)
   assert.match(xml, /☐.*确认版本/s)
+})
+
+test('Word tables render emphasized totals as formatted runs without changing the Markdown draft', async () => {
+  const input = doc('| 项目 | 价格 |\n| --- | ---: |\n| SKU_A_01 | 14000 |\n| **合计** | **29500** 元 |')
+  const xml = readXml(await exportFile(input, 'docx'), 'word/document.xml')
+  assert.doesNotMatch(xml, /\*\*/)
+  assert.match(xml, /SKU_A_01/)
+  const runs = xml.match(/<w:r>.*?<\/w:r>/gs) || []
+  for (const value of ['合计', '29500']) {
+    assert.ok(runs.some(run => run.includes(value) && /<w:b[ />]/.test(run)))
+  }
+  assert.equal(decode(await exportFile(input, 'md')), input.markdown)
 })

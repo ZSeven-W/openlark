@@ -1,4 +1,4 @@
-import { Document } from '@zseven-w/doc-sdk'
+import { Document, cellRichKey, parseInline, parseMarkdown, parseTableData, serializeTableRichSpans } from '@zseven-w/doc-sdk'
 import { Workbook, evalScalarRaw, formatCsv, parseFormulaAst, writeXlsxAsync } from '@zseven-w/sheet-sdk'
 import type { FormulaAst, XlsxCell } from '@zseven-w/sheet-sdk'
 import type { Cell, Change, CheckResult, Constraint, Draft, Format, Operation, View } from './types.js'
@@ -241,12 +241,26 @@ export function preview(draft: Draft, operations: Operation[], constraints: Cons
       changes.push({ target, before: before.display[r][c], after: after.display[r][c], derived: true })
     }
   }))
+  const checks = checkValues(next.rows, after, constraints, warnings)
+  return { next, changes, checks, warnings, blocked: warnings.length > 0 }
+}
+
+export function checkSource(draft: Draft, constraints: Constraint[]) {
+  if (draft.kind !== 'sheet') throw new Error('仅表格可作为数值校验来源')
+  check(Array.isArray(constraints) && constraints.length <= 32, '每次最多检查 32 个数值')
+  const rows = rectangular(draft.rows)
+  const warnings: string[] = []
+  const checks = checkValues(rows, calculate(rows), constraints, warnings)
+  return { checks, warnings, blocked: warnings.length > 0 }
+}
+
+function checkValues(rows: Cell[][], after: ReturnType<typeof calculate> | undefined, constraints: Constraint[], warnings: string[]) {
   const checks: CheckResult[] = []
   for (const rule of constraints) {
     check(finite(rule?.equals), '请提供有效的目标数值')
     const { r, c } = point(rule.a1)
     const a1 = address(r, c)
-    const row = next.rows[r] ?? []
+    const row = rows[r] ?? []
     const raw = row[c] ?? null
     const label = row.slice(0, c).reverse().find((v): v is string =>
       typeof v === 'string' && !!v.trim() && !v.startsWith('=')) ?? a1
@@ -256,7 +270,29 @@ export function preview(draft: Draft, operations: Operation[], constraints: Cons
     checks.push({ a1, label, expected: rule.equals, actual, passed, ...(isFormula(raw) ? { formula: raw } : {}) })
     if (!passed) warnings.push(`${a1}: 目标为 ${rule.equals}，实际为 ${actual ?? (after ? '空' : '无法计算')}`)
   }
-  return { next, changes, checks, warnings, blocked: warnings.length > 0 }
+  return checks
+}
+
+// The SDK parses Markdown paragraphs into spans, but leaves table cells as raw strings.
+// Convert explicit emphasis only for the Word copy, preserving literal codes and the draft.
+function wordDocument(markdown: string) {
+  const blocks = parseMarkdown(markdown)
+  for (const block of blocks) {
+    if (block.type !== 'table') continue
+    const rows = parseTableData(block.props.tableData)
+    rows.forEach((row, r) => row.forEach((value, c) => {
+      if (!value.includes('**') && !value.includes('~~') && !value.includes('`')) return
+      const spans = parseInline(value).map(({ text, marks }) => ({
+        text, marks: { bold: !!marks.bold, italic: !!marks.italic, strike: !!marks.strike, code: !!marks.code },
+      }))
+      const rich = serializeTableRichSpans(spans)
+      if (!rich) return
+      rows[r][c] = spans.map(span => span.text).join('')
+      block.props[cellRichKey('r' + r, 'c' + c)] = rich
+    }))
+    block.props.tableData = JSON.stringify(rows)
+  }
+  return Document.create({ blocks })
 }
 
 export async function exportFile(draft: Draft, format: Format): Promise<Uint8Array> {
@@ -265,7 +301,7 @@ export async function exportFile(draft: Draft, format: Format): Promise<Uint8Arr
   if (copy.kind === 'doc') {
     if (format === 'md') return utf8.encode(copy.markdown)
     check(format === 'docx', '文档仅支持 md 或 docx 导出')
-    return Document.fromMarkdown(copy.markdown).toDocxAsync({ title: '' })
+    return wordDocument(copy.markdown).toDocxAsync({ title: '', compactSpacing: true })
   }
   const { values } = calculate(copy.rows)
   if (format === 'csv') {
@@ -283,5 +319,16 @@ export async function exportFile(draft: Draft, format: Format): Promise<Uint8Arr
     if (isFormula(raw)) cells.push({ row, col, formula: raw, value })
     else cells.push({ row, col, value })
   }))
-  return writeXlsxAsync({ sheets: [{ name: 'Sheet1', cells }] })
+  // DSH's native XLSX preview can collapse rows without an explicit height.
+  // Leave room for CJK headers and numeric totals in both DSH and Excel.
+  const rowHeights = Object.fromEntries(copy.rows.map((_, r) => [r, 21]))
+  const colWidths = Object.fromEntries(copy.rows[0].map((_, c) => {
+    let width = 12
+    for (const row of values) {
+      const chars = String(row[c] ?? '').replace(/[^\x00-\x7f]/gu, 'xx').length
+      width = Math.max(width, Math.min(42, chars + 3))
+    }
+    return [c, width]
+  }))
+  return writeXlsxAsync({ sheets: [{ name: 'Sheet1', cells, rowHeights, colWidths }] })
 }

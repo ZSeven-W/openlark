@@ -12,6 +12,8 @@ export type CheckResult = { a1: string; label: string; expected: number; actual:
 export type Change = { target: string; before: string; after: string; derived?: boolean }
 export type View = { kind: 'doc'; markdown: string } | { kind: 'sheet'; rows: Cell[][]; display: string[][] }
 export type Format = 'md' | 'docx' | 'csv' | 'xlsx'
+export type Source = { path: string; revision: string }
+export type Recent = { path: string; kind: Draft['kind']; current: boolean; at: number; sourcePath?: string }
 export type Proposal = { id: string; changes: Change[]; checks: CheckResult[]; warnings: string[]; blocked: boolean }
 export type State = {
   path: string
@@ -20,11 +22,13 @@ export type State = {
   view: View
   pending?: Proposal
   exported?: string
+  source?: Source & { stale: boolean }
 }
 export type Request =
-  | { action: 'create'; path: string; draft: Draft }
+  | { action: 'create'; path: string; draft: Draft; source?: Source }
+  | { action: 'import'; path: string; name: string; data: string }
   | { action: 'read'; path: string }
-  | { action: 'propose'; path: string; revision: string; operations: Operation[]; constraints?: Constraint[] }
+  | { action: 'propose'; path: string; revision: string; operations: Operation[]; constraints?: Constraint[]; source?: Source }
   | { action: 'apply' | 'discard'; path: string; revision: string; id: string }
   | { action: 'undo'; path: string; revision: string }
   | { action: 'export'; path: string; revision: string; format: Format; output?: string }

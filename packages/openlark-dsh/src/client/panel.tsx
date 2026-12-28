@@ -1,10 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import type { Change, Format, Operation, Proposal, Reply, Request, State } from '../types.ts'
 import { SheetEditor, toOperations, type Edits } from './sheet.tsx'
 import { styles } from './styles.ts'
 
 export type Send = (request: Request) => Promise<Reply>
-type Props = { path: string; send: Send; resource?: string }
+type Props = {
+  path: string
+  send: Send
+  resource?: string
+  onOpen?: (path: string) => void
+  onImport?: (file: File) => Promise<void>
+}
 
 // A refreshed tool card should notify only the matching session and file.
 export const refreshBus = new EventTarget()
@@ -19,6 +25,48 @@ export function Mark({ sheet = false, size = 17 }: { sheet?: boolean; size?: num
 
 export function shortName(path: string) {
   return path.replace(/\.openlark\.json$/i, '')
+}
+
+// Accept only file drops. Leave ordinary text drags in the editor alone.
+export function useOfficeDrop(onImport: Props['onImport'], blocked: string, report: (message: string) => void) {
+  const depth = useRef(0)
+  const [dragging, setDragging] = useState(false)
+  function accept(files: FileList) {
+    if (!onImport) return
+    if (blocked) return report(blocked)
+    if (files.length !== 1) return report('请一次导入一个 Excel 或 Word 文件。')
+    const file = files[0]
+    if (!/\.(xlsx|docx)$/i.test(file.name)) return report('仅支持 .xlsx 或 .docx 文件。')
+    if (!file.size || file.size > 2 * 1024 * 1024) return report('请选择一个非空文件，大小不超过 2 MiB。')
+    void onImport(file).catch(e => report(e instanceof Error ? e.message : String(e)))
+  }
+  function capture(e: DragEvent) {
+    if (!e.dataTransfer.types.includes('Files') && !e.dataTransfer.files.length) return false
+    e.preventDefault()
+    e.stopPropagation()
+    return true
+  }
+  const handlers = onImport ? {
+    onDragEnterCapture(e: DragEvent) {
+      if (capture(e) && ++depth.current === 1) setDragging(true)
+    },
+    onDragOverCapture(e: DragEvent) {
+      if (capture(e)) e.dataTransfer.dropEffect = 'copy'
+    },
+    onDragLeaveCapture() {
+      depth.current = Math.max(0, depth.current - 1)
+      if (!depth.current) setDragging(false)
+    },
+    onDropCapture(e: DragEvent) {
+      depth.current = 0
+      setDragging(false)
+      if (capture(e)) accept(e.dataTransfer.files)
+    },
+  } : {}
+  const hint = dragging && <div className="ol-drop-hint" role="status">
+    {blocked || '松开以导入可编辑副本 · .xlsx / .docx · ≤ 2 MiB'}
+  </div>
+  return { handlers, hint, accept }
 }
 
 function Checklist({ markdown, update, locked }: {
@@ -38,16 +86,17 @@ function Checklist({ markdown, update, locked }: {
   return tasks.length ? <details className="ol-card"><summary>待办事项 · {tasks.length}</summary>{tasks}</details> : null
 }
 
-function Checks({ checks, changes }: Proposal) {
+function Checks({ checks, changes, isSheet }: Proposal & { isSheet: boolean }) {
   if (!checks?.length) return null
   // Changes include derived cells, so a matching target alone does not imply an unchanged value.
   const changed = new Set(changes.map(item => item.target))
   return <section className="ol-checks" aria-label="数值校验">
+    {!isSheet && <b>来源表数值校验</b>}
     {checks.map(({a1, label, expected, actual, passed, formula}, i) => {
       const value = actual === null ? (formula ? '无法计算' : '（空）') : JSON.stringify(actual)
       return <div key={i} className={passed ? 'ol-check' : 'ol-check ol-failed'}>
         <div className="ol-row">
-          <b className="ol-grow">{label}{passed && !changed.has(a1) && '未变'}
+          <b className="ol-grow">{label}{isSheet && passed && !changed.has(a1) && '未变'}
             {label !== a1 && <span className="ol-muted"> · {a1}</span>}</b>
           <b className={passed ? 'ol-pass' : 'ol-error'}>{passed ? '校验通过' : '校验未通过'}</b>
         </div>
@@ -76,7 +125,7 @@ function Review({ pending, isSheet, busy, decide }: {
 }) {
   return <section className="ol-card" aria-label="修改预览">
     <div className="ol-row"><b className="ol-grow">修改预览</b><span className="ol-muted">{pending.changes.length} 处变化</span></div>
-    <Checks {...pending} />
+    <Checks {...pending} isSheet={isSheet} />
     <div className={isSheet ? 'ol-changes' : 'ol-changes ol-doc-changes'}>
       {pending.changes.map((item, i) => isSheet ? <div key={i}>
         <div className="ol-muted">{item.target}{item.derived ? ' · 公式重算' : ''}</div>
@@ -97,7 +146,7 @@ export function OfficePanel(props: Props) {
   return <Editor key={props.resource || props.path} {...props} />
 }
 
-function Editor({path, send, resource}: Props) {
+function Editor({path, send, resource, onOpen, onImport}: Props) {
   const [state, setState] = useState<State>()
   const [text, setText] = useState<string>()
   const [edits, setEdits] = useState<Edits>({})
@@ -105,10 +154,20 @@ function Editor({path, send, resource}: Props) {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [external, setExternal] = useState(false)
+  const [checkSource, setCheckSource] = useState(false)
   const seq = useRef(0)
   const currentSend = useRef(send)
   currentSend.current = send
   const dirty = text !== undefined || Object.keys(edits).length > 0
+  const dropBlock = dirty || state?.pending ? '请先确认或放弃当前修改，再导入文件。'
+    : busy || !state ? '正在处理当前文件，请稍后再导入。'
+    : external ? '请先刷新当前文件，再导入。' : ''
+  const drop = useOfficeDrop(onImport && (async file => {
+    setBusy(true)
+    setError('')
+    setNotice('正在导入可编辑副本…')
+    try { await onImport(file) } finally { setBusy(false); setNotice('') }
+  }), dropBlock, setError)
   const onRefresh = useRef<() => void>(() => {})
   onRefresh.current = () => {
     if (dirty || busy) { setExternal(true); return }
@@ -123,6 +182,20 @@ function Editor({path, send, resource}: Props) {
       if (resource) refreshBus.removeEventListener(resource, changed)
     }
   }, [path, resource])
+
+  const sourcePath = state?.view.kind === 'doc' && state.source?.path
+  useEffect(() => {
+    if (!sourcePath) return
+    const queue = () => setCheckSource(true)
+    refreshBus.addEventListener('openlark:sheet-saved', queue)
+    return () => refreshBus.removeEventListener('openlark:sheet-saved', queue)
+  }, [sourcePath])
+  // Multiple sheets can be saved while typing. Recheck once the user's edits are safe.
+  useEffect(() => {
+    if (!checkSource || dirty || busy) return
+    setCheckSource(false)
+    if (sourcePath) onRefresh.current()
+  }, [checkSource, sourcePath, dirty, busy])
 
   function clear() { setText(undefined); setEdits({}) }
   async function run(request: Request) {
@@ -155,10 +228,10 @@ function Editor({path, send, resource}: Props) {
       : '工作区有新的操作，请刷新后继续。'}</div>}
     {notice && !dirty && <div role="status" className="ol-note">{notice}</div>}
   </>
-  if (!state) return <div className="ol-office ol-panel"><style>{styles}</style>{feedback}
+  if (!state) return <div className="ol-office ol-panel" {...drop.handlers}><style>{styles}</style>{drop.hint}{feedback}
     {busy ? '正在打开…' : refresh}</div>
 
-  const {revision, view, pending, exported} = state
+  const {revision, view, pending, exported, source} = state
   const isSheet = view.kind === 'sheet'
   const locked = busy || !!pending || external
   const sendProposal = () => {
@@ -167,11 +240,13 @@ function Editor({path, send, resource}: Props) {
     void run({action:'propose',path,revision,operations})
   }
   function download(format: Format, title: string) {
-    return <button disabled={locked || dirty || external}
+    return <button disabled={locked || dirty || external || source?.stale || checkSource}
+      title={source?.stale ? '请先重新同步金额' : undefined}
       onClick={() => run({action:'export',path,revision,format})}>{title}</button>
   }
-  return <div className="ol-office ol-panel" aria-busy={busy}>
+  return <div className="ol-office ol-panel" aria-busy={busy} {...drop.handlers}>
     <style>{styles}</style>
+    {drop.hint}
     <div className="ol-bar">
       <span className="ol-chip"><Mark sheet={isSheet} /></span>
       <div className="ol-name" title={path}>{shortName(path)}</div>
@@ -180,6 +255,16 @@ function Editor({path, send, resource}: Props) {
       {refresh}
     </div>
     <div className="ol-path">{path}{dirty ? ' · 尚未保存' : ''}</div>
+    {!isSheet && source && <div className={source.stale ? 'ol-source ol-stale' : 'ol-source'}>
+      <div className="ol-row">
+        <Mark sheet size={15} />
+        <span className="ol-grow ol-truncate" title={source.path}>来源表 · {shortName(source.path)}</span>
+        {onOpen && <button disabled={busy || dirty} onClick={() => onOpen(source.path)}>打开来源表</button>}
+      </div>
+      {source.stale ? <b role="alert">来源表已变动，请同步并确认后再导出。</b>
+        : <span>已引用保存时的金额。改表后需确认同步，正文不会自动改写。</span>}
+      {!source.stale && checkSource && dirty && <span role="status">处理当前修改后会重新核对来源表。</span>}
+    </div>}
     {feedback}
     {pending && <Review pending={pending} isSheet={isSheet} busy={busy || external}
       decide={action => run({action,path,revision,id:pending.id})} />}

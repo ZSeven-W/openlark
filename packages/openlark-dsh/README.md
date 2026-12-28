@@ -7,11 +7,18 @@
 本版为主仓内的开发预览包，已在 DSH Web 0.2.2-rc.1 测试。请使用符合宿主要求的 Node.js（该版本需要 24.9 或更高版本）和 pnpm。关闭正在使用该配置的 DSH 后，在安装包所在目录运行以下命令。建议先选独立测试工作区。
 
 ```sh
-dsh plugin --profile web add "$PWD/zseven-w-dsh-openlark-0.1.0-rc.2.tgz"
+dsh plugin --profile web add "$PWD/zseven-w-dsh-openlark-0.1.0-rc.7.tgz"
 dsh web
 ```
 
 在会话右侧栏的「开始」里选 **OpenLark**，输入工作区内的文件名，选择「新建表格」「新建文档」或「打开」。文件名自动补上 `.openlark.json`。打开现有文件时使用原名。卸载可用 `dsh plugin --profile web remove @zseven-w/dsh-openlark`，已有草稿和导出文件会保留。
+
+## 从现有材料接着做
+
+- 在右侧栏拖入一个 .xlsx 或 .docx，或点按钮选文件。导入会新建可编辑草稿，不改源文件。也可在 DSH 聊天中随消息附上文件，请模型整理。聊天附件限本轮，重名时请更名后再试。
+- 直接说「把设计单价调到 4500，省下来的补给开发，合计保持不变，先给我看」。模型可以根据会话内最近使用的文件找到报价，确认后再说「根据刚才的报价和需求写一份客户方案」。
+- 关联文档按已保存的来源版本生成。点击「打开来源表」可核对原数据。来源变化时，刷新文档会提示复核并暂停导出。让模型按新表同步方案，检查预览后确认。不会自动改写已有文档。
+- 回到 OpenLark 首页可从「最近文件」进入本会话或工作区其他会话的草稿。最多记住 24 份文件，每份保留最近 12 个会话的关联。DSH 本地存储只记录文件名、类型、来源文件名、时间和工作区及会话的散列标识。宿主未提供存储时仅在当前进程内有效。
 
 ## 试一张报价表
 
@@ -36,7 +43,7 @@ dsh web
 
 - 一个草稿对应一张表（A1 至 Z200），或一篇最多 32,768 个 UTF-16 代码单元的文档。每次最多改 200 格。支持普通矩形制表符文本粘贴，不解析单元格内换行或带引号的复杂数据。
 - 公式支持表内引用、基本运算以及 SUM、AVERAGE、IF、ROUND 等常用函数。外部引用、易变函数、溢出数组和计算错误会被拦截。金额用数字，长编号和带前导零的编号用文本。CSV 会对可能执行为公式的文本加单引号。
-- 仅打开工作区根目录的插件草稿。XLSX、CSV、DOCX、Markdown 是导出格式。暂不导入 Office 原件，不接云端协作、外链分享或发布。
+- 仅打开工作区根目录的插件草稿。支持导入单表 XLSX 和文字型 DOCX，单文件不超过 2 MiB。保留常见表格数值、支持的公式及文档结构，不保证原样式、图形、批注或分页。拒绝宏、多工作表、超限包和不支持的公式。可导出 XLSX、CSV、DOCX、Markdown。不接云端协作。
 - 读取和导出以已保存版本为准。新建和导出不覆盖已有文件。已保存的草稿保留上一版供一次撤销，分享前请使用导出副本。待确认建议按会话和文件隔离，保留最新一份，30 分钟后或宿主重启后失效。原稿已改变时须刷新并重新预览。
 - 插件不自行请求网络。侧栏操作使用宿主认证连接，不产生聊天命令。宿主仍可能记录模型工具所读写的正文、单元格与差异。升级不会删除旧会话中的历史数据。使用模型时按宿主配置处理对话和工具内容。只读工作区禁止保存和导出。二进制导出需要本地工作区。
 
@@ -53,6 +60,6 @@ cd packages/openlark-dsh
 npm pack
 ```
 
-服务端注册 `openlark_create`、`openlark_read`、`openlark_propose`、`openlark_export` 四个工具。建议工具接收最新的 `revision`、操作列表和可选的 `constraints`，如 `[{"a1":"B5","equals":30000}]`。确认、放弃和撤销通过 DSH Web 的 Connection 认证接口 发起，限宿主所有者操作。宿主提供 React、工具注册、会话、文件系统和工作区权限。安装包已包含引擎与 WASM。
+服务端注册 `openlark_create`、`openlark_read`、`openlark_propose`、`openlark_export` 及 openlark_recent、openlark_import、openlark_report。根据表格写文档时传入 source（表格的 path 和 revision），用 {{D5}} 等引用插入已保存的计算值。建议工具接收最新的 `revision`、操作列表和可选的 `constraints`，如 `[{"a1":"B5","equals":30000}]`。确认、放弃和撤销通过 DSH Web 的 Connection 认证接口 发起，限宿主所有者操作。宿主提供 React、工具注册、会话、文件系统和工作区权限。安装包已包含引擎与 WASM。
 
 基于 [OpenLark SDK](https://github.com/ZSeven-W/openlark)（Copyright © 2026 ZSeven-W）开发。许可条款见 [LICENSE](LICENSE)。

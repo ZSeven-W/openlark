@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { open, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
-import type { Draft, Format } from './types.js'
+import type { Draft, Format, Source } from './types.js'
 
 // Narrow structural types keep all DSH runtime packages supplied by the host.
 export interface Policy {
@@ -48,9 +48,17 @@ export function filename(value: unknown, ext = suffix): string {
 }
 
 export const revisionOf = (data: string) => createHash('sha256').update(data).digest('hex')
+export function checkedSource(raw: Source): Source {
+  const path = filename(raw.path)
+  if (typeof raw.revision !== 'string' || !/^[0-9a-f]{64}$/.test(raw.revision))
+    throw new Error('请重新读取来源表格的已保存版本')
+  return { path, revision: raw.revision }
+}
 export interface Stored {
   draft: Draft
   previous?: Draft
+  source?: Source
+  previousSource?: Source
   revision: string
   version: unknown
 }
@@ -83,6 +91,10 @@ export class Workspace {
     }
     return target
   }
+  async exists(name: string) {
+    const info = await this.fs.lstat(filename(name), { cwd: this.policy.workspaceRoot }, this.signal)
+    return info?.type === 'file'
+  }
   async load(name: string): Promise<Stored> {
     const target = await this.target(filename(name))
     const info = await this.fs.stat(target, this.signal)
@@ -98,9 +110,13 @@ export class Workspace {
       throw new Error('无法读取草稿，请检查文件格式')
     }
     if (record?.schema !== 'openlark.dsh/1' || !record.draft) throw new Error('无法识别此版本的草稿')
-    return { draft: record.draft, previous: record.previous, revision: revisionOf(data), version: info.version }
+    return {
+      draft: record.draft, previous: record.previous, revision: revisionOf(data), version: info.version,
+      source: record.source ? checkedSource(record.source) : undefined,
+      previousSource: record.previousSource ? checkedSource(record.previousSource) : undefined,
+    }
   }
-  async save(name: string, draft: Draft, base?: Stored, undo = false) {
+  async save(name: string, draft: Draft, base?: Stored, undo = false, source = undo ? base?.previousSource : base?.source) {
     this.writable()
     const target = await this.target(filename(name))
     const data =
@@ -108,7 +124,9 @@ export class Workspace {
         schema: 'openlark.dsh/1',
         id: randomUUID(),
         draft,
+        ...(source ? { source } : {}),
         ...(base && !undo ? { previous: base.draft } : {}),
+        ...(base?.source && !undo ? { previousSource: base.source } : {}),
       }) + '\n'
     if (Buffer.byteLength(data) > MAX_FILE) throw new Error('草稿过大')
     const intent = base

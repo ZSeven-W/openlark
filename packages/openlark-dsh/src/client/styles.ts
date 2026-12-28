@@ -25,6 +25,23 @@ export const styles = `
 .ol-office :disabled {cursor:default;opacity:.48}
 .ol-office :focus-visible {outline:2px solid var(--accent);outline-offset:1px}
 .ol-office .ol-chip {display:inline-flex;align-items:center;justify-content:center;padding:5px;color:var(--accent);background:var(--tint);border-radius:7px}
+.ol-office .ol-doc {color:var(--dsw-alias-label-link,#3974bb);background:color-mix(in srgb,currentColor 10%,transparent)}
+.ol-office .ol-import {display:flex;align-items:center;flex-direction:column;gap:5px;text-align:center;padding:16px 8px 12px;border:1px dashed color-mix(in srgb,var(--accent) 55%,transparent);border-radius:12px;background:color-mix(in srgb,var(--accent) 4%,transparent);font-size:12px}
+.ol-office .ol-import>b {font-size:15px;margin-top:3px}
+.ol-office .ol-import .ol-primary {padding:7px 23px;margin:5px 0;font-size:13px}
+.ol-office .ol-drop-hint {position:sticky;top:0;z-index:3;pointer-events:none;background:#116b5d;color:white;padding:9px 12px;text-align:center;border-radius:8px;box-shadow:0 3px 12px #0002}
+.ol-office .ol-create {display:flex;flex-direction:column;gap:8px;margin:3px 0}
+.ol-office .ol-create .ol-row {justify-content:space-between;flex-wrap:wrap}
+.ol-office .ol-create input {min-width:0;width:100%}
+.ol-office button.ol-refresh {border-color:transparent;color:var(--accent);padding:3px 6px}
+.ol-office .ol-group {margin-top:8px}
+.ol-office button.ol-file {border-color:transparent;width:100%;padding:5px 3px;text-align:left;font-size:13px}
+.ol-office .ol-file .ol-muted {font-weight:400;font-variant-numeric:tabular-nums}
+.ol-office .ol-truncate {display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.ol-office .ol-source {background:var(--wash);border-radius:8px;padding:6px 9px;font-size:12px}
+.ol-office .ol-source button {padding:3px 7px}
+.ol-office .ol-source.ol-stale {background:color-mix(in srgb,#e7a43a 12%,transparent);border-inline-start:3px solid #d98b17}
+.ol-office .ol-stale b {display:block;margin-top:4px}
 .ol-office .ol-path {font-size:12px;color:var(--mute);user-select:text}
 .ol-office .ol-section {border-top:1px solid var(--line);padding-top:10px}
 .ol-office .ol-card {border:1px solid var(--line);border-radius:10px;padding:11px;display:flex;flex-direction:column;gap:8px}

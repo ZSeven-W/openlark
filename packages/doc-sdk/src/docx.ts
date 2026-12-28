@@ -76,6 +76,8 @@ export interface DocxExportComment {
 }
 
 export interface DocxExportOptions {
+  /** Tighter paragraph and heading spacing for short reports. Default styles are unchanged. */
+  compactSpacing?: boolean;
   title?: string;
   /** Embedded image bytes keyed by the image block's fileId. */
   images?: Map<string, DocxImage>;
@@ -512,11 +514,11 @@ function bodyXml(blocks: DocxExportBlock[], w: DocxWriter): string {
   return out.join("");
 }
 
-const STYLES_XML = (() => {
-  const heading = (n: number, size: number) => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="${n <= 2 ? 360 : 240}" w:after="120"/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/></w:rPr></w:style>`;
+function stylesXml(compact: boolean) {
+  const heading = (n: number, size: number) => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="${compact ? 160 : n <= 2 ? 360 : 240}" w:after="${compact ? 80 : 120}"/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/></w:rPr></w:style>`;
   const mono = `<w:rFonts w:ascii="${MONO_FONT}" w:hAnsi="${MONO_FONT}" w:cs="${MONO_FONT}"/>`;
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:styles xmlns:w="${NS_W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="Microsoft YaHei" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="300" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+<w:styles xmlns:w="${NS_W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="Microsoft YaHei" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="${compact ? 60 : 120}" w:line="${compact ? 260 : 300}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
 <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>
 <w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/></w:style>
 <w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:semiHidden/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>
@@ -536,7 +538,7 @@ ${heading(1, 40)}${heading(2, 32)}${heading(3, 28)}${heading(4, 26)}${heading(5,
 <w:style w:type="character" w:customStyle="1" w:styleId="JiangeCalloutIcon"><w:name w:val="Jiange Callout Icon"/><w:basedOn w:val="DefaultParagraphFont"/></w:style>
 <w:style w:type="table" w:customStyle="1" w:styleId="JiangeTable"><w:name w:val="Jiange Table"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="DEE0E3"/><w:left w:val="single" w:sz="4" w:space="0" w:color="DEE0E3"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="DEE0E3"/><w:right w:val="single" w:sz="4" w:space="0" w:color="DEE0E3"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="DEE0E3"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="DEE0E3"/></w:tblBorders></w:tblPr></w:style>
 </w:styles>`;
-})();
+}
 
 function numberingXml(orderedNums: number[]): string {
   const bulletChars = ["•", "◦", "▪"];
@@ -636,7 +638,7 @@ function buildDocxEntries(view: { blocks: DocxExportBlock[] }, options: DocxExpo
     { name: "docProps/core.xml", data: encoder.encode(core) },
     { name: "docProps/app.xml", data: encoder.encode(app) },
     { name: "word/document.xml", data: encoder.encode(document) },
-    { name: "word/styles.xml", data: encoder.encode(STYLES_XML) },
+    { name: "word/styles.xml", data: encoder.encode(stylesXml(options.compactSpacing === true)) },
     { name: "word/numbering.xml", data: encoder.encode(numberingXml(w.nums)) },
     { name: "word/settings.xml", data: encoder.encode(settings) },
     { name: "word/_rels/document.xml.rels", data: encoder.encode(docRels) },

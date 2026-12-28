@@ -1,27 +1,24 @@
-import { useEffect, useRef, useState } from 'react'
-import { Mark, OfficePanel, refreshBus, shortName, type Send } from './client/panel.tsx'
+import { useEffect, useRef } from 'react'
+import { Mark, OfficePanel, refreshBus, shortName } from './client/panel.tsx'
 import { styles } from './client/styles.ts'
-import type { Draft, Reply, Request } from './types.ts'
+import type { Recent, Reply, Request } from './types.ts'
 
-export { OfficePanel }
+import { Home, draftPath } from './client/home.tsx'
+export { OfficePanel, draftPath }
 export { pasteGrid, toOperations } from './client/sheet.tsx'
 const ID = '@zseven-w/dsh-openlark'
 const prefix = 'dsh-resource://openlark/session/'
 const labels = {
   openlark_create: '新建原稿',
   openlark_read: '读取原稿',
+  openlark_import: '导入副本',
+  openlark_report: '引用表格生成文档',
+  openlark_recent: '最近文件',
   openlark_propose: '修改建议',
   openlark_export: '导出副本',
 }
 type Open = (session: string, path: string) => void
 type Dispatch = (session: string, request: Request) => Promise<Reply>
-
-export function draftPath(input: string) {
-  const name = input.trim().replace(/\.openlark\.json$/i, '')
-  if (!name || /^[.]/u.test(name) || /[\\/:\u0000-\u001f]/u.test(name))
-    throw new Error('请填写工作区根目录里的文件名，不要带文件夹路径。')
-  return name + '.openlark.json'
-}
 
 export function address(session: string, path: string) {
   return prefix + encodeURIComponent(session) + '/' + encodeURIComponent(path)
@@ -37,50 +34,45 @@ export function parseAddress(value: string) {
   } catch { /* Ignore resources that do not belong to this plugin. */ }
 }
 
-function Home({session, send, open}: {session: string; send: Send; open: Open}) {
-  const [name, setName] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  async function start(kind: Draft['kind'] | 'open') {
-    setError('')
-    setBusy(true)
-    try {
-      const path = draftPath(name)
-      const draft: Draft = kind === 'sheet' ? {kind, rows:[[null]]}
-        : {kind:'doc', markdown:'# ' + shortName(path) + '\n\n'}
-      const reply = await send(kind === 'open' ? {action:'read', path} : {action:'create', path, draft})
-      if (reply.ok) open(session, reply.state.path)
-      else setError(reply.error)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally { setBusy(false) }
-  }
-  return <div className="ol-office ol-panel">
-    <style>{styles}</style>
-    <div className="ol-bar"><span className="ol-chip"><Mark /></span><b>OpenLark</b></div>
-    <div className="ol-card">
-      <b>工作区文件名</b>
-      <input aria-label="工作区文件名" placeholder="例如，网站报价" value={name} disabled={busy}
-        onChange={e => setName(e.target.value)} />
-      <div className="ol-path">保存在当前工作区，自动补齐 .openlark.json</div>
-      <div className="ol-bar">
-        <button className="ol-grow ol-primary" disabled={busy} onClick={() => start('sheet')}>新建表格</button>
-        <button className="ol-grow" disabled={busy} onClick={() => start('doc')}>新建文档</button>
-        <button disabled={busy} onClick={() => start('open')}>打开</button>
-      </div>
-      {error && <div className="ol-error" role="alert">{error}</div>}
-    </div>
-    <div className="ol-muted">也可以直接对 DSH 说</div>
-    <div className="ol-note">用 OpenLark 做一张三万元的网站报价表，用公式计算总价。</div>
-    <div className="ol-note">将这次讨论整理成 OpenLark 会议纪要，列出待办事项。</div>
-  </div>
+async function requestHost(session: string, request: Request | { action: 'recent' }) {
+  const res = await fetch('api/openlark/request', {
+    method: 'POST', mode: 'same-origin', redirect: 'error',
+    headers: {'content-type': 'application/json'}, body: JSON.stringify({sessionId: session, request}),
+  })
+  if (!res.ok) throw new Error('无法连接 OpenLark，请检查 DSH 会话和插件版本。')
+  return res.json()
 }
 
-function Tab({useTabInfo, dispatch}: {useTabInfo: () => {tab: {contentId: string}}; dispatch: Dispatch}) {
+async function importCopy(dispatch: Dispatch, session: string, file: File) {
+  if (!file.size || file.size > 2 * 1024 * 1024) throw new Error('请选择不超过 2 MiB 的非空文件')
+  const path = draftPath(file.name.replace(/\.(xlsx|docx)$/i, ''))
+  const data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('无法读取所选文件'))
+    reader.onload = () => resolve(String(reader.result).split(',')[1])
+    reader.readAsDataURL(file)
+  })
+  return dispatch(session, {action:'import', path, name:file.name, data})
+}
+
+function Tab({useTabInfo, dispatch, open}: {
+  useTabInfo: () => {tab: {contentId: string; visible: boolean}}; dispatch: Dispatch; open: Open
+}) {
   const {tab} = useTabInfo()
   const target = parseAddress(tab.contentId)
+  const shown = useRef(tab.visible)
+  useEffect(() => {
+    if (!shown.current && tab.visible) refreshBus.dispatchEvent(new Event(tab.contentId))
+    shown.current = tab.visible
+  }, [tab.visible, tab.contentId])
   if (!target) return <p>无法打开此 OpenLark 文件。</p>
-  return <OfficePanel resource={tab.contentId} path={target.path} send={req => dispatch(target.session, req)} />
+  return <OfficePanel resource={tab.contentId} path={target.path} send={req => dispatch(target.session, req)}
+    onOpen={path => open(target.session, path)}
+    onImport={async file => {
+      const reply = await importCopy(dispatch, target.session, file)
+      if (!reply.ok) throw new Error(reply.error)
+      open(target.session, reply.state.path)
+    }} />
 }
 
 function Guide({guideSession, sessionId, dispatch, open}: {
@@ -88,7 +80,13 @@ function Guide({guideSession, sessionId, dispatch, open}: {
 }) {
   const session = guideSession || sessionId
   if (!session) return <p>请先打开一个 DSH 会话。</p>
-  return <Home key={session} session={session} open={open} send={r => dispatch(session, r)} />
+  return <Home key={session} session={session} open={open} send={r => dispatch(session, r)}
+    importFile={file => importCopy(dispatch, session, file)}
+    loadRecent={async (): Promise<Recent[]> => {
+      const res = await requestHost(session, {action:'recent'})
+      if (!res.ok || !Array.isArray(res.files)) throw new Error(res.error || '无法加载最近文件')
+      return res.files
+    }} />
 }
 
 function ToolCard({phase, block, sessionId, toolName, open}: {
@@ -99,7 +97,7 @@ function ToolCard({phase, block, sessionId, toolName, open}: {
   const failed = result && block?.isError === true
   const state = block?.meta?.state ?? block?.result?.state
   const candidate = state?.path ?? block?.meta?.path ?? block?.input?.path ?? block?.result?.path
-  const path = result && !failed && typeof candidate === 'string' ? candidate : ''
+  const path = result && !failed && toolName !== 'openlark_recent' && typeof candidate === 'string' ? candidate : ''
   useEffect(() => {
     // History replay must not open the editor or replace a user's in-flight edits.
     const completed = last.current !== 'result' && phase === 'result'
@@ -131,13 +129,13 @@ export function apply(ctx: any): void {
   const open: Open = (session, path) => ctx.sidebarRight.openResource(address(session, path))
   const dispatch: Dispatch = async (session, request) => {
     try {
-      const res = await fetch('api/openlark/request', {
-        method: 'POST', mode: 'same-origin', redirect: 'error',
-        headers: {'content-type': 'application/json'}, body: JSON.stringify({sessionId: session, request}),
-      })
-      if (!res.ok) return {ok:false, error: '无法连接 OpenLark，请检查 DSH 会话和插件版本。'}
-      const reply = await res.json()
-      if (reply?.ok === true && reply.state?.view && reply.state.path === request.path) return reply
+      const reply = await requestHost(session, request)
+      if (reply?.ok === true && reply.state?.view && reply.state.path === request.path) {
+        refreshBus.dispatchEvent(new Event('openlark:recent'))
+        if (reply.state.view.kind === 'sheet' && (request.action === 'apply' || request.action === 'undo'))
+          refreshBus.dispatchEvent(new Event('openlark:sheet-saved'))
+        return reply
+      }
       return {ok:false, error: reply?.error || '工作区返回了无效的原稿'}
     } catch { return {ok:false, error: 'OpenLark 连接中断，请刷新并检查原稿状态。'} }
   }
@@ -152,7 +150,7 @@ export function apply(ctx: any): void {
     title: (value: string) => shortName(parseAddress(value)?.path ?? 'OpenLark'),
   }), 'openlark: file tab')
   ctx.effect(() => ctx.slots.inject(tabSlot, () => ctx.slots.register({
-    name: tabSlot, key: ID, inject: () => ({dispatch}),
+    name: tabSlot, key: ID, inject: () => ({dispatch, open}),
   }, Tab)), 'openlark: file editor')
 
   ctx.effect(() => ctx.sidebarRightTabs.register({

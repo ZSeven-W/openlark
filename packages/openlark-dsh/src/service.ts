@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { Workspace, filename, type Files, type Policy } from './storage.js'
-import type { Draft, Reply, Request, State, Proposal } from './types.js'
+import { Workspace, filename, checkedSource, type Files, type Policy } from './storage.js'
+import type { Draft, Reply, Request, State, Proposal, Source, Recent, CheckResult, Constraint } from './types.js'
+
+import { Recents } from './recents.js'
+
+// scripts/build.mjs emits the WASM-initializing runtime as dist/engine.js.
+const runtime = () => import('./engine.js') as Promise<typeof import('./runtime.js')>
 
 interface Pending {
+  source?: Source
   proposal: Proposal
   revision: string
   next: Draft
@@ -17,6 +23,32 @@ export interface Scope {
 
 /** Save decisions are serialized per file, including across two sessions in the same workspace. */
 export class Office {
+  readonly recents = new Recents()
+
+  async recent(scope: Scope): Promise<Recent[]> {
+    const workspace = new Workspace(scope.fs, scope.policy, scope.signal)
+    const list = this.recents.list(scope.policy, scope.session)
+    const present = await Promise.all(list.map(row => workspace.exists(row.path).catch(() => false)))
+    return list.filter((_, i) => present[i])
+  }
+
+  // A reference always names a saved sheet, never a pending edit or a caller-supplied table.
+  private async sourceValues(ws: Workspace, source: Source, path: string, constraints?: Constraint[]) {
+    const ref = checkedSource(source)
+    if (ref.path === path) throw new Error('文档不能引用自身')
+    const sheet = await ws.load(ref.path)
+    if (sheet.revision !== ref.revision) throw new Error('来源表已变动，请用 openlark_read 重新读取并更新建议')
+    const { render, checkSource } = await runtime()
+    const view = render(sheet.draft)
+    if (view.kind !== 'sheet') throw new Error('来源须为已保存的表格')
+    const fill = (markdown: string) => markdown.replace(/\{\{([A-Z])([1-9]\d{0,2})\}\}/g, (_, col, row) => {
+      const value = view.display[Number(row) - 1]?.[col.charCodeAt(0) - 65]
+      if (value === undefined || value === '') throw new Error('来源表中没有可引用的值 ' + col + row)
+      return value
+    })
+    return { fill, review: constraints === undefined ? undefined : checkSource(sheet.draft, constraints) }
+  }
+
   private proposals = new Map<string, Pending>()
   private locks = new Map<string, Promise<void>>()
 
@@ -36,6 +68,7 @@ export class Office {
         if (last) await last
         scope.signal?.throwIfAborted()
         const state = await this.dispatch(workspace, JSON.stringify([key, scope.session]), request)
+        await this.recents.touch(scope.policy, scope.session, state)
         return { ok: true, state }
       } finally {
         release()
@@ -50,15 +83,31 @@ export class Office {
   }
 
   private async dispatch(ws: Workspace, key: string, r: Request): Promise<State> {
-    const { normalizeDraft, render, preview, exportFile } = await import('./engine.js')
+    const { normalizeDraft, render, preview, exportFile, importOffice } = await runtime()
     const { path } = r
     const now = Date.now()
     for (const [k, p] of this.proposals) if (p.expires <= now) this.proposals.delete(k)
-    if (r.action === 'create') {
-      const draft = normalizeDraft(r.draft)
-      const revision = await ws.save(path, draft)
+    if (r.action === 'create' || r.action === 'import') {
+      if (await ws.exists(path)) throw new Error('同名草稿已存在，请打开已有文件或换个文件名')
+      let draft: Draft
+      let source: Source | undefined
+      if (r.action === 'import') {
+        if (typeof r.data !== 'string' || r.data.length > 2796204 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(r.data))
+          throw new Error('文件为空、过大或编码无效')
+        draft = await importOffice(r.name, Buffer.from(r.data, 'base64'))
+      } else {
+        draft = normalizeDraft(r.draft)
+        if (r.source !== undefined) {
+          if (draft.kind !== 'doc') throw new Error('仅文档可引用来源表')
+          source = checkedSource(r.source)
+          const { fill } = await this.sourceValues(ws, source, path)
+          draft = normalizeDraft({ kind: 'doc', markdown: fill(draft.markdown) })
+        }
+      }
+      const revision = await ws.save(path, draft, undefined, false, source)
       this.proposals.delete(key)
-      return { path, revision, canUndo: false, view: render(draft) }
+      return { path, revision, canUndo: false, view: render(draft),
+        ...(source ? { source: { ...source, stale: false } } : {}) }
     }
     const saved = await ws.load(path)
     saved.draft = normalizeDraft(saved.draft)
@@ -67,14 +116,35 @@ export class Office {
     if (r.action !== 'read' && revision !== r.revision) throw new Error('原稿已修改，请刷新后重新预览')
     const pending = this.proposals.get(key)
     const state: State = { path, revision, canUndo: !!saved.previous, view: render(draft) }
+    let link = saved.source
+    const stale = async (source: Source) => {
+      try { return (await ws.load(source.path)).revision !== source.revision }
+      catch { return true }
+    }
     switch (r.action) {
       case 'read':
         break
       case 'propose': {
-        const { next, changes, checks, warnings, blocked } = preview(draft, r.operations, r.constraints)
+        const source = r.source === undefined ? undefined : checkedSource(r.source)
+        let operations = r.operations
+        let review: { checks: CheckResult[]; warnings: string[]; blocked: boolean } | undefined
+        if (source) {
+          if (draft.kind !== 'doc') throw new Error('仅文档可引用来源表')
+          if (link && link.path !== source.path) throw new Error('不能直接更换文档的来源表')
+          const linked = await this.sourceValues(ws, source, path, r.constraints)
+          const { fill } = linked
+          review = linked.review
+          operations = operations.map(op => op.op === 'replaceMarkdown' ? { ...op, markdown: fill(op.markdown) }
+            : 'text' in op ? { ...op, text: fill(op.text) } : op)
+        }
+        const result = preview(draft, operations, source ? undefined : r.constraints)
+        const { next, changes } = result
+        const { checks, warnings, blocked } = review ?? result
+        if (source && source.revision !== link?.revision)
+          changes.push({ target: '来源版本', before: link ? '此前保存的表格版本' : '', after: '同步到「' + source.path.replace(/\.openlark\.json$/, '') + '」当前版本' })
         const proposal = { id: randomUUID(), changes, checks, warnings, blocked }
         if (this.proposals.size >= 32 && !pending) throw new Error('待确认建议过多，请先处理已有建议')
-        this.proposals.set(key, { proposal, revision, next, expires: now + 30 * 60_000 })
+        this.proposals.set(key, { proposal, revision, next, source, expires: now + 30 * 60_000 })
         break
       }
       case 'apply':
@@ -83,8 +153,12 @@ export class Office {
         if (r.action === 'apply') {
           if (pending.proposal.blocked || !pending.proposal.changes.length)
             throw new Error('无法应用未通过检查或没有变化的建议')
+          if (pending.source) {
+            await this.sourceValues(ws, pending.source, path)
+            link = pending.source
+          }
           state.view = render(pending.next)
-          state.revision = await ws.save(path, pending.next, saved)
+          state.revision = await ws.save(path, pending.next, saved, false, link)
           state.canUndo = true
         }
         this.proposals.delete(key)
@@ -94,6 +168,7 @@ export class Office {
         if (!saved.previous) throw new Error('没有可撤销的修改')
         const previous = normalizeDraft(saved.previous)
         if (previous.kind !== draft.kind) throw new Error('草稿版本类型不一致')
+        link = saved.previousSource
         state.view = render(previous)
         state.revision = await ws.save(path, previous, saved, true)
         state.canUndo = false
@@ -102,6 +177,7 @@ export class Office {
       }
       case 'export': {
         if (!['md', 'docx', 'xlsx', 'csv'].includes(r.format)) throw new Error('不支持的导出格式')
+        if (link && await stale(link)) throw new Error('来源表有更新或已移除，请核对并同步文档后再导出')
         const bytes = await exportFile(draft, r.format)
         state.exported = await ws.export(path, r.format, bytes, r.output)
         break
@@ -109,6 +185,7 @@ export class Office {
       default:
         throw new Error('未知操作')
     }
+    if (link) state.source = { ...link, stale: await stale(link) }
     const current = this.proposals.get(key)
     if (current) state.pending = current.proposal
     return state
