@@ -26,7 +26,10 @@ await build({
   external: ['./engine.js'],
   define: { BUILD_VERSION: JSON.stringify(version) },
 })
+await cp('src/card.html',dest+'/card.html')
 await cp('src/panel.html', dest + '/panel.html')
 await writeFile(dest + '/package.json', '{"type":"module"}\n')
 await mkdir('dist/market/.agents/plugins', { recursive: true })
 await cp('marketplace.json', 'dist/market/.agents/plugins/marketplace.json')
+import { buildVault } from '../../openlark-dsh/scripts/build-vault.mjs'
+await buildVault(dest)

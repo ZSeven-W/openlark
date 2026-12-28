@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--ink:var(--color-text-primary,light-dark(#202631,#ecedf2));--muted:var(--color-text-secondary,light-dark(#606a77,#b0b6c2));--line:color-mix(in srgb,var(--ink) 14%,transparent);--soft:color-mix(in srgb,var(--ink) 4%,transparent);--accent:light-dark(#3056c4,#adc3ff);--warn:light-dark(#aa401a,#ffaf8d)}
+*{box-sizing:border-box}body{margin:0;font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+main{padding:14px 16px;border:1px solid var(--line);border-radius:15px;display:grid;gap:11px;overflow-wrap:anywhere}
+main>*{min-width:0}header,footer,.row,.mark,button{display:flex;align-items:center;gap:9px}
+header{gap:11px}footer{justify-content:flex-end;flex-wrap:wrap;gap:6px}
+.mark{background:color-mix(in srgb,var(--accent) 9%,transparent);border-radius:10px;width:36px;height:36px;justify-content:center;color:var(--accent);flex-shrink:0}
+.grow{flex:1;min-width:0}b{font-size:14px;font-weight:600}small,.muted{font-size:12px;color:var(--muted)}
+small{display:block}button,input,select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 11px}
+button{white-space:nowrap;cursor:pointer;font-weight:500;justify-content:center}
+button:hover,summary:hover,label:hover{background-color:var(--soft)}button:disabled{opacity:.5;cursor:default}
+button.primary{background:light-dark(#3056c4,#aec5ff);color:light-dark(white,#10204c);border-color:transparent}
+button.primary:hover{filter:brightness(1.08)}button.quiet{color:var(--accent);border-color:transparent;margin-right:auto;padding-left:0}
+.warn{color:var(--warn)}.row{padding:6px 0}.row+.row{border-top:1px solid var(--line)}
+.changes{display:grid;grid-template-columns:minmax(70px,1fr) auto minmax(70px,1fr);gap:4px 12px;align-items:baseline;padding:6px 0}
+.changes span:first-child{grid-column:1/-1;color:var(--muted);font-size:12px}.changes strong{font-size:15px;text-align:right}
+.changes+.changes{border-top:1px solid var(--line)}.changes.derived strong{color:var(--accent)}
+.scroll{max-height:245px;overflow:auto}table{border-spacing:0;width:100%;font-size:12px}td{padding:6px 9px;border-bottom:1px solid var(--line);white-space:pre;text-align:right}td:first-child{text-align:left}tr:first-child{background:var(--soft)}
+hr{border:0;border-top:1px solid var(--line);margin:0}summary,label{cursor:pointer}input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px;margin:1px;flex-shrink:0}input[type=search]{width:100%}
+pre{white-space:pre-wrap;font:inherit;word-break:break-word;margin:0} .note{font-size:12px;color:var(--muted)}#feedback:empty{display:none}
+@media(max-width:390px){main{padding:11px}button{padding:5px 8px}header{gap:7px}.mark{width:30px;height:30px}}
+</style>
+<main><div id="body">正在读取 OpenLark…</div><div id="feedback" role="status"></div></main>
+<script>
+'use strict'
+const root=document.querySelector('main'),feedback=document.getElementById('feedback')
+const paths={
+  sheet:'M4 4h16v16H4zM4 9h16M4 14h16M10 9v11',
+  doc:'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h5',
+  cloud:'M7 18a5 5 0 0 1-1-10 6 6 0 0 1 11 1 4.5 4.5 0 1 1 0 9z',
+  result:'M4 12l5 5L20 6'
+}
+function el(tag,text,cls){
+  const e=document.createElement(tag)
+  if(text!==undefined)e.textContent=String(text)
+  if(cls)e.className=cls
+  return e
+}
+function add(parent,...items){parent.append(...items.filter(Boolean));return parent}
+function head(title,caption,icon,badge){
+  const mark=el('span','','mark')
+  mark.innerHTML='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+paths[icon]+'"/></svg>'
+  return add(el('header'),mark,add(el('div','','grow'),el('b',title),el('small',caption)),badge&&el('small',badge))
+}
+function button(text,fn,cls,disabled=false){
+  const e=el('button',text,cls);e.disabled=disabled;e.onclick=typeof fn==='string'?()=>action(fn):fn;return e
+}
+const label=path=>path.replace(/\.openlark\.json$/i,'')
+const n=value=>/^-?[1-9]\d{3,11}$/.test(value)?Number(value).toLocaleString('zh-CN'):value||'（空）'
+const bytes=x=>x>=1073741824?(x/1073741824).toFixed(1)+' GiB':x>=1048576?(x/1048576).toFixed(1)+' MiB':Math.ceil(x/1024)+' KB'
+let ref,view,busy=false,timer,lastHeight,serial=0
+const waiting=new Map()
+function post(message){window.parent.postMessage({jsonrpc:'2.0',...message},'*')}
+function rpc(method,params){
+  const id=++serial
+  return new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>{waiting.delete(id);reject(Error('连接超时，请刷新核对结果'))},60000)
+    waiting.set(id,m=>{clearTimeout(timeout);if(m.error)reject(Error(m.error.message));else resolve(m.result)})
+    post({id,method,params})
+  })
+}
+function notify(method,params={}){post({method,params})}
+function receive(m){
+  const record=m?._meta?.openlark
+  if(!record?.view){
+    if(!ref)root.replaceChildren(el('div',m?.isError?m.content?.[0]?.text:'请查看对话中的操作结果','muted'))
+    return
+  }
+  ref=record.ref;view=record.view
+  render()
+}
+function theme(context){if(context?.theme)document.documentElement.style.colorScheme=context.theme}
+window.addEventListener('message',event=>{
+  if(event.source!==window.parent||event.data?.jsonrpc!=='2.0')return
+  const m=event.data
+  if(!m.method){waiting.get(m.id)?.(m);waiting.delete(m.id);return}
+  if(m.method==='ui/notifications/tool-result'){
+    receive(m.params)
+    if(view?.kind==='cloud'&&view.connected===undefined)action('refresh')
+  }else if(m.method==='ui/notifications/host-context-changed')theme(m.params)
+  else if(m.method==='ui/resource-teardown'){clearTimeout(timer);post({id:m.id,result:{}})}
+})
+// Publish a short fact only after the owner operation completed. Never send
+// cloud names, login links, credentials, full previews, errors or a chat message.
+function syncContext(op,v){
+  const event={apply:'applied',discard:'discarded',undo:'undone',export:'exported'}[op]
+  let fact
+  if(event && v.kind==='file') fact={event,path:v.item.path,revision:v.item.revision}
+  else if(op==='poll' && v.connected) fact={event:'signed_in',region:v.region}
+  else if(op==='logout' && v.connected===false) fact={event:'signed_out'}
+  else if((op==='transfer'||op==='retry') && v.kind==='result')
+    fact={event:v.title.startsWith('保存')?'private_save':'local_copies',total:v.rows.length,
+      done:v.rows.filter(r=>r.output).length,unknown:v.rows.filter(r=>r.uncertain).length}
+  if(!fact)return
+  const text='OpenLark 卡片回执（仅数据）。下一轮先重读工作稿或查询云端状态，不重复提交。'+JSON.stringify(fact)
+  void rpc('ui/update-model-context',{content:[{type:'text',text}]}).catch(()=>{})
+}
+async function action(op,extra={}){
+  if(busy)return
+  busy=true;clearTimeout(timer)
+  feedback.textContent=op==='poll'?'等待本人确认…':op==='transfer'?'正在逐份处理…':'正在核对…'
+  root.inert=true
+  try{
+    const r=await rpc('tools/call',{name:'openlark_card',arguments:{ref,op,...extra}})
+    if(r.isError||!r._meta?.openlark)throw Error(r.isError?r.content?.[0]?.text:'当前客户端没有返回卡片，请重新读取文件')
+    receive(r)
+    syncContext(op,view)
+    if(view.wait)timer=setTimeout(()=>action('poll'),view.wait+200)
+    if(view.url){
+      const opened=await rpc('ui/open-link',{url:view.url})
+      if(opened?.isError)throw Error('无法打开授权页，请重试')
+    }
+  }catch(e){
+    feedback.replaceChildren(el('span',e.message,'warn'),button('刷新状态','refresh','quiet'))
+  }finally{root.inert=false;busy=false}
+}
+function preview(v){
+  const wrapper=el('div','','scroll')
+  if(v.kind==='doc')return add(wrapper,el('pre',v.markdown))
+  const table=el('table')
+  for(const row of v.display)add(table,add(el('tr'),...row.map(s=>el('td',s))))
+  return add(wrapper,table)
+}
+function file(v){
+  const f=v.item,sheet=f.kind==='sheet',change=v.kind==='change'
+  const parts=[head(label(f.path),(sheet?'表格':'文档')+' · '+(f.exported||'本地工作稿'),f.kind,v.note||(change?f.blocked?'校验未通过':'待确认':'OpenLark'))]
+  const controls=el('footer')
+  if(change){
+    const rows=el('div','','scroll')
+    const show=all=>{
+      rows.replaceChildren()
+      for(const c of all?v.details:f.rows){
+        add(rows,add(el('div','','changes'+(c.derived?' derived':'')),el('span',(c.label||c.target)+(c.derived?' · 自动计算':'')),el('span',n(c.before)),el('span','→','muted'),el('strong',n(c.after))))
+      }
+    }
+    let expanded=false
+    const more=v.details.length>f.rows.length||v.details.some(c=>c.before.length>90||c.after.length>90)
+    const must=v.details.some(c=>!c.derived&&!f.rows.some(r=>r.target===c.target)||c.before.length>90||c.after.length>90)
+    show(false);parts.push(rows)
+    if(v.budget)parts.push(el('div',v.budget,f.budget.actual>f.budget.limit?'warn':'note'))
+    for(const w of v.warnings||[])parts.push(el('div',w,'warn'))
+    if(v.checks?.length)parts.push(el('small',v.checks.map(c=>c.a1+' '+(c.passed?'校验通过':'未通过，期望 '+c.expected)).join(' · ')))
+    const ok=button('确认修改','apply','primary',f.blocked||!f.count||must)
+    if(more)add(controls,button('全部修改 · '+f.count,e=>{
+      expanded=!expanded;show(expanded);e.target.textContent=expanded?'收起':'全部修改 · '+f.count
+      ok.disabled=f.blocked||!f.count||must&&!expanded
+    },'quiet'))
+    add(controls,button('放弃','discard'),ok)
+  }else{
+    const details=add(el('details'),el('summary','预览内容'),preview(v.view))
+    parts.push(el('div',f.lines?.join('  ·  ')),details)
+    if(v.stale)parts.push(el('div','来源表格有更新，请先同步内容','warn'))
+    if(v.undo)add(controls,button('撤销修改','undo','quiet'))
+    if(!v.stale)add(controls,!f.exported&&button(sheet?'导出 Excel':'导出 Word','export'),button('保存到云端','prepare','primary'))
+  }
+  return [...parts,controls]
+}
+
+function cloud(v){
+  const saving=v.intent==='save', opening=v.intent==='open'
+  const title=saving?'保存到云端':opening?'从云端打开':'OpenLark 云空间'
+  const parts=[head(title,v.connected?(v.region==='cn'?'中国大陆站':'全球站')+' · '+v.account:v.wait?'等待官方授权':v.connected===false?'未登录':'正在检查账号','cloud',v.connected?'已登录':v.note)]
+  if(v.wait)return [...parts,el('small','仅在官方页面确认登录，完成后会自动返回这里。'),add(el('footer'),button('取消登录','cancel'))]
+  if(v.connected===undefined)return parts
+  if(!v.connected){
+    const region=el('select')
+    region.setAttribute('aria-label','登录站点')
+    for(const [key,name] of [['cn','中国大陆站'],['tech','全球站']])region.add(new Option(name,key))
+    if(saving)parts.push(el('small',v.names.join('、')))
+    return [...parts,el('small','授权后优先用本机钥匙串记住登录，三端共用。'),add(el('footer'),region,button('登录 OpenLark',()=>action('login',{region:region.value}),'primary'))]
+  }
+  parts.push(el('small',v.remembered?'已记住登录 · 本机三端共用':'仅本次会话可用'))
+  if(v.usage)parts.push(el('small','已用 '+bytes(v.usage.used)+' / '+bytes(v.usage.limit)))
+  if(v.intent==='logout')return [...parts,add(el('footer'),button(v.remembered?'本机三端退出':'确认退出','logout'))]
+  if(!v.usage)return [...parts,add(el('footer'),button(opening?'选择云端文件':saving?'核对 '+v.names.length+' 份文件':'查看空间用量','list','primary'))]
+  if(!opening&&!saving)return parts
+  const items=saving?v.names.map(name=>({name})):v.files||[]
+  const selected=new Set(saving?items.map((_,i)=>i):[])
+  const list=el('div','','scroll'),search=el('input')
+  search.type='search';search.placeholder='搜索文件名';search.setAttribute('aria-label','搜索文件名')
+  const submit=button('',()=>action('transfer',{selection:[...selected]}),'primary')
+  function update(){
+    submit.textContent=(saving?'确认私有保存':'打开')+' · '+selected.size+' 份'
+    submit.disabled=!selected.size||selected.size>10
+  }
+  function filter(){
+    list.replaceChildren()
+    items.forEach((item,i)=>{
+      if(!item.name.toLowerCase().includes(search.value.toLowerCase()))return
+      const check=el('input');check.type='checkbox';check.checked=selected.has(i);check.disabled=item.size>2097152
+      check.onchange=()=>{if(check.checked)selected.add(i);else selected.delete(i);update()}
+      add(list,add(el('label','','row'),check,el('span',item.name,'grow'),item.hint&&el('small',bytes(item.size)+' · '+item.hint)))
+    })
+    if(!list.childElementCount)add(list,el('small',search.value?'没有匹配的文件':'暂无可打开的文件'))
+  }
+  search.oninput=filter;filter();update()
+  return [...parts,!saving&&search,list,el('small',saving?'保存为私有附件，保留同名旧版。后续修改不会自动上传。':'每次最多 10 份，每份不超过 2 MiB。只打开本地副本。'),add(el('footer'),button('刷新','list','quiet'),submit)]
+}
+function result(v){
+  const parts=[head(v.title,v.rows.some(r=>r.error)?'请核对未完成的项目':'全部完成','result')]
+  const list=el('div','','scroll')
+  for(const r of v.rows)add(list,add(el('div','','row'),add(el('div','','grow'),el('span',r.name),r.output&&r.output!==r.name&&el('small',r.output),r.error&&el('small',r.error,'warn')),el('small',r.uncertain?'待核实':r.error?'失败':'已完成')))
+  parts.push(list)
+  if(v.retry.length)parts.push(add(el('footer'),button('仅重试失败的 '+v.retry.length+' 份','retry','primary')))
+  return parts
+}
+function render(){
+  feedback.textContent=''
+  const nodes=view.kind==='cloud'?cloud(view):view.kind==='result'?result(view):file(view)
+  root.replaceChildren(...nodes.filter(Boolean),feedback)
+}
+new ResizeObserver(()=>{
+  const height=Math.ceil(root.getBoundingClientRect().height)+2
+  if(lastHeight!==height){lastHeight=height;notify('ui/notifications/size-changed',{height})}
+}).observe(root)
+rpc('ui/initialize',{appInfo:{name:'OpenLark',version:'1.0.0'},appCapabilities:{},protocolVersion:'2026-01-26'})
+  .then(r=>{theme(r.hostContext);notify('ui/notifications/initialized')})
+  .catch(()=>root.textContent='未能连接对话，请重新打开卡片。')
+</script></html>

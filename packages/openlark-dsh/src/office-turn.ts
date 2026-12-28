@@ -37,6 +37,12 @@ function classify(parts: Part[], recent: () => Recent[], cloudActive:boolean): M
   if (/(?:OpenLark|云端|云空间|云附件)/i.test(text) && /登录|登陆|打开(?!的|后|了|过)|取回|下载|保存|上传|存到|存入|备份|找回/.test(text)
       && !outside.test(text.replace(/上传到/g, '上传')) && parts.every(part=>part.type==='text')) return 'work'
   if (outside.test(text)) return
+  if (/OpenLark|Antigravity|Codex/i.test(text) && /接着|继续|接手|续做|上次|刚才|共享/.test(text)
+      && parts.every(p=>p.type==='text') && (sheet.test(text)||doc.test(text)||/\b(?:Excel|Word)\b/i.test(text))) {
+    const copy = reviewOrCopy.test(text) || /导出(?!的|过|了)/.test(text)
+    if (copy && !/(?:不许|不要|别|无需|不必|不)(?:再|另行|重新)?(?:导出|预览|另存|给我看)/.test(text)) return 'work'
+    return readOnly.test(text)||hypothetical.test(text)||!change.test(text)?'read':'work'
+  }
   const files = parts.filter(p => p.type !== 'text')
   if (files.some(({ type, attachment: a }) => type !== 'file' || !a || !/\.(xlsx|docx)$/i.test(a.name) ||
       !(a.bytes > 0 && a.bytes <= 2 * 1024 * 1024))) return

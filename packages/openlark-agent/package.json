@@ -1,6 +1,6 @@
 {
   "name": "@zseven-w/openlark-agent",
-  "version": "0.1.0-rc.3",
+  "version": "0.1.0-rc.5",
   "private": true,
   "type": "module",
   "description": "One lightweight OpenLark plugin for Antigravity and Codex",

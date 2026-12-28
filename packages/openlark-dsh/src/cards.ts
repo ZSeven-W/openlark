@@ -82,3 +82,23 @@ export function snapshot(action:Card['action'], state:Pick<State,'path'|'view'|'
   }
   return {...result,lines:summary(view),...(state.exported?{exported:state.exported}:{})}
 }
+
+// Hosts own the controls. The same small, serializable model drives both renderers.
+export type Outcome = {name:string; output?:string; error?:string; uncertain?:boolean}
+export function cardKind(action:Card['action']|'status'|'logout'|'result') {
+  if (action==='result') return 'result'
+  if (action==='propose') return 'change'
+  if (['save','open','login','logout','status'].includes(action)) return 'cloud'
+  return 'file'
+}
+export function resultCard(verb:string, rows:Outcome[]) {
+  const done=rows.filter(r=>r.output).length
+  const retry=rows.flatMap((r,i)=>r.error&&!r.uncertain&&!r.output?[i]:[])
+  return {kind:cardKind('result'),title:verb+' · '+done+'/'+rows.length,rows,retry}
+}
+export function budgetText(budget:Card['budget']) {
+  if (!budget) return ''
+  const {actual,limit}=budget
+  const amount=(v:number)=>v.toLocaleString('zh-CN',{maximumFractionDigits:8})
+  return '预算 '+amount(limit)+(actual>limit?' · 超出 ':' · 余 ')+amount(Math.abs(actual-limit))
+}

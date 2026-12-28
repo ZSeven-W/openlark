@@ -205,3 +205,16 @@ test('cloud receipt questions are restricted to status while unrelated or new tr
   other.send('我现在登录了吗？')
   assert.equal(other.mode(),undefined)
 })
+
+test('fresh shared workspace uses only OpenLark for cross-host checks, no glob or shell',()=>{
+  const names=[...all,'glob']
+  const s=host().session([],names)
+  s.send('在 OpenLark 接着做松屿1229的项目，核对一下 Excel 和 Word 有没有跟当前稿对上，方案引用的表还有效吗？说清金额和交付时间，不修改。')
+  assert.deepEqual(s.visible(),read)
+  s.send('接着在 OpenLark 里导出 Excel 和 Word，不修改内容。',[],2)
+  assert.deepEqual(s.visible(),work)
+  s.send('检查 Antigravity 上次导出的 Excel 和 Word 用了哪段代码',[],3)
+  assert.deepEqual(s.visible(),names)
+  s.send('继续核对 OpenLark 导出的 Excel 和 Word，只读，不要重新导出。',[],4)
+  assert.deepEqual(s.visible(),read)
+})

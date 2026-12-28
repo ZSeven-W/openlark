@@ -200,3 +200,73 @@ test('native MCP confirmation is opt-in, fails closed and applies only the revie
   }
   client.stdin.end()
 })
+
+test('desktop apps negotiate an isolated view, with revision-checked approval, undo and private cloud controls', async (t) => {
+  const { home, call } = await harness(t)
+  const { createInterface } = await import('node:readline')
+  const proc = execFile(join(plugin, 'scripts/launch'), [], {
+    env: { HOME: home, PATH: process.env.PATH },
+    timeout: 20000,
+  })
+  t.after(() => proc.kill())
+  const input = createInterface({ input: proc.stdout })[Symbol.asyncIterator]()
+  let id = 0
+  const request = async (method, params = {}) => {
+    proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) + '\n')
+    const message = JSON.parse((await input.next()).value)
+    assert.equal(message.id, id)
+    return message.result
+  }
+  const use = (name, args) => request('tools/call', { name: 'openlark_' + name, arguments: args })
+  const click = (ref, op, extra = {}) => use('card', { ref, op, ...extra })
+  const { capabilities } = await request('initialize', {
+    capabilities: { extensions: { 'io.modelcontextprotocol/ui': {} } },
+  })
+  assert.ok(capabilities.resources)
+  const { tools } = await request('tools/list')
+  assert.deepEqual(tools.find((t) => t.name === 'openlark_card')._meta.ui.visibility, ['app'])
+  const uri = tools.find((t) => t.name === 'openlark_preview')._meta.ui.resourceUri
+  const {
+    contents: [page],
+  } = await request('resources/read', { uri })
+  assert.equal(page.mimeType, 'text/html;profile=mcp-app')
+  assert.match(page.text, /ui\/initialize/)
+  assert.doesNotThrow(() => new Function(page.text.split('<script>')[1].split('</script>')[0]))
+  const created = await use('create', { path: sheet, rows_json: '[["单价",4700],["合计","=B1*2"]]' })
+  const original = JSON.parse(created.content[0].text)
+  const first = created._meta.openlark
+  assert.equal(first.view.kind, 'file')
+  assert.ok(!JSON.stringify(created.content).includes(first.ref))
+  const changes = await use('preview', {
+    path: sheet,
+    revision: original.revision,
+    edits_json: '[{"op":"setCell","a1":"B1","value":4900}]',
+    checks_json: '[{"a1":"B2","equals":9800}]',
+    budget_cell: 'B2',
+    budget_limit: 10000,
+  })
+  const { ref, view } = changes._meta.openlark
+  assert.equal(view.kind, 'change')
+  assert.match(view.budget, /余 200/)
+  assert.ok(!changes.content[0].text.includes(ref))
+  assert.ok(!changes.content[0].text.includes('ticket'))
+  assert.ok((await click('made-up', 'apply')).isError)
+  assert.ok((await click(first.ref, 'apply')).isError)
+  assert.ok((await click(first.ref, 'export')).isError)
+  assert.equal((await click(ref, 'apply'))._meta.openlark.view.kind, 'file')
+  assert.ok((await click(ref, 'apply')).isError)
+  assert.equal((await call('files', { action: 'read', path: sheet })).view.display[1][1], '9800')
+  assert.equal((await click(ref, 'undo'))._meta.openlark.view.view.display[1][1], '9400')
+  assert.ok((await click(ref, 'undo')).isError)
+  const cloud = await use('cloud', { action: 'save', paths: [sheet, sheet] })
+  const card = cloud._meta.openlark
+  assert.equal(card.view.kind, 'cloud')
+  assert.deepEqual(card.view.names, ['报价.xlsx'])
+  assert.equal((await click(card.ref, 'refresh'))._meta.openlark.view.connected, false)
+  assert.ok((await click(card.ref, 'transfer', { selection: [0] })).isError)
+  assert.ok((await click(card.ref, 'apply')).isError)
+  assert.ok(!cloud.content[0].text.includes('panel'))
+  assert.ok(!cloud.content[0].text.includes('http'))
+  await assert.rejects(call('card', { ref, op: 'apply' }), /未知工具/)
+  proc.stdin.end()
+})

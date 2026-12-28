@@ -1,6 +1,6 @@
 {
   "name": "@zseven-w/dsh-openlark",
-  "version": "0.1.0-rc.19",
+  "version": "0.1.0-rc.24",
   "private": true,
   "description": "Local spreadsheet and Markdown drafts for DSH with review, undo and Office export",
   "license": "SEE LICENSE IN LICENSE",

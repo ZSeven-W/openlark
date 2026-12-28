@@ -1,4 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { deviceVault, type Vault } from './vault.js'
+import { activity, exclusive, remember } from './handoff.js'
 import { filename, Workspace } from './storage.js'
 import type { Office, Scope } from './service.js'
 import type { CloudAction, CloudAccount, CloudFile, CloudReply, Region, Draft } from './types.js'
@@ -50,7 +52,7 @@ function validFile(f: CloudFile): boolean {
     Number.isSafeInteger(f.size) && f.size > 0
 }
 type Pair = { id:string; verifier:string; expires:number; next:number; wait:number; region:Region }
-type Connected = { public:CloudAccount; bearer:string; account:string }
+type Connected = { public:CloudAccount; bearer:string; account:string; device?:string }
 type Slot = { pair?:Pair; auth?:Connected; busy?:boolean; touched:number }
 
 type FileState = {
@@ -103,11 +105,39 @@ export class Cloud {
   }
   // Only local drafts already handled in this chat. Never list remote files for the model.
   async summary(scope:Scope) {
+    const owner=this.sessions.get(scopeKey(scope))?.tab
+    if (this.vault && owner) {
+      const status=await this.run(scope,{action:'cloud',op:'status',tab:owner})
+      if (!status.ok) return {login:'无法确认',files:[]}
+    }
+    if (this.vault && !owner) {
+      try {
+        const grant=await this.vault.read()
+        if (!grant) return {login:'本机未记住登录，未连接操作卡片',files:[]}
+        // Headless DSH has no owner tab. Only expose local receipt summaries,
+        // never create an authorization slot or list any remote files here.
+        const rows=new Map<string,FileState>()
+        for (const {path,cloud} of await activity(scope.policy)) {
+          if (cloud?.device===grant.id) rows.set(path,cloud.uncertain?{uncertain:cloud.revision}:
+            {saved:{revision:cloud.revision,format:cloud.format}})
+          if(rows.size===12) break
+        }
+        const files=await this.describeFiles(scope,rows)
+        if ((await this.vault.read())?.id!==grant.id) return {login:'无法确认',files:[]}
+        return {login:grant.region==='cn'?'已登录中国大陆站':'已登录全球站',files}
+      } catch {return {login:'无法确认',files:[]}}
+    }
     const login=this.loginState(scope)
     const entry=this.sessions.get(scopeKey(scope))
     if (!entry) return {login,files:[]}
     const slot=this.slots.get(entry.tab), auth=slot?.auth
-    const files=await Promise.all(Array.from(entry.files,async ([path,row])=>{
+    const files=await this.describeFiles(scope,entry.files)
+    if (entry!==this.sessions.get(scopeKey(scope)) || auth!==this.slots.get(entry.tab)?.auth)
+      return {login:'无法确认',files:[]}
+    return {login,files}
+  }
+  private describeFiles(scope:Scope,rows:Map<string,FileState>) {
+    return Promise.all(Array.from(rows,async ([path,row])=>{
       const label=path.replace(/\.openlark\.json$/i,'')
       const r=await this.office.run(scope,{action:'read',path},'inspect')
       if(!r.ok) return {file:label,state:'无法核对本地版本'}
@@ -120,11 +150,40 @@ export class Cloud {
         ...(pending?{preview:'另有未确认的本地修改，未上传'}:{}),
         ...(source?.stale?{source:'关联表已更新，方案尚未同步'}:{})}
     }))
-    if (entry!==this.sessions.get(scopeKey(scope)) || auth!==this.slots.get(entry.tab)?.auth)
-      return {login:'无法确认',files:[]}
-    return {login,files}
   }
-  constructor(private office: Office, private transport: typeof fetch = globalThis.fetch, private deviceName = 'DSH OpenLark') {}
+  constructor(private office: Office, private transport: typeof fetch = globalThis.fetch,
+    private deviceName = 'DSH OpenLark', private vault:Vault|undefined=deviceVault()) {}
+
+  // A grant is local to this OS user. Each UI gets a fresh, non-portable
+  // account key. Do not resume a transfer when the remembered login changes.
+  private async restore(scope:Scope,tab:string) {
+    const slot=this.slots.get(tab)
+    if (!this.vault || slot?.busy || slot?.pair || (slot?.auth && !slot.auth.device)) return
+    const grant=await this.vault.read()
+    if (slot?.busy || this.slots.get(tab)!==slot) return
+    if (slot?.auth && slot.auth.device!==grant?.id) {
+      slot.auth=undefined
+      this.clearTab(tab)
+    }
+    if (!grant) return
+    if (!slot && this.slots.size>=32) throw new Notice('登录窗口过多，请稍后再试')
+    const target=slot??{touched:Date.now()}
+    if (!target.auth) {
+      target.auth={bearer:grant.bearer,account:grant.account,device:grant.id,
+        public:{region:grant.region,name:grant.name,key:randomUUID(),remembered:true}}
+      this.slots.set(tab,target)
+    }
+    const entry=this.sessions.get(scopeKey(scope))
+    if (entry?.tab!==tab) return
+    for (const row of (await activity(scope.policy)).reverse()) {
+      const c=row.cloud
+      if (c?.device!==grant.id || target.auth?.device!==grant.id) continue
+      const item=this.plan(scope,row.path)
+      if (!item || item.sending) continue
+      if(c.uncertain) item.uncertain=c.revision
+      else {item.saved={revision:c.revision,format:c.format};item.uncertain=undefined}
+    }
+  }
   private async send(url:string, init:RequestInit = {}) {
     const res = await this.transport(url, {...init, credentials:'omit', redirect:'error', signal:AbortSignal.timeout(25_000)})
     if (res.ok) return res
@@ -146,7 +205,7 @@ export class Cloud {
   private drop(slot:Slot) {
     const auth = slot.auth
     slot.pair = slot.auth = undefined
-    if (auth) void this.revoke(auth).catch(() => {})
+    if (auth && !auth.device) void this.revoke(auth).catch(() => {})
   }
   sweep(all = false) {
     for (const [key,slot] of this.slots) {
@@ -160,6 +219,12 @@ export class Cloud {
   async run(scope:Scope, req:CloudAction):Promise<CloudReply> {
     this.sweep()
     if (typeof req.tab !== 'string' || !/^[a-f0-9]{48}$/.test(req.tab)) return {ok:false,error:'请重新打开侧栏'}
+    if (this.vault && !['cancel','poll'].includes(req.op)) {
+      try {await this.restore(scope,req.tab)}
+      catch {
+        if(this.slots.get(req.tab)?.auth?.device) return {ok:false,error:'钥匙串暂不可用，请解锁后重试'}
+      }
+    }
     let slot = this.slots.get(req.tab)
     if (req.op!=='status') {
       const view=this.bind(scope,req.tab)
@@ -183,7 +248,10 @@ export class Cloud {
       return {ok:true,...await this.dispatch(scope,req,slot)}
     } catch (e) {
       const reset = e instanceof Expired
-      if (reset) {this.drop(slot);this.clearTab(req.tab)}
+      if (reset) {
+        if (slot.auth?.device) await this.vault?.clear(slot.auth.device).catch(()=>{})
+        this.drop(slot);this.clearTab(req.tab)
+      }
       const error = e instanceof Notice ? e.message : req.op==='save'
         ? '未能确认保存结果，请先刷新云端列表，避免重复保存。' : '暂时无法连接 OpenLark，请检查网络或重新登录'
       return {ok:false,error,...(reset?{reset:true}:{})}
@@ -235,6 +303,16 @@ export class Cloud {
         auth.account=hash('openlark-web/v1/'+profile.id.toLowerCase()).digest('hex')
         auth.public.name=String(profile.display_name||profile.username||'OpenLark').slice(0,70)
         check(this.slots.get(r.tab)===s,'登录已取消')
+        if (this.vault) {
+          const id=randomUUID()
+          try {
+            await this.vault.add({id,bearer,region:p.region,account:auth.account,name:auth.public.name})
+            auth.device=id
+            auth.public.remembered=true
+          } catch (e) {
+            if (e instanceof Error && e.message==='occupied') throw new Notice('本机已有登录，请刷新并核对账号')
+          }
+        }
         s.auth=auth
         return {account:auth.public}
       } catch (e) { void this.revoke(auth).catch(()=>{});throw e }
@@ -242,6 +320,10 @@ export class Cloud {
     const auth=s.auth
     check(auth && 'key' in r && auth.public.key===r.key,'账号已切换，请重新打开云空间')
     if (r.op==='logout') {
+      if(auth.device) {
+        try {await this.vault!.clear(auth.device)}
+        catch {throw new Notice('无法清除钥匙串，请解锁后重试退出')}
+      }
       s.auth=undefined
       this.clearTab(r.tab)
       try { await this.revoke(auth) } catch (err) {
@@ -281,15 +363,36 @@ export class Cloud {
       check(this.sessions.get(scopeKey(scope))?.tab===r.tab,'当前会话的登录窗口已变动，请重新确认')
       const row=this.plan(scope,r.path)!
       row.sending=revision
+      const device=auth.device
+      const log=async (uncertain:boolean)=>{
+        if (!device) return
+        await exclusive(scope.policy,async()=>{
+          if (uncertain) {
+            const now=await this.office.run(scope,{action:'read',path:r.path},'inspect')
+            check(now.ok && now.state.revision===revision && !now.state.pending && !now.state.source?.stale,'原稿已变化，请重新确认')
+            check((await this.vault?.read())?.id===device,'本机登录已变化，请重新确认')
+          }
+          const previous=(await activity(scope.policy)).find(x=>x.path===r.path)?.cloud
+          if (uncertain && previous?.device===device && previous.revision===revision && previous.uncertain)
+            throw new Notice('上次保存结果未确认，请先核对云端')
+          await remember(scope.policy,result.state,{cloud:{device,revision,format:ext,uncertain}})
+        })
+      }
+      let submitted=false
       try {
+        // Mark unknown before the request so a lost response or restart cannot cause an automatic retry.
+        await log(true)
+        scope.signal?.throwIfAborted()
+        submitted=true
         const resultFile=await this.json(root+'files',{method:'POST',body:Buffer.from(data),headers:{...headers,
           'content-type':'application/octet-stream','X-OpenLark-Name':encodeURIComponent(name)}})
         check(validFile(resultFile) && resultFile.size===data.length && resultFile.name===name,'未能确认保存结果，请查看云端列表')
         row.saved={revision,format:ext}
         row.uncertain=undefined
+        await log(false).catch(()=>{})
         return {saved:{id:resultFile.id,name,size:data.length}}
       } catch (err) {
-        row.uncertain=revision
+        if(submitted) row.uncertain=revision
         throw err
       } finally {row.sending=undefined}
     }

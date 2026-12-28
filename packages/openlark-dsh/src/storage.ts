@@ -92,6 +92,20 @@ export class Workspace {
     }
     return target
   }
+  // DSH Desktop may provide an @file workspace reference instead of an upload.
+  // Use the host filesystem with the same single filename boundary as drafts.
+  async officeInput(name: string) {
+    const ext=typeof name==='string' && /\.(xlsx|docx)$/i.exec(name)?.[0]
+    if (!ext) throw new Error('请选择工作区内的 .xlsx 或 .docx 文件')
+    const target=await this.target(filename(name,ext))
+    const info=await this.fs.stat(target,this.signal)
+    const limit=2*1024*1024
+    if (!info || info.type!=='file' || !info.size || info.size>limit)
+      throw new Error('工作区根目录中没有该文件，或文件为空、超过 2 MiB')
+    const bytes=await this.fs.readBytes(target,this.signal,limit)
+    if(bytes.length!==info.size || bytes.length>limit) throw new Error('文件有变化，请重新读取')
+    return bytes
+  }
   async exists(name: string) {
     const info = await this.fs.lstat(filename(name), { cwd: this.policy.workspaceRoot }, this.signal)
     return info?.type === 'file'

@@ -22,6 +22,9 @@ test('selection uses file ids, runs sequentially, only failed downloads remain f
   assert.deepEqual(result.opened,['one.openlark.json','three.openlark.json'])
   assert.deepEqual([...result.remaining],['two'])
   assert.match(result.error,/文件已移走/)
+  assert.equal(result.outcomes.size,3)
+  assert.equal(result.outcomes.get('two').error,'文件已移走')
+  assert.equal(result.outcomes.get('one').output,'one.openlark.json')
 })
 test('device expiry and transport errors stop the queue without replaying completed files',async()=>{
   for(const reset of [true,false]){
@@ -32,6 +35,8 @@ test('device expiry and transport errors stop the queue without replaying comple
       return {ok:false,error:'请重新登录',reset}
     },()=>{})
     assert.equal(result.reset,reset)
+    assert.equal(!!result.outcomes.get('two').uncertain,!reset)
+    assert.equal(result.outcomes.get('three').error,'尚未尝试')
     assert.deepEqual(result.opened,['one'])
     assert.deepEqual([...result.remaining],['two','three'])
   }

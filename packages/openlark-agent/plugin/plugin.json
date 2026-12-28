@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "openlark",
-  "version": "0.1.0-rc.3",
+  "version": "0.1.0-rc.5",
   "description": "Review Excel and Word together. Keep local drafts, verify formulas, and open private OpenLark copies across agents.",
   "author": {
     "name": "ZSeven-W",
@@ -29,7 +29,7 @@
       "interface": {
         "displayName": "OpenLark",
         "shortDescription": "Work on local Excel and Word drafts across agents",
-        "longDescription": "Review formulas, propose changes, and carry drafts across Codex and Antigravity. Files stay in ~/OpenLark. Use the local confirmation panel for edits and private OpenLark cloud copies. Requires Node.js 22.12+ and a local Mac.",
+        "longDescription": "Review formulas, propose changes, and carry drafts across Codex and Antigravity. Files stay in ~/OpenLark. Use conversation cards in supported hosts or the local panel for edits and private OpenLark cloud copies. Requires Node.js 22.12+ and a local Mac.",
         "developerName": "ZSeven-W",
         "category": "Productivity",
         "capabilities": [

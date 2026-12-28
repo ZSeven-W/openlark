@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CloudAccount, CloudCommand, CloudFile, CloudReply, Region } from '../types.ts'
 
+import { resultCard, type Outcome } from '../cards.ts'
 import { openSelected } from './cloud-open.ts'
 
 type Props = {
@@ -77,6 +78,8 @@ export function CloudBox({session,open,draft,disabled,home,loginOnly}:Props) {
   const [files,setFiles]=useState<CloudFile[]>()
   const [filter,setFilter]=useState('')
   const [selected,select]=useState(new Set<string>())
+  const [history,record]=useState(new Map<string,Outcome>())
+  const summary=resultCard('打开本地副本',[...history.values()])
   const [progress,setProgress]=useState('')
   const [url,setUrl]=useState('')
   const [busy,working]=useState(false)
@@ -93,7 +96,7 @@ export function CloudBox({session,open,draft,disabled,home,loginOnly}:Props) {
   function reset(a?:CloudAccount) {
     window.clearTimeout(timer.current)
     setUrl('');setFiles(undefined);setUsage(undefined);setAccount(a);setFilter('')
-    select(new Set());setProgress('')
+    select(new Set());setProgress('');record(new Map())
   }
   async function call(cmd:CloudCommand) {
     const res=await request(session,cmd)
@@ -172,26 +175,41 @@ export function CloudBox({session,open,draft,disabled,home,loginOnly}:Props) {
       return next
     })
   }
-  function openFiles(items:CloudFile[]) {
-    if (!account || busy || !items.length) return
+  function openFiles(items:CloudFile[],retry=false) {
+    if (!account || busy || !items.length || items.length>10) return
     void perform(async()=>{
       const result=await openSelected(items,id=>request(session,{op:'open',key:account.key,id}),
         n=>setProgress('正在打开 · '+n+'/'+items.length))
       setProgress('')
+      const batch=retry?new Map([...history,...result.outcomes]):result.outcomes
+      record(batch)
       if(result.reset) changes.dispatchEvent(new Event('account'))
       else if(result.remaining.size) {
-        select(result.remaining)
+        select(new Set([...result.remaining].filter(id=>!result.outcomes.get(id)?.uncertain)))
         setFilter('')
         fail('已打开 '+result.opened.length+'/'+items.length+'。'+result.error)
       } else {
         close()
-        say(result.opened.length===1?'已打开本地副本 · '+result.opened[0]:'已打开 '+result.opened.length+' 份本地副本')
+        say('')
       }
       for(const path of result.opened) await open(path)
     })
   }
   const matches=files?.filter(f=>f.name.toLowerCase().includes(filter.trim().toLowerCase()))
   return <div className="ol-cloud">
+    {!!history.size && <section className="ol-card" data-kind={summary.kind} role="status">
+      <div className="ol-row"><b className="ol-grow">{summary.title}</b>
+        <button disabled={busy} onClick={()=>record(new Map())}>收起</button></div>
+      {summary.rows.map((row,i)=><div key={i} className="ol-row">
+        <span className="ol-grow ol-truncate" title={row.name}>{row.name}</span>
+        {row.output?<button disabled={busy} onClick={()=>open(row.output!)}>查看副本</button>:
+          <span className="ol-error">{row.error}</span>}
+      </div>)}
+      {!!summary.retry.length && account && files && <button disabled={busy} className="ol-primary" onClick={()=>{
+        const ids=[...history.keys()]
+        openFiles(summary.retry.map(i=>files.find(f=>f.id===ids[i])!).filter(Boolean),true)
+      }}>仅重试失败项 · {summary.retry.length}</button>}
+    </section>}
     {!expanded && <div className="ol-bar">
       {home && <button type="button" onClick={()=>show(true)} disabled={disabled}>{accountLabel}</button>}
       <button type="button" onClick={()=>show(false)} disabled={disabled}>{draft && message.startsWith('已保存到云端')?'再存一份':label}</button>
@@ -201,19 +219,20 @@ export function CloudBox({session,open,draft,disabled,home,loginOnly}:Props) {
       <div className="ol-row"><b className="ol-grow">{account ? account.name+' · '+(account.region==='cn'?'中国大陆':'全球') : '登录 OpenLark'}</b>
         {account && <button disabled={busy} onClick={()=>perform(async()=>{
           await call({op:'logout',key:account.key});changes.dispatchEvent(new Event('account'));say('已退出')
-        })}>退出登录</button>}
+        })}>{account.remembered?'本机三端退出':'退出登录'}</button>}
         <button disabled={busy} onClick={close}>{url?'取消登录':'关闭'}</button>
       </div>
       {!account && !url && <>
         <div className="ol-row"><select aria-label="服务区域" disabled={busy} value={region} onChange={e=>setRegion(e.target.value as Region)}>
           <option value="cn">中国大陆</option><option value="tech">全球其他地区</option>
         </select><button className="ol-primary ol-grow" disabled={busy} onClick={()=>perform(begin)}>使用 ZSeven 账号登录</button></div>
-        <span className="ol-muted">仅在当前浏览器标签页连接。重启 DSH 后需重新登录。</span>
+        <span className="ol-muted">优先用本机钥匙串记住登录，三端共用。</span>
       </>}
       {url && <><a className="ol-auth-link" href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">打开官方页面确认登录 ↗</a>
         <span role="status" className="ol-muted">请在 5 分钟内确认 DSH OpenLark 设备，完成后自动连接。若官方页面报错，可取消登录后重试。</span></>}
       {account && <div className="ol-row"><span className="ol-muted ol-grow">{usage ? '已用 '+size(usage.used)+' / '+size(usage.limit) : '私有云附件'}</span>
         <button disabled={busy} onClick={()=>show()}>刷新云空间</button></div>}
+      {account && <small className="ol-muted">{account.remembered?'已记住登录 · 本机三端共用':'仅本次会话可用'}</small>}
       {account && authOnly && <button onClick={()=>show(false)} disabled={busy}>从云端打开</button>}
       {account && draft && <>
         <div className="ol-row"><b className="ol-grow">{name}</b><select aria-label="云端保存格式" value={native?'draft':'office'} disabled={busy} onChange={e=>choose(e.target.value==='draft')}>
@@ -248,7 +267,7 @@ export function CloudBox({session,open,draft,disabled,home,loginOnly}:Props) {
         {selected.size>0 && <div className="ol-bar">
           <span className="ol-grow ol-muted">已选 {selected.size} 份{filter && matches?.filter(f=>selected.has(f.id)).length!==selected.size?'（含其他搜索结果）':''}</span>
           <button disabled={busy} className="ol-refresh" onClick={()=>select(new Set())}>清空选择</button>
-          <button className="ol-primary" disabled={busy||disabled} onClick={()=>openFiles(files.filter(f=>selected.has(f.id)))}>打开所选</button>
+          <button className="ol-primary" disabled={busy||disabled||selected.size>10} onClick={()=>openFiles(files.filter(f=>selected.has(f.id)))}>{selected.size>10?'每次最多 10 份':'打开所选'}</button>
         </div>}
       </>}
       {busy && <span role="status" className="ol-muted">{progress||'正在连接云空间…'}</span>}

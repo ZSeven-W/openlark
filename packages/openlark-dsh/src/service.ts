@@ -3,6 +3,7 @@ import { Workspace, filename, checkedSource, type Files, type Policy } from './s
 import type { Draft, Reply, Request, State, Proposal, Source, Recent, CheckResult, Constraint, Receipt } from './types.js'
 
 import { checkedBrief, quoteTable, quoteText, syncQuote, linkedTable } from './quote.js'
+import { activity, exclusive, remember } from './handoff.js'
 import { Recents } from './recents.js'
 
 // scripts/build.mjs emits the WASM-initializing runtime as dist/engine.js.
@@ -29,8 +30,16 @@ export class Office {
   async recent(scope: Scope): Promise<Recent[]> {
     const workspace = new Workspace(scope.fs, scope.policy, scope.signal)
     const list = this.recents.list(scope.policy, scope.session)
+    for (const {path,kind,at,sourcePath} of await activity(scope.policy)) {
+      const existing=list.find(r=>r.path===path)
+      if (!existing || existing.at<at) {
+        if (existing) list.splice(list.indexOf(existing),1)
+        list.push({path,kind,at,current:existing?.current??false,...(sourcePath?{sourcePath}:{})})
+      }
+    }
+    list.sort((a,b)=>b.at-a.at)
     const present = await Promise.all(list.map(row => workspace.exists(row.path).catch(() => false)))
-    return list.filter((_, i) => present[i])
+    return list.filter((_, i) => present[i]).slice(0,24)
   }
 
   // A reference always names a saved sheet, never a pending edit or a caller-supplied table.
@@ -51,6 +60,10 @@ export class Office {
   }
 
   private proposals = new Map<string, Pending>()
+  private decisions=new Map<string,{revision:string;decision:NonNullable<State['decision']>}>()
+  lastDecision(scope:Scope,path:string) {
+    return this.decisions.get(JSON.stringify([scope.policy.workspaceRoot,scope.session,path]))
+  }
   private locks = new Map<string, Promise<void>>()
 
   async run(scope: Scope, request: Request, access: 'user'|'model'|'inspect' = 'user'): Promise<Reply> {
@@ -68,16 +81,36 @@ export class Office {
       try {
         if (last) await last
         scope.signal?.throwIfAborted()
-        let receipt: Receipt | undefined
-        const state = await this.dispatch(workspace, JSON.stringify([key, scope.session]), request, value => { receipt = value }, access==='model')
-        if (request.action === 'read') {
-          const last = this.recents.receipt(scope.policy, path)
-          if (last) state.lastExport = {
-            name: last.name, matchesDraft: last.revision === state.revision, file: await workspace.exportStatus(last),
+        const action=request.action
+        const execute=async ():Promise<Reply>=>{
+          const decisionKey=JSON.stringify([scope.policy.workspaceRoot,scope.session,path])
+          let receipt: Receipt | undefined
+          const state = await this.dispatch(workspace, JSON.stringify([key, scope.session]), request, value => { receipt = value }, access==='model')
+          if (request.action === 'read') {
+            const row=(await activity(scope.policy)).find(r=>r.path===path)
+            const current=this.decisions.get(decisionKey)
+            const decision=row?.revision===state.revision ? row.decision :
+              current?.revision===state.revision ? current.decision : undefined
+            if (decision && !state.pending) state.decision=decision
+            const last = row?.exported ?? this.recents.receipt(scope.policy, path)
+            if (last) state.lastExport = {
+              name: last.name, matchesDraft: last.revision === state.revision, file: await workspace.exportStatus(last),
+            }
           }
+          if (action!=='read' && action!=='propose') {
+            const decision=action==='apply'?'applied':action==='discard'?'discarded':action==='undo'?'undone':undefined
+            if (decision) {
+              state.decision=decision
+              this.decisions.delete(decisionKey)
+              this.decisions.set(decisionKey,{revision:state.revision,decision})
+              if (this.decisions.size>64) this.decisions.delete(this.decisions.keys().next().value!)
+            }
+            await remember(scope.policy,state,{...(decision?{decision}:{}),...(receipt?{exported:receipt}:{})}).catch(()=>{})
+          }
+          if (access!=='inspect' || request.action !== 'read') await this.recents.touch(scope.policy, scope.session, state, receipt)
+          return { ok: true, state }
         }
-        if (access!=='inspect' || request.action !== 'read') await this.recents.touch(scope.policy, scope.session, state, receipt)
-        return { ok: true, state }
+        return await (action==='read'||action==='propose'?execute():exclusive(scope.policy,execute))
       } finally {
         release()
         if (this.locks.get(key) === gate) this.locks.delete(key)

@@ -33,3 +33,5 @@ await writeFile(
     '',
   ].join('\n'),
 )
+import { buildVault } from './build-vault.mjs'
+await buildVault('dist')

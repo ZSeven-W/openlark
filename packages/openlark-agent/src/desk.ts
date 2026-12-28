@@ -4,6 +4,7 @@ import { Cloud } from '../../openlark-dsh/src/cloud.js'
 import type { CloudCommand, Request, State } from '../../openlark-dsh/src/types.js'
 import { filename } from '../../openlark-dsh/src/storage.js'
 import { local } from './local.js'
+import { inlineCards } from './inline.js'
 import type { Call } from './tools.js'
 
 type Panel = {
@@ -40,9 +41,17 @@ export async function desk(show: (p: Panel) => Promise<string>) {
   const cloud = new Cloud(office, globalThis.fetch, 'OpenLark Agent')
   const tab = randomBytes(24).toString('hex')
   let opened: string[] = []
+  let accountKey:string|undefined
   async function remote(cmd: CloudCommand) {
     const res = await cloud.run(scope, { ...cmd, tab, action: 'cloud' })
-    if (!res.ok) throw Error(res.error)
+    if (!res.ok) {
+      if (res.reset) opened=[]
+      throw Error(res.error)
+    }
+    if (cmd.op==='status' || (cmd.op==='poll' && res.account)) {
+      if (accountKey!==res.account?.key) opened=[]
+      accountKey=res.account?.key
+    }
     return res
   }
   await remote({ op: 'observe' })
@@ -52,11 +61,20 @@ export async function desk(show: (p: Panel) => Promise<string>) {
     return res.state
   }
   const read = (path: string) => run({ action: 'read', path: filename(path) })
-  async function call({ name, arguments: a }: Call) {
+  const cards = inlineCards(run,remote,paths=>{opened=paths},async s=>{
+    const record=cloud.plan(scope,s.path)
+    return record?.uncertain===s.revision?'uncertain':record?.saved?.revision===s.revision?'saved':undefined
+  })
+  async function call({ name, arguments: a, inline }: Call) {
+    function file(action:'import'|'create'|'export'|'report',s:State) {
+      return {...publicState(s),...(inline?{card:cards.issue(s.pending?'propose':action,[s])}:{})}
+    }
     if (name === 'openlark_cloud') {
       const intent = a.action
-      const summary = { ...(await cloud.summary(scope)), opened }
-      if (intent === 'status') return summary
+      const status=await remote({op:'status'})
+      const summary = { ...(await cloud.summary(scope)), opened,
+        ...(status.account?{remembered:!!status.account.remembered}:{}) }
+      if (intent === 'status') return {...summary,...(inline?{card:cards.issue('status',[])}:{})}
       check(['login', 'logout', 'open', 'save'].includes(intent), '未知的云端操作')
       const items: State[] = []
       if (intent === 'save') {
@@ -67,10 +85,14 @@ export async function desk(show: (p: Panel) => Promise<string>) {
           items.push(state)
         }
       }
+      if (inline) return {...summary,requested:intent,reviewMode:'inline',filesToSave:items.map(s=>s.path),card:cards.issue(intent,items)}
       const panel = await show({ intent, items })
       return { ...summary, panel, requested: intent, filesToSave: items.map((s) => s.path) }
     }
-    if (name === 'openlark_files' && a.action === 'list') return { folder: '~/OpenLark', files: await list() }
+    if (name === 'openlark_files' && a.action === 'list') {
+      const recent=await office.recent(scope)
+      return {folder:'~/OpenLark',files:await list(),recent:recent.slice(0,8).map(r=>r.path)}
+    }
     if (name === 'openlark_files' && a.action === 'import') {
       const name = a.name ?? a.path
       check(
@@ -80,7 +102,7 @@ export async function desk(show: (p: Panel) => Promise<string>) {
       const path = filename(
         !a.path || a.path === name ? name.replace(/\.(docx|xlsx)$/i, '.openlark.json') : a.path,
       )
-      return publicState(await run({ action: 'import', path, name, data: await input(name) }))
+      return file('import',await run({ action: 'import', path, name, data: await input(name) }))
     }
     const path = filename(a.path)
     const revision = a.revision
@@ -89,14 +111,15 @@ export async function desk(show: (p: Panel) => Promise<string>) {
         ? { path: filename(a.source_path), revision: a.source_revision }
         : undefined
     if (name === 'openlark_files') {
+      if (inline && a.action === 'show') return file('report',await read(path))
       if (a.action === 'read') return publicState(await read(path))
       if (a.action === 'export') {
         check(!(await read(path)).pending, '请先处理待确认的修改')
-        return publicState(await run({ action: 'export', path, revision, format: a.format, output: a.name }))
+        return file('export',await run({ action: 'export', path, revision, format: a.format, output: a.name }))
       }
     } else if (name === 'openlark_create') {
       check((typeof a.markdown === 'string') !== (typeof a.rows_json === 'string'), '请选择表格或文档')
-      return publicState(
+      return file('create',
         await run({
           action: 'create',
           path,
@@ -119,8 +142,10 @@ export async function desk(show: (p: Panel) => Promise<string>) {
               constraints: a.checks_json === undefined ? undefined : array(a.checks_json),
               source,
               unlessPending: true,
+              budget:typeof a.budget_limit==='number' && typeof a.budget_cell==='string'?{a1:a.budget_cell,limit:a.budget_limit}:undefined,
             })
       check(s.pending && s.revision === revision, '没有此版本的待确认修改，请重新读取')
+      if(inline) return {...publicState(s),reviewMode:'inline',card:cards.issue('propose',[s])}
       return {
         ...publicState(s),
         panel: await show({ intent: 'preview', items: [s], interactive: a.review === 'panel' }),
@@ -197,6 +222,6 @@ export async function desk(show: (p: Panel) => Promise<string>) {
     }
     throw Error('请从对话重新打开该操作')
   }
-  return { call, review, native, close: () => cloud.sweep(true) }
+  return { call, review, native, interact:cards.interact, close: () => cloud.sweep(true) }
 }
 export type { Panel }

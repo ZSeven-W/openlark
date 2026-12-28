@@ -42,7 +42,7 @@ const app = await desk(async (panel) => {
       '"><title>OpenLark</title>',
   )
   if (panel.intent === 'preview' && !panel.interactive) return file
-  if (process.env.OPENLARK_NO_BROWSER !== '1') {
+  if (panel.interactive && process.env.OPENLARK_NO_BROWSER !== '1') {
     try {
       await promisify(execFile)(process.platform === 'darwin' ? '/usr/bin/open' : 'xdg-open', [url], {
         timeout: 5000,
@@ -98,6 +98,7 @@ const server = createServer(async (req, res) => {
     const request = JSON.parse(body)
     let result
     if (panel) result = await app.review(panel, request)
+    else if (request.card) result = await app.interact(request.card)
     else if (request.native) {
       const { path, revision, id } = request.native
       result = await app.native(path, revision, id)

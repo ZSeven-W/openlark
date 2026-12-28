@@ -21,6 +21,7 @@ export type State = {
   path: string
   revision: string
   canUndo: boolean
+  decision?: 'applied'|'discarded'|'undone'
   view: View
   pending?: Proposal
   exported?: string
@@ -39,7 +40,7 @@ export type Request =
 export type Reply = { ok: true; state: State } | { ok: false; error: string }
 
 export type Region = 'cn' | 'tech'
-export type CloudAccount = {region: Region; name: string; key: string}
+export type CloudAccount = {region: Region; name: string; key: string; remembered?:boolean}
 export type CloudFile = {id:string;name:string;size:number}
 export type CloudCommand =
   | {op:'status'|'observe'|'cancel'|'poll'}

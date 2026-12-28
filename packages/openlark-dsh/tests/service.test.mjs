@@ -610,3 +610,21 @@ test('status does not trust a different tab or assume an interrupted save succee
   await cmd({op:'observe',tab:'b'.repeat(48)})
   assert.deepEqual(await query(),{intent:'status',login:'未登录',files:[]})
 })
+
+test('desktop workspace import is explicit, leaves the original alone and rejects links or directories',async t=>{
+  const {scope,root,run}=await setup(t)
+  const tools=new Map()
+  apply({fs:scope.fs,sandboxPolicy:{resolve:()=>scope.policy},tools:{register:d=>tools.set(d.name,d)},inject(){}})
+  const exec={agent:{session:{id:scope.session}}}
+  const original=await run(create)
+  const name='原文.docx'
+  await run({action:'export',path,format:'docx',revision:original.revision,output:name})
+  const bytes=await readFile(join(root,name))
+  const imp=args=>tools.get('openlark_import').execute(args,exec)
+  await assert.rejects(imp({name}),/上传/)
+  assert.equal((await imp({name,workspace:true})).view.markdown.trim(),'原稿')
+  assert.deepEqual(await readFile(join(root,name)),bytes)
+  await symlink(join(root,name),join(root,'链接.docx'))
+  for(const bad of ['../原文.docx','链接.docx','file.pdf','/tmp/原文.docx','缺失.xlsx'])
+    await assert.rejects(imp({name:bad,workspace:true}))
+})

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { linkedPrice, type Card } from '../cards.ts'
+import { budgetText, cardKind, linkedPrice, type Card } from '../cards.ts'
 import type { Reply, Request, State, Recent } from '../types.ts'
 import { Mark, Review, refreshBus, shortName } from './panel.tsx'
 import { CloudBox, changes, stored } from './cloud.tsx'
@@ -38,7 +38,7 @@ function Snapshot({item,expanded}:{item:Card;expanded:boolean}) {
         <span title={target}>{label}</span><div><span>{item.kind==='doc'?prose(before):display(before)}</span> → <b>{item.kind==='doc'?prose(after):display(after)}</b></div>
       </div>)}</div>}
     {budget && <div className={budget.actual>budget.limit?'ol-error':undefined}>
-      预算 {amount(budget.limit)} · {budget.actual>budget.limit?'超出 ':'余 '}{amount(Math.abs(budget.actual-budget.limit))}</div>}
+      {budgetText(budget)}</div>}
     {item.note && <div className="ol-error">{item.note}</div>}
   </>
 }
@@ -186,7 +186,7 @@ function FileResult(props:FileProps) {
   const overBudget=!!item.budget && item.budget.actual>item.budget.limit
   const savedExport=file?.exported||file?.lastExport?.name
   const okExport=savedExport && (file?.exported || (file?.lastExport?.matchesDraft && file.lastExport.file==='unchanged'))
-  return <section ref={ref} className="ol-result" aria-label={shortName(path)+' · '+title}>
+  return <section ref={ref} data-kind={cardKind(item.action)} className="ol-result" aria-label={shortName(path)+' · '+title}>
     <Header item={item} status={title} warn={!!pending?.blocked||!!stale||!!error||overBudget}/>
     <Snapshot item={item} expanded={!!pending&&expanded}/>
     {file && pending && <>
@@ -249,7 +249,7 @@ export function Results(props:Props) {
       <span className="ol-muted">已保存 {saves.filter(c=>stored(sessionId,c.revision)).length}/{saves.length}</span></div>}
     {cards.map(item=>item.path?
       <FileResult key={JSON.stringify([sessionId,turn.turn,item.path,item.stamp,item.revision])} item={item} {...props}/>:
-      <section className="ol-result" key={item.action}><b>OpenLark 云空间</b>
+      <section className="ol-result" data-kind="cloud" key={item.action}><b>OpenLark 云空间</b>
         <CloudBox session={sessionId} loginOnly={item.action==='login'} open={p=>{refreshBus.dispatchEvent(new Event('openlark:recent'));open(sessionId,p)}}/>
       </section>)}
   </div>

@@ -63,6 +63,7 @@ function RecentFiles({session, open, loadRecent, busy}: Pick<Props, 'session' | 
       <b className="ol-grow">最近文件</b>
       <button className="ol-refresh" onClick={reload} disabled={loading}>刷新</button>
     </div>
+    <small className="ol-muted">跨端续做时，在 DSH 打开 ~/OpenLark 工作区，再刷新最近文件。</small>
     {error && <div role="alert" className="ol-error">{error}</div>}
     {!items.length && !error && <div className="ol-muted">{loading ? '正在读取…' : '打开过的表格和文档会显示在这里。'}</div>}
     {[true, false].map(current => {
