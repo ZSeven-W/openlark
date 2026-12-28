@@ -171,25 +171,17 @@ impl OfflineDraftEntry {
 /// Local persistent Offline Draft Store.
 /// On native targets (`not(wasm32)`), persists drafts as JSON to disk; on `wasm32` falls back to memory.
 #[derive(Debug, Clone)]
+#[cfg_attr(target_arch = "wasm32", derive(Default))]
 pub struct OfflineDraftStore {
     #[cfg(not(target_arch = "wasm32"))]
     storage_dir: PathBuf,
     drafts: HashMap<u64, OfflineDraftEntry>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for OfflineDraftStore {
     fn default() -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let dir = std::env::temp_dir().join("openlark-offline-drafts");
-            Self::with_dir(dir)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            Self {
-                drafts: HashMap::new(),
-            }
-        }
+        Self::with_dir(std::env::temp_dir().join("openlark-offline-drafts"))
     }
 }
 
@@ -669,7 +661,12 @@ impl OpenLarkAppView {
     pub fn countdown_adjust_days(&mut self, block_id: u64, delta: i32, cx: &mut Context<Self>) {
         if let Some(b) = self.doc_blocks.iter_mut().find(|b| b.id == block_id) {
             let mut cd = CountdownData::parse(&b.text);
-            cd.days_remaining = (cd.days_remaining + delta).max(0);
+            let next = cd.days_remaining.saturating_add(delta).max(0);
+            let shift = i64::from(next) - i64::from(cd.days_remaining);
+            if let Ok(date) = openlark_core::automation::date_add(&cd.target_date, shift) {
+                cd.target_date = date;
+                cd.days_remaining = next;
+            }
             b.text = cd.serialize();
             b.caret = b.text.len();
             self.sync_doc_blocks_to_snapshot(cx);

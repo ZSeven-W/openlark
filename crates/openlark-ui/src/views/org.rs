@@ -8,24 +8,18 @@
 //! - OpenAPI Explorer (REST/SCIM/AI/MCP routes + method badges + sample payloads + Try It)
 //! - IAM & Directory Sync (OIDC/SAML, SCIM 2.0 token rotation, LDAP/WeCom/DingTalk sync)
 
-use std::cell::RefCell;
+mod directory;
+mod member;
 
 use jian_kit::prelude::*;
 use jian_ui::prelude::*;
 
-use openlark_core::model::{Collaborator, OrgMember};
+use openlark_core::model::OrgMember;
 use openlark_core::responsive::{LayoutMode, LayoutProfile};
 
 use crate::app_view::OpenLarkAppView;
 use crate::i18n::{t, Locale};
 use crate::theme::OpenLarkTheme;
-
-const ORG_DEPARTMENTS: [&str; 4] = [
-    "核心协同套件",
-    "Rust 后端与同步",
-    "多端客户端体验",
-    "产品设计与增长",
-];
 
 /// Top-level tabs in the Enterprise Governance Admin Console.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -391,6 +385,7 @@ pub struct IamSyncState {
 #[derive(Debug, Clone)]
 pub struct AdminConsoleState {
     pub active_tab: AdminTab,
+    directory: DirectoryState,
     // Audit logs
     pub audit_logs: Vec<AuditLogEntry>,
     pub audit_search: String,
@@ -425,6 +420,7 @@ impl Default for AdminConsoleState {
     fn default() -> Self {
         Self {
             active_tab: AdminTab::Directory,
+            directory: DirectoryState::default(),
             audit_logs: vec![
                 AuditLogEntry {
                     id: 1001,
@@ -1031,95 +1027,13 @@ impl AdminConsoleState {
     }
 }
 
-#[derive(Default)]
-struct OrgUiState {
+#[derive(Debug, Clone, Default)]
+struct DirectoryState {
     selected_dept: Option<String>,
+    menu_open: bool,
     invite_open: bool,
-    invite_role_idx: usize, // 0 = Member, 1 = Admin
-    invite_dept_idx: usize,
-}
-
-thread_local! {
-    static ORG_UI: RefCell<OrgUiState> = RefCell::new(OrgUiState::default());
-}
-
-fn submit_org_invite(
-    view: &mut OpenLarkAppView,
-    raw_email: &str,
-    cx: &mut Context<OpenLarkAppView>,
-) {
-    let trimmed = raw_email.trim();
-    if trimmed.is_empty() {
-        return;
-    }
-    let email = if trimmed.contains('@') {
-        trimmed.to_string()
-    } else {
-        format!("{trimmed}@openlark.dev")
-    };
-    let (role_idx, dept_idx) = ORG_UI.with(|st| {
-        let s = st.borrow();
-        (s.invite_role_idx, s.invite_dept_idx)
-    });
-    let role = if role_idx == 1 { "Admin" } else { "Member" };
-    let dept = ORG_DEPARTMENTS
-        .get(dept_idx)
-        .copied()
-        .unwrap_or("核心协同套件");
-    let display_name = email.split('@').next().unwrap_or("新成员").to_string();
-
-    if !view
-        .snapshot
-        .org_members
-        .iter()
-        .any(|m| m.email.eq_ignore_ascii_case(&email))
-    {
-        let next_id = view
-            .snapshot
-            .org_members
-            .iter()
-            .map(|m| m.id)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        view.snapshot.org_members.push(OrgMember {
-            id: next_id,
-            name: display_name.clone(),
-            email: email.clone(),
-            department: dept.to_string(),
-            title: if role_idx == 1 {
-                "空间管理员".to_string()
-            } else {
-                "研发成员".to_string()
-            },
-            role: role.to_string(),
-            mfa_enabled: false,
-        });
-    }
-    if !view
-        .snapshot
-        .collaborators
-        .iter()
-        .any(|c| c.email.eq_ignore_ascii_case(&email))
-    {
-        let initials: String = display_name.chars().take(1).collect();
-        view.snapshot.collaborators.push(Collaborator {
-            name: display_name,
-            email,
-            initials: initials.to_ascii_uppercase(),
-            role: "可编辑".to_string(),
-            color_hex: "#FF8800".to_string(),
-        });
-    }
-
-    let inv_handle = view.invite_email_input.clone();
-    cx.update_entity(&inv_handle, |inp, icx| {
-        inp.set_value("");
-        icx.notify();
-    });
-    ORG_UI.with(|st| {
-        st.borrow_mut().invite_open = false;
-    });
+    invite_role_idx: usize,
+    invalid_email: bool,
 }
 
 pub fn render_org_view(
@@ -1137,71 +1051,16 @@ pub fn render_org_view(
     let (extra_pl, extra_pr) =
         super::top_band_extra_insets(window, profile.mode != LayoutMode::Expanded, 96.0);
     let e_scroll = entity.clone();
-    let e_open_invite = entity.clone();
-    let e_open_survey = entity.clone();
-    let inv_focus = view.invite_email_input.clone();
-
-    let total_members = view.snapshot.org_members.len();
-    let mfa_count = view
-        .snapshot
-        .org_members
-        .iter()
-        .filter(|m| m.mfa_enabled)
-        .count();
-
-    // Enterprise Admin Console tab navigation strip
-    let mut tab_strip = h_flex()
-        .id("admin-tab-strip")
-        .w_full()
-        .gap(6.0)
-        .flex_wrap()
-        .items_center()
-        .pb(6.0);
-    for (ti, tab) in AdminTab::ALL.iter().copied().enumerate() {
-        let active = admin.active_tab == tab;
-        let e_tab = entity.clone();
-        tab_strip = tab_strip.child(
-            h_flex()
-                .id(("admin-tab", ti))
-                .h(32.0)
-                .px(12.0)
-                .items_center()
-                .rounded(6.0)
-                .cursor_pointer()
-                .bg(if active {
-                    theme.active_bg
-                } else {
-                    theme.sidebar_bg
-                })
-                .border_1()
-                .border_color(if active {
-                    theme.kit.accent
-                } else {
-                    theme.kit.border
-                })
-                .when(!active, |d| d.hover(|s| s.bg(theme.hover_bg)))
-                .on_click(move |_, _, app| {
-                    e_tab.update(app, |this, tcx| {
-                        this.admin_extras.admin.active_tab = tab;
-                        this.main_scroll_y = 0.0;
-                        tcx.notify();
-                    });
-                })
-                .child(
-                    text(tab.label(locale))
-                        .size(12.5)
-                        .weight(if active { 600 } else { 500 })
-                        .color(if active {
-                            theme.kit.accent
-                        } else {
-                            theme.kit.text_primary
-                        }),
-                ),
-        );
-    }
-
-    let tab_body = match admin.active_tab {
-        AdminTab::Directory => render_directory_tab(view, locale, compact, theme, entity.clone()),
+    let header = directory::header(
+        view, entity.clone(), theme,
+        super::collapsed_sidebar_button(view, profile, theme, entity.clone()),
+        (extra_pl, extra_pr), compact,
+    );
+    let tabs = directory::tabs(view, entity.clone(), theme, compact);
+    let tab = if directory::available(view, admin.active_tab) { admin.active_tab } else { AdminTab::Directory };
+    let tab_body = match tab {
+        AdminTab::StorageQuota if view.web_storage => directory::quota(view, theme, entity.clone()),
+        AdminTab::Directory => render_directory_tab(view, locale, profile, theme, entity.clone()),
         AdminTab::AuditLogs => render_audit_logs_tab(admin, locale, theme, entity.clone()),
         AdminTab::DlpRules => render_dlp_rules_tab(admin, locale, theme, entity.clone()),
         AdminTab::StorageQuota => {
@@ -1213,98 +1072,16 @@ pub fn render_org_view(
         AdminTab::IamSync => render_iam_sync_tab(admin, locale, theme, entity.clone()),
     };
 
-    let invite_dialog = render_invite_dialog(view, profile, locale, theme, entity.clone());
-
-    let subtitle = match locale {
-        Locale::ZhCn => format!(
-            "{} · 共 {} 名成员 · {} 人已启用 MFA",
-            view.active_workspace_name(),
-            total_members,
-            mfa_count
-        ),
-        _ => format!(
-            "{} · {} members · {} MFA enabled",
-            view.active_workspace_name(),
-            total_members,
-            mfa_count
-        ),
-    };
+    let invite_dialog = member::dialog(view, profile, locale, theme, entity.clone());
 
     let content = v_flex()
         .w_full()
         .px(pad)
-        .pt(view.titlebar_inset + 4.0)
+        .pt(view.titlebar_inset + if compact { 8.0 } else { 12.0 })
         .pb(48.0)
-        .gap(14.0)
-        .child(
-            h_flex()
-                .w_full()
-                .min_h(64.0)
-                .pl(extra_pl)
-                .pr(extra_pr)
-                .justify_between()
-                .items_center()
-                .flex_wrap()
-                .gap(8.0)
-                .child(
-                    h_flex()
-                        .gap(10.0)
-                        .items_center()
-                        .when_some(
-                            super::collapsed_sidebar_button(view, profile, theme, entity.clone()),
-                            |d, btn| d.child(btn),
-                        )
-                        .child(
-                            v_flex()
-                                .gap(4.0)
-                                .child(
-                                    text(t(locale, "org.title"))
-                                        .size(20.0)
-                                        .weight(600)
-                                        .color(theme.kit.text_primary),
-                                )
-                                .child(
-                                    text(subtitle)
-                                        .size(12.5)
-                                        .color(theme.kit.text_secondary),
-                                ),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .gap(8.0)
-                        .items_center()
-                        .flex_wrap()
-                        .child(Badge::new("org-badge", t(locale, "org.badge")).theme(theme.kit))
-                        .child(
-                            Button::new("org-open-survey-btn", t(locale, "org.open_survey"))
-                                .secondary()
-                                .size(ButtonSize::Sm)
-                                .theme(theme.kit)
-                                .on_click(move |_, app| {
-                                    e_open_survey.update(app, |this, tcx| {
-                                        this.admin_extras.survey_modal_open = true;
-                                        tcx.notify();
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("org-invite-open-btn", t(locale, "org.invite_btn"))
-                                .primary()
-                                .size(ButtonSize::Sm)
-                                .theme(theme.kit)
-                                .on_click(move |win, app| {
-                                    let fh = inv_focus.read(app).focus_handle().clone();
-                                    ORG_UI.with(|st| st.borrow_mut().invite_open = true);
-                                    e_open_invite.update(app, |_, tcx| tcx.notify());
-                                    win.focus(&fh);
-                                }),
-                        ),
-                ),
-        )
-        .child(tab_strip)
-        .child(div().w_full().h(1.0).bg(theme.kit.border))
-        .child(tab_body);
+        .child(header)
+        .child(tabs)
+        .child(div().w_full().pt(20.0).child(tab_body));
 
     div()
         .size_full()
@@ -1325,23 +1102,27 @@ pub fn render_org_view(
 fn render_directory_tab(
     view: &OpenLarkAppView,
     locale: Locale,
-    compact: bool,
+    profile: LayoutProfile,
     theme: OpenLarkTheme,
     entity: Entity<OpenLarkAppView>,
 ) -> Div {
-    let selected_dept = ORG_UI.with(|st| st.borrow().selected_dept.clone());
+    let compact = profile.mode == LayoutMode::Compact;
+    if view.snapshot.org_members.is_empty() {
+        return directory::empty(view, theme, entity, compact, profile.viewport_width);
+    }
+    let selected_dept = view.admin_extras.admin.directory.selected_dept.clone()
+        .filter(|d| view.snapshot.org_members.iter().any(|member| &member.department == d));
     let total_members = view.snapshot.org_members.len();
-    let mfa_count = view
+    let admin_count = view
         .snapshot
         .org_members
         .iter()
-        .filter(|m| m.mfa_enabled)
+        .filter(|m| m.role.eq_ignore_ascii_case("admin") || m.role.eq_ignore_ascii_case("owner"))
         .count();
-    let mfa_pct = (mfa_count * 100).checked_div(total_members).unwrap_or(0);
 
     let mut departments: Vec<String> = Vec::new();
     for m in &view.snapshot.org_members {
-        if !departments.contains(&m.department) {
+        if !m.department.is_empty() && !departments.contains(&m.department) {
             departments.push(m.department.clone());
         }
     }
@@ -1375,8 +1156,10 @@ fn render_directory_tab(
             })
             .when(!all_active, |d| d.hover(|s| s.bg(theme.hover_bg)))
             .on_click(move |_, _, app| {
-                ORG_UI.with(|st| st.borrow_mut().selected_dept = None);
-                e_dept_all.update(app, |_, tcx| tcx.notify());
+                e_dept_all.update(app, |v, tcx| {
+                    v.admin_extras.admin.directory.selected_dept = None;
+                    tcx.notify();
+                });
             })
             .child(
                 text(format!("{} ({total_members})", t(locale, "org.all_members")))
@@ -1415,9 +1198,10 @@ fn render_directory_tab(
                 })
                 .when(!is_active, |d| d.hover(|s| s.bg(theme.hover_bg)))
                 .on_click(move |_, _, app| {
-                    let next = dept_clone.clone();
-                    ORG_UI.with(|st| st.borrow_mut().selected_dept = Some(next));
-                    e_dept.update(app, |_, tcx| tcx.notify());
+                    e_dept.update(app, |v, tcx| {
+                        v.admin_extras.admin.directory.selected_dept = Some(dept_clone.clone());
+                        tcx.notify();
+                    });
                 })
                 .child(
                     text(format!("{dept} ({cnt})"))
@@ -1434,26 +1218,26 @@ fn render_directory_tab(
 
     let stats_row = h_flex()
         .w_full()
-        .gap(12.0)
+        .gap(if compact { 6.0 } else { 12.0 })
         .flex_wrap()
-        .child(org_stat_card(
+        .child(directory::stat(
             "org-stat-members",
             t(locale, "org.stat.members"),
             format!("{total_members}"),
             theme,
             compact,
         ))
-        .child(org_stat_card(
+        .child(directory::stat(
             "org-stat-depts",
             t(locale, "org.stat.depts"),
             format!("{}", departments.len()),
             theme,
             compact,
         ))
-        .child(org_stat_card(
-            "org-stat-mfa",
-            t(locale, "org.stat.mfa"),
-            format!("{mfa_count}/{total_members} ({mfa_pct}%)"),
+        .child(directory::stat(
+            "org-stat-admins",
+            t(locale, "org.role.admin"),
+            admin_count.to_string(),
             theme,
             compact,
         ));
@@ -1464,9 +1248,9 @@ fn render_directory_tab(
         .bg(theme.canvas_bg)
         .border_1()
         .border_color(theme.kit.border)
-        .rounded(8.0)
+        .rounded(10.0)
         .overflow_hidden()
-        .child(
+        .when(!compact, |d| d.child(
             h_flex()
                 .w_full()
                 .h(36.0)
@@ -1481,13 +1265,13 @@ fn render_directory_tab(
                         .color(theme.kit.text_secondary),
                 )
                 .child(
-                    text(t(locale, "org.col.role_sec"))
+                    text(if view.is_demo() { t(locale,"org.col.role_sec") } else { locale.text("部门 / 角色","Department / Role") })
                         .size(12.0)
                         .weight(600)
                         .color(theme.kit.text_secondary),
                 ),
         )
-        .child(div().w_full().h(1.0).bg(theme.kit.border));
+        .child(div().w_full().h(1.0).bg(theme.kit.border)));
 
     for (idx, m) in filtered_members.iter().enumerate() {
         let member_id = m.id;
@@ -1536,7 +1320,7 @@ fn render_directory_tab(
                                 v_flex()
                                     .gap(2.0)
                                     .child(
-                                        text(format!("{} · {}", m.name, m.title))
+                                        text(if m.title.is_empty() { m.name.clone() } else { format!("{} · {}", m.name, m.title) })
                                             .size(13.5)
                                             .weight(600)
                                             .color(theme.kit.text_primary),
@@ -1553,10 +1337,9 @@ fn render_directory_tab(
                             .gap(6.0)
                             .items_center()
                             .flex_wrap()
-                            .child(
-                                Badge::new(("org-dept", idx), m.department.clone())
-                                    .theme(theme.kit),
-                            )
+                            .when(!m.department.is_empty(), |d| d.child(
+                                text(m.department.clone()).size(12.).color(theme.kit.text_secondary),
+                            ))
                             .child(if is_owner {
                                 h_flex()
                                     .id(("org-role-btn", idx))
@@ -1613,7 +1396,7 @@ fn render_directory_tab(
                                             .color(theme.kit.text_primary),
                                     )
                             })
-                            .child(
+                            .when(view.is_demo(), |d| d.child(
                                 h_flex()
                                     .id(("org-mfa-btn", idx))
                                     .h(24.0)
@@ -1660,7 +1443,7 @@ fn render_directory_tab(
                                             theme.kit.text_muted
                                         }),
                                     ),
-                            ),
+                            )),
                     ),
             )
             .child(div().w_full().h(1.0).bg(theme.kit.border));
@@ -1671,7 +1454,7 @@ fn render_directory_tab(
         .w_full()
         .gap(14.0)
         .child(stats_row)
-        .child(dept_bar)
+        .when(!departments.is_empty(), |d| d.child(dept_bar))
         .child(list)
 }
 
@@ -3081,211 +2864,5 @@ fn render_iam_sync_tab(
                     .color(theme.kit.text_muted),
                 )
                 .child(logs_col),
-        )
-}
-
-fn render_invite_dialog(
-    view: &OpenLarkAppView,
-    profile: LayoutProfile,
-    locale: Locale,
-    theme: OpenLarkTheme,
-    entity: Entity<OpenLarkAppView>,
-) -> Dialog {
-    let (invite_open, invite_role_idx, invite_dept_idx) = ORG_UI.with(|st| {
-        let s = st.borrow();
-        (s.invite_open, s.invite_role_idx, s.invite_dept_idx)
-    });
-
-    let dialog_w = (profile.viewport_width - 32.0).clamp(280.0, 480.0);
-    let inv_inp = view.invite_email_input.clone();
-    let inv_inp_enter = view.invite_email_input.clone();
-    let e_inv_dismiss = entity.clone();
-    let e_inv_cancel = entity.clone();
-    let e_inv_ok = entity.clone();
-    let e_inv_enter = entity.clone();
-    let e_inv_role = entity.clone();
-
-    let mut dept_picker = h_flex().w_full().gap(6.0).flex_wrap();
-    for (i, dname) in ORG_DEPARTMENTS.iter().enumerate() {
-        let active = invite_dept_idx == i;
-        let e_pick = entity.clone();
-        dept_picker = dept_picker.child(
-            h_flex()
-                .id(("org-inv-dept", i))
-                .h(28.0)
-                .px(10.0)
-                .items_center()
-                .rounded(6.0)
-                .cursor_pointer()
-                .bg(if active {
-                    theme.active_bg
-                } else {
-                    theme.sidebar_bg
-                })
-                .border_1()
-                .border_color(if active {
-                    theme.kit.accent
-                } else {
-                    theme.kit.border
-                })
-                .when(!active, |d| d.hover(|s| s.bg(theme.hover_bg)))
-                .on_click(move |_, _, app| {
-                    ORG_UI.with(|st| st.borrow_mut().invite_dept_idx = i);
-                    e_pick.update(app, |_, tcx| tcx.notify());
-                })
-                .child(
-                    text(*dname)
-                        .size(12.0)
-                        .weight(if active { 600 } else { 400 })
-                        .color(if active {
-                            theme.kit.accent
-                        } else {
-                            theme.kit.text_primary
-                        }),
-                ),
-        );
-    }
-
-    Dialog::new(
-        "org-invite-dialog",
-        invite_open,
-        match locale {
-            Locale::ZhCn => "邀请成员加入组织",
-            _ => "Invite Member to Organization",
-        },
-    )
-    .size(dialog_w, 320.0)
-    .theme(theme.kit)
-    .body(
-        v_flex()
-            .w_full()
-            .gap(12.0)
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap(4.0)
-                    .child(
-                        text(t(locale, "auth.email"))
-                            .size(12.0)
-                            .weight(600)
-                            .color(theme.kit.text_secondary),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .on_key_down(move |ev, _, app| {
-                                if ev.keystroke.key == "enter" {
-                                    let email = inv_inp_enter.read(app).value().to_string();
-                                    e_inv_enter.update(app, |this, tcx| {
-                                        submit_org_invite(this, &email, tcx);
-                                        tcx.notify();
-                                    });
-                                    true
-                                } else if ev.keystroke.key == "escape" {
-                                    ORG_UI.with(|st| st.borrow_mut().invite_open = false);
-                                    e_inv_enter.update(app, |_, tcx| tcx.notify());
-                                    true
-                                } else {
-                                    false
-                                }
-                            })
-                            .child(
-                                Input::new("org-invite-email-input", inv_inp.clone())
-                                    .theme(theme.kit),
-                            ),
-                    ),
-            )
-            .child(
-                SegmentedControl::new(
-                    "org-invite-role-seg",
-                    match locale {
-                        Locale::ZhCn => "组织角色",
-                        _ => "Org Role",
-                    },
-                    vec![
-                        SegmentItem::new("member", t(locale, "org.role.member")),
-                        SegmentItem::new("admin", t(locale, "org.role.admin")),
-                    ],
-                    invite_role_idx,
-                )
-                .theme(theme.kit)
-                .on_change(move |idx, _, app| {
-                    ORG_UI.with(|st| st.borrow_mut().invite_role_idx = idx);
-                    e_inv_role.update(app, |_, tcx| tcx.notify());
-                }),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap(6.0)
-                    .child(
-                        text(t(locale, "org.stat.depts"))
-                            .size(12.0)
-                            .weight(600)
-                            .color(theme.kit.text_secondary),
-                    )
-                    .child(dept_picker),
-            ),
-    )
-    .footer(
-        h_flex()
-            .gap(8.0)
-            .child(
-                Button::new("org-invite-cancel", t(locale, "common.cancel"))
-                    .secondary()
-                    .theme(theme.kit)
-                    .on_click(move |_, app| {
-                        ORG_UI.with(|st| st.borrow_mut().invite_open = false);
-                        e_inv_cancel.update(app, |_, tcx| tcx.notify());
-                    }),
-            )
-            .child(
-                Button::new(
-                    "org-invite-submit",
-                    match locale {
-                        Locale::ZhCn => "发送邀请",
-                        _ => "Send Invite",
-                    },
-                )
-                .primary()
-                .theme(theme.kit)
-                .on_click(move |_, app| {
-                    let email = inv_inp.read(app).value().to_string();
-                    e_inv_ok.update(app, |this, tcx| {
-                        submit_org_invite(this, &email, tcx);
-                        tcx.notify();
-                    });
-                }),
-            ),
-    )
-    .on_dismiss(move |_, app| {
-        ORG_UI.with(|st| st.borrow_mut().invite_open = false);
-        e_inv_dismiss.update(app, |_, tcx| tcx.notify());
-    })
-}
-
-fn org_stat_card(
-    id: &'static str,
-    label: &'static str,
-    value: String,
-    theme: OpenLarkTheme,
-    compact: bool,
-) -> Div {
-    v_flex()
-        .id(id)
-        .when(compact, |d| d.w_full())
-        .when(!compact, |d| d.flex_1().min_w(160.0))
-        .p(12.0)
-        .gap(4.0)
-        .rounded(8.0)
-        .bg(theme.sidebar_bg)
-        .border_1()
-        .border_color(theme.kit.border)
-        .child(text(label).size(11.5).color(theme.kit.text_muted))
-        .child(
-            text(value)
-                .size(16.0)
-                .weight(700)
-                .color(theme.kit.text_primary),
         )
 }

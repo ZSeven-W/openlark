@@ -1,5 +1,6 @@
 import init, { register_openlark_font, start_openlark_web } from "./pkg/openlark_hosts.js";
 import { routes, sizes } from "./pkg/modules.js";
+import { warmRoutes } from "./editor-warmup.js";
 import { connectProjects } from "./project-host.js";
 import manifest from "./pkg/cdn.js";
 import { createAssetLoader } from "./static-assets.js";
@@ -18,21 +19,21 @@ function ensureEmoji(value) {
 }
 
 const parts = new Map();
+const linked = new Set();
 let preparation;
-let notify = () => {};
+let watch;
 const received = new Map();
 function update(part, count) {
   received.set(part, count);
-  notify(
-    Math.floor(
-      100 *
-        Math.min(
-          1,
-          [...received.values()].reduce((a, b) => a + b, 0) /
-            [...received.keys()].reduce((a, k) => a + sizes[k], 0),
-        ),
-    ),
-  );
+  if (!watch || !watch.parts.includes(part)) return;
+  const loaded = watch.parts.reduce((total, name) => total + (received.get(name) || 0), 0);
+  const total = watch.parts.reduce((sum, name) => sum + sizes[name], 0);
+  watch.progress(Math.min(99, Math.floor(100 * loaded / total)));
+}
+
+function report(part, progress) {
+  watch = { parts: part ? ["core", part] : ["core"], progress };
+  update("core", received.get("core") || 0);
 }
 
 async function fetchPart(part) {
@@ -67,18 +68,18 @@ function ensure(part) {
             ([primary, module]) => WebAssembly.instantiate(module, { primary }),
           );
     parts.set(part, pending);
-    pending.catch(() => parts.delete(part));
+    pending.then(() => {
+      linked.add(part);
+      update(part, sizes[part]);
+    }, () => {
+      parts.delete(part);
+      received.delete(part);
+    });
   }
   return parts.get(part);
 }
 
-export function preload(view) {
-  // Do not replace an in-flight progress listener.
-  return ensure(routes[view]);
-}
-
-export function prepare(view, progress) {
-  notify = progress;
+function runtime() {
   if (!preparation) {
     preparation = Promise.all([
       ensure("core"),
@@ -96,7 +97,23 @@ export function prepare(view, progress) {
       .catch(error=>{preparation=null;throw error;});
 
   }
-  return Promise.all([preparation, ensure(routes[view])]);
+  return preparation;
+}
+
+export async function warmup(active) {
+  await warmRoutes(routes, runtime, ensure, active);
+  if (linked.size === Object.keys(sizes).length) performance.mark("openlark-modules-ready");
+}
+
+export async function prepare(view, progress) {
+  report(routes[view], progress);
+  const current = watch;
+  try {
+    await Promise.all([runtime(), ensure(routes[view])]);
+    if (current === watch) progress(100);
+  } finally {
+    if (current === watch) watch = null;
+  }
 }
 
 export async function openEditor(cloud, selection, ui, profile, loader, isCurrent) {
@@ -369,14 +386,13 @@ export async function openEditor(cloud, selection, ui, profile, loader, isCurren
     if (action) ui.action(action);
     const view = host.view_key();
     if (syncedCount > 0 || needsRender || view !== previous) {
-      if (view !== previous && routes[view] && !parts.has(routes[view])) {
+      if (view !== previous && routes[view] && !linked.has(routes[view])) {
         suspended = true;
         try {
-          notify = loader.progress;
           loader.show("加载组件", () => {
             host.switch_module(previous);
           });
-          await ensure(routes[view]);
+          await prepare(view, loader.progress);
         } catch {
           host.switch_module(previous);
           loader.error("组件加载失败，已返回上一页");

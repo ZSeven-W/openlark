@@ -150,6 +150,9 @@ jobs:
           -p openlark-ui --features openlark-ui/wasm-http
           -p openlark-hosts
 
+      - name: Clippy Web host and UI (wasm32)
+        run: cargo clippy --locked --target wasm32-unknown-unknown -p openlark-ui -p openlark-hosts --features openlark-ui/wasm-http -- -D warnings
+
       - name: Clippy full workspace (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
 

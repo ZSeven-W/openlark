@@ -66,7 +66,7 @@ pub fn render_doc_view(
     let title = meta
         .map(|m| m.title.clone())
         .unwrap_or_else(|| "未命名文档".to_string());
-    let creator = meta.map(|m| m.creator_name.as_str()).unwrap_or("Kay");
+    let creator = meta.map(|m| m.creator_name.as_str()).unwrap_or(&view.snapshot.user.name);
     let updated_at = meta.map(|m| m.updated_at.as_str()).unwrap_or("刚刚");
     let comments = content.map(|c| c.comments.clone()).unwrap_or_default();
     let dark = matches!(

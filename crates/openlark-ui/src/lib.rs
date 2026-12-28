@@ -18,6 +18,7 @@ pub mod text_wrap;
 pub mod theme;
 pub mod views;
 pub mod workbench;
+mod workspace_defaults;
 
 pub use app_view::OpenLarkAppView;
 pub use theme::OpenLarkTheme;

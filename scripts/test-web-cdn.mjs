@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
+import { scheduleWarmup, warmRoutes } from "../web/editor-warmup.js";
 import { createAssetLoader } from "../web/static-assets.js";
 
 const wasm = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
@@ -122,4 +123,59 @@ test("stalled home requests start one local fallback within 1.2 seconds", () => 
 test("a nearby origin gets to compete before a slow edge delays the home page", () => {
   assert.equal(simulateHome("", 55).timers[0].delay, 180);
   assert.equal(simulateHome("", 820).timers[0].delay, 1200);
+});
+
+test("after home paint, prioritize the directory and drive and deduplicate shared libraries", async () => {
+  const linked = [];
+  let pending = 0;
+  const routes = {
+    home: "library", recent: "library", drive: "browse", wiki: "browse",
+    org: "manage", trash: "manage", doc: "writer", projects: "projects",
+  };
+  await warmRoutes(routes, () => linked.push("core"), async name => {
+    linked.push(name);
+    pending += 1;
+    await Promise.resolve();
+    pending -= 1;
+    if (name === "browse") throw new Error("interrupted");
+  }, () => true);
+  assert.deepEqual(linked, ["core", "manage", "browse", "library", "writer", "projects"]);
+  assert.equal(pending, 0);
+});
+
+test("a closed session stops the background queue", async () => {
+  const started = [];
+  await warmRoutes({ org: "manage", drive: "browse", home: "library" },
+    async () => {}, name => started.push(name), () => false);
+  assert.deepEqual(started, ["manage", "browse"]);
+});
+
+test("home preloads once when visible, respecting save-data and early navigation", async t => {
+  const old = globalThis.requestAnimationFrame;
+  const frames = [];
+  globalThis.requestAnimationFrame = cb => frames.push(cb);
+  t.after(() => {
+    if (old) globalThis.requestAnimationFrame = old;
+    else delete globalThis.requestAnimationFrame;
+  });
+  const home = new EventTarget();
+  const page = new EventTarget();
+  const warmup = t.mock.fn();
+  const load = t.mock.fn(async () => ({ warmup }));
+  const base = { home, page, load, active: () => true, network: {} };
+  scheduleWarmup({ ...base, network: { saveData: true } });
+  scheduleWarmup({ ...base, active: () => false });
+  page.hidden = true;
+  scheduleWarmup(base);
+  home.dispatchEvent(new Event("exit-home"));
+  scheduleWarmup(base);
+  assert.equal(frames.length, 0);
+  page.hidden = false;
+  page.dispatchEvent(new Event("visibilitychange"));
+  page.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(frames.length, 1);
+  assert.equal(load.mock.callCount(), 0);
+  frames[0]();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(warmup.mock.callCount(), 1);
 });

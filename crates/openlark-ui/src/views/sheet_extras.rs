@@ -1851,9 +1851,7 @@ pub fn render_sheet_extras_bar(
             theme,
             move |_, app| {
                 e_imp_csv.update(app, |this, tcx| {
-                    let sample = "项目,单价,数量,小计\n企业版订阅,499,12,=B2*C2\n私有化部署,2999,2,=B3*C3";
-                    this.import_csv_into_active_sheet(sample, tcx);
-                    tcx.notify();
+                    this.go_project("formats", tcx);
                 });
             },
         ));

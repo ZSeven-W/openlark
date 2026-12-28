@@ -936,7 +936,7 @@ impl OpenLarkAppView {
 
         let opts = ExportPptxOptions {
             title: Some(deck.title.clone()),
-            timestamp: Some("2026-06-01T00:00:00Z".to_string()),
+            timestamp: None,
             theme: SlideTheme {
                 name: kit.preset_name.clone(),
                 background: kit.background_hex.clone(),
@@ -1051,7 +1051,7 @@ impl OpenLarkAppView {
         self.slides_extras.comments.push(SlideComment {
             id,
             page_id,
-            author: "Kay".to_string(),
+            author: self.snapshot.user.name.clone(),
             body: body.to_string(),
             created_at: "刚刚".to_string(),
             resolved: false,

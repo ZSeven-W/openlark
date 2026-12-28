@@ -381,13 +381,7 @@ impl MenuList {
             tr("doc.import_md"),
             Enabled(!view.doc_locked),
             |v, _, cx| {
-                let sample = concat!(
-                    "# 导入文档示例\n\n",
-                    "> [!NOTE] 已通过 openlark-ooxml 解析导入\n\n",
-                    "- 支持标题、列表、公式与表格",
-                );
-                v.push_doc_undo();
-                v.import_markdown_into_active_doc(sample, cx);
+                v.go_project("formats", cx);
             },
         );
     }

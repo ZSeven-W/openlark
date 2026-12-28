@@ -12,6 +12,8 @@ use openlark_ooxml::{
 };
 
 use crate::app_view::OpenLarkAppView;
+
+mod workspace;
 use crate::i18n::{t, Locale};
 use crate::icons;
 use crate::theme::OpenLarkTheme;
@@ -74,6 +76,12 @@ pub struct DriveUploadQueueState {
 
 impl Default for DriveUploadQueueState {
     fn default() -> Self {
+        Self { items: Vec::new(), next_id: 1, sample_cursor: 0 }
+    }
+}
+
+impl DriveUploadQueueState {
+    pub(crate) fn demo() -> Self {
         Self {
             items: vec![
                 DriveUploadItem {
@@ -398,6 +406,7 @@ pub enum StructuredPreview {
 pub struct FilePreviewState {
     pub open: bool,
     pub files: Vec<PreviewFileItem>,
+    workspace_preview: Option<PreviewFileItem>,
     pub next_file_id: u64,
     pub active_file_id: Option<u64>,
     pub parsed_preview: Option<StructuredPreview>,
@@ -412,6 +421,26 @@ pub struct FilePreviewState {
 
 impl Default for FilePreviewState {
     fn default() -> Self {
+        Self {
+            open: false,
+            files: Vec::new(),
+            workspace_preview: None,
+            next_file_id: 1,
+            active_file_id: None,
+            parsed_preview: None,
+            media_playing: false,
+            media_muted: false,
+            media_progress_pct: 0,
+            media_speed: 1.0,
+            image_zoom_pct: 100,
+            last_action_notice: None,
+            scroll_y: 0.0,
+        }
+    }
+}
+
+impl FilePreviewState {
+    pub(crate) fn demo() -> Self {
         let files = vec![
             PreviewFileItem {
                 id: 1,
@@ -541,15 +570,8 @@ impl Default for FilePreviewState {
             open: false,
             files,
             next_file_id: 11,
-            active_file_id: None,
-            parsed_preview: None,
-            media_playing: false,
-            media_muted: false,
             media_progress_pct: 25,
-            media_speed: 1.0,
-            image_zoom_pct: 100,
-            last_action_notice: None,
-            scroll_y: 0.0,
+            ..Self::default()
         }
     }
 }
@@ -560,6 +582,7 @@ impl FilePreviewState {
         let Some(item) = self.files.iter().find(|f| f.id == file_id).cloned() else {
             return false;
         };
+        self.workspace_preview = None;
         self.active_file_id = Some(file_id);
         self.parsed_preview = Some(build_structured_preview(&item));
         self.open = true;
@@ -598,8 +621,9 @@ impl FilePreviewState {
             raw_bytes: None,
         };
         self.active_file_id = Some(id);
-        self.parsed_preview = Some(build_structured_preview(&item));
-        self.files.push(item);
+        // A workspace preview is transient, never an upload or a directory entry.
+        self.parsed_preview = Some(workspace::preview(&item, None));
+        self.workspace_preview = Some(item);
         self.open = true;
         self.scroll_y = 0.0;
         self.last_action_notice = None;
@@ -641,7 +665,8 @@ impl FilePreviewState {
 
     pub fn active_file(&self) -> Option<&PreviewFileItem> {
         let id = self.active_file_id?;
-        self.files.iter().find(|f| f.id == id)
+        self.workspace_preview.as_ref().filter(|f| f.id == id)
+            .or_else(|| self.files.iter().find(|f| f.id == id))
     }
 
     pub fn toggle_media_play(&mut self) {
@@ -1032,10 +1057,11 @@ pub fn render_drive_view(
                         })
                         .child(icons::upload_glyph(14.0))
                         .child(
-                            text(format!(
-                                "{} ({active_uploads} · {overall_pct}%)",
-                                t(locale, "shell.uploads_short")
-                            ))
+                            text(if active_uploads == 0 {
+                                t(locale, "shell.uploads_short").to_owned()
+                            } else {
+                                format!("{} ({active_uploads} · {overall_pct}%)", t(locale, "shell.uploads_short"))
+                            })
                             .size(12.0)
                             .weight(600)
                             .color(theme.kit.accent),
@@ -1074,8 +1100,8 @@ pub fn render_drive_view(
         .child(drive_card(
             "dr-sync",
             icons::upload_glyph(24.0),
-            t(locale, "drive.upload"),
-            t(locale, "drive.upload_desc"),
+            if view.web_storage { locale.text("云空间附件", "Cloud attachments") } else { t(locale, "drive.upload") },
+            if view.web_storage { locale.text("管理文件", "Manage files") } else { t(locale, "drive.upload_desc") },
             compact,
             theme,
             move |_, app| {
@@ -1362,7 +1388,7 @@ pub fn render_drive_view(
         .snapshot
         .docs
         .iter()
-        .filter(|d| !d.trashed && d.kind == "folder" && d.parent_id == view.active_drive_folder_id)
+        .filter(|d| d.workspace_id == view.active_workspace_id && !d.trashed && d.kind == "folder" && d.parent_id == view.active_drive_folder_id)
         .filter(|d| {
             view.active_drive_folder_id.is_some()
                 || !view.drive_shared_scope
@@ -1457,6 +1483,8 @@ pub fn render_drive_view(
         .file_preview
         .files
         .iter()
+        .filter(|f| !view.web_storage && !view.server_connected && !view.drive_shared_scope
+            && view.active_drive_folder_id.is_none() && f.linked_doc_id.is_none())
         .filter(|f| filter_q.is_empty() || f.name.to_ascii_lowercase().contains(&filter_q))
         .collect();
     if !rich_files.is_empty() {
@@ -1557,7 +1585,7 @@ pub fn render_drive_view(
         .snapshot
         .docs
         .iter()
-        .filter(|d| !d.trashed && d.kind != "folder")
+        .filter(|d| d.workspace_id == view.active_workspace_id && !d.trashed && d.kind != "folder")
         .filter(|d| {
             if let Some(fid) = view.active_drive_folder_id {
                 d.parent_id == Some(fid)
@@ -1570,14 +1598,15 @@ pub fn render_drive_view(
         .filter(|d| filter_q.is_empty() || d.title.to_ascii_lowercase().contains(&filter_q))
         .collect();
 
-    content = content.child(
-        text(format!("{} ({})", t(locale, "drive.docs_heading"), files.len()))
-            .size(15.0)
-            .weight(600)
-            .color(theme.kit.text_primary),
-    );
-
-    if files.is_empty() {
+    if !files.is_empty() {
+        content = content.child(
+            text(format!("{} ({})", t(locale, "drive.docs_heading"), files.len()))
+                .size(15.0)
+                .weight(600)
+                .color(theme.kit.text_primary),
+        );
+    }
+    if files.is_empty() && folders.is_empty() && rich_files.is_empty() {
         let filter_inp = view.drive_filter_input.clone();
         let e_clear = entity.clone();
         content = content.child(
@@ -1588,10 +1617,12 @@ pub fn render_drive_view(
                 .items_center()
                 .justify_center()
                 .child(
-                    text(if filter_q.is_empty() {
-                        t(locale, "drive.empty")
-                    } else {
+                    text(if !filter_q.is_empty() {
                         t(locale, "drive.no_match")
+                    } else if view.drive_shared_scope && view.active_drive_folder_id.is_none() {
+                        locale.text("暂时没有与我共享的文件", "No files shared with you yet")
+                    } else {
+                        t(locale, "drive.empty")
                     })
                     .size(13.0)
                     .color(theme.kit.text_muted),
@@ -1612,12 +1643,10 @@ pub fn render_drive_view(
                     )
                 }),
         );
-    } else if view.drive_grid_mode {
+    } else if !files.is_empty() && view.drive_grid_mode {
         let mut grid = h_flex().id("dr-file-grid").w_full().gap(12.0).flex_wrap();
         for (idx, doc) in files.iter().enumerate() {
             let did = doc.id;
-            let dtitle = doc.title.clone();
-            let dkind = doc.kind.clone();
             let e_open = entity.clone();
             let e_open_t = entity.clone();
             let e_prev = entity.clone();
@@ -1712,23 +1741,8 @@ pub fn render_drive_view(
                                             .size(ButtonSize::Sm)
                                             .theme(theme.kit)
                                             .on_click(move |_, app| {
-                                                let ttl = dtitle.clone();
-                                                let kd = dkind.clone();
                                                 e_prev.update(app, |this, tcx| {
-                                                    let body = this
-                                                        .snapshot
-                                                        .doc_contents
-                                                        .iter()
-                                                        .find(|c| c.doc_id == did)
-                                                        .map(|c| c.markdown.clone());
-                                                    this.admin_extras
-                                                        .file_preview
-                                                        .open_workspace_doc(
-                                                            did,
-                                                            &ttl,
-                                                            &kd,
-                                                            body.as_deref(),
-                                                        );
+                                                    workspace::open(this, did);
                                                     tcx.notify();
                                                 });
                                             }),
@@ -1789,7 +1803,7 @@ pub fn render_drive_view(
             );
         }
         content = content.child(grid);
-    } else {
+    } else if !files.is_empty() {
         let action_col_w = if compact { 96.0 } else { 184.0 };
         let mut table = v_flex()
             .id("dr-file-table")
@@ -1849,8 +1863,6 @@ pub fn render_drive_view(
         let last_file = files.len().saturating_sub(1);
         for (idx, doc) in files.iter().enumerate() {
             let did = doc.id;
-            let dtitle = doc.title.clone();
-            let dkind = doc.kind.clone();
             let e_open = entity.clone();
             let e_prev = entity.clone();
             let e_star = entity.clone();
@@ -1948,21 +1960,8 @@ pub fn render_drive_view(
                                         28.0,
                                         theme.hover_bg,
                                         move |_, _, app| {
-                                            let ttl = dtitle.clone();
-                                            let kd = dkind.clone();
                                             e_prev.update(app, |this, tcx| {
-                                                let body = this
-                                                    .snapshot
-                                                    .doc_contents
-                                                    .iter()
-                                                    .find(|c| c.doc_id == did)
-                                                    .map(|c| c.markdown.clone());
-                                                this.admin_extras.file_preview.open_workspace_doc(
-                                                    did,
-                                                    &ttl,
-                                                    &kd,
-                                                    body.as_deref(),
-                                                );
+                                                workspace::open(this, did);
                                                 tcx.notify();
                                             });
                                         },

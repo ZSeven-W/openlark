@@ -250,7 +250,7 @@ impl AutomationTrigger {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutomationAction {
     MarkDoneAnd100,
-    AssignOwnerKay,
+    AssignCurrentUser,
     EscalatePriorityP0,
     SendWebhookNotice,
 }
@@ -259,7 +259,7 @@ impl AutomationAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::MarkDoneAnd100 => "自动勾选完成并设进度为 100%",
-            Self::AssignOwnerKay => "自动指派负责人为 Kay",
+            Self::AssignCurrentUser => "指派给当前用户",
             Self::EscalatePriorityP0 => "自动升级优先级为 P0",
             Self::SendWebhookNotice => "发送飞书群机器人通知",
         }
@@ -267,8 +267,8 @@ impl AutomationAction {
 
     pub fn cycle(self) -> Self {
         match self {
-            Self::MarkDoneAnd100 => Self::AssignOwnerKay,
-            Self::AssignOwnerKay => Self::EscalatePriorityP0,
+            Self::MarkDoneAnd100 => Self::AssignCurrentUser,
+            Self::AssignCurrentUser => Self::EscalatePriorityP0,
             Self::EscalatePriorityP0 => Self::SendWebhookNotice,
             Self::SendWebhookNotice => Self::MarkDoneAnd100,
         }
@@ -748,14 +748,16 @@ impl OpenLarkAppView {
 
     /// Add a brand new table to the current Base and switch to it.
     pub fn add_base_table(&mut self, name: Option<&str>, cx: &mut Context<Self>) -> u64 {
-        let next_doc_id = self
-            .snapshot
-            .bases
-            .iter()
-            .map(|b| b.doc_id)
-            .max()
-            .unwrap_or(30)
-            + 1;
+        // Real tables need a document entry with a workspace-wide identifier.
+        if !self.is_demo() {
+            let title = name.map(str::trim).filter(|n| !n.is_empty())
+                .map(str::to_owned).unwrap_or_else(|| format!("数据表 {}", self.snapshot.bases.len()+1));
+            self.create_new_item(&title, "base", cx);
+            let id = self.active_base_doc_id;
+            self.base_extras.table_fields.insert(id, default_schema_fields(id));
+            return id;
+        }
+        let next_doc_id = openlark_core::project::next_id(&self.snapshot);
         let idx = self.snapshot.bases.len() + 1;
         let table_name = name
             .map(str::trim)
@@ -765,7 +767,7 @@ impl OpenLarkAppView {
         let starter_record = BaseRecord {
             id: 1,
             title: format!("{table_name} · 初始事项"),
-            owner: "Kay".to_string(),
+            owner: self.snapshot.user.name.clone(),
             status: BaseStatus::Todo,
             priority: "P1".to_string(),
             estimate_days: 2,
@@ -823,11 +825,12 @@ impl OpenLarkAppView {
     pub fn base_add_record_on_date(&mut self, due_date: &str, cx: &mut Context<Self>) -> Option<u64> {
         self.push_base_undo();
         let new_id = self.new_record_id();
+        let owner = self.snapshot.user.name.clone();
         let table = self.active_base_table_mut()?;
         table.records.push(BaseRecord {
             id: new_id,
             title: format!("日程事项 ({due_date})"),
-            owner: "Kay".to_string(),
+            owner,
             status: BaseStatus::Todo,
             priority: "P1".to_string(),
             estimate_days: 2,
@@ -893,8 +896,7 @@ impl OpenLarkAppView {
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         self.push_base_undo();
-        let cal_year = self.base_extras.calendar_year;
-        let cal_month = self.base_extras.calendar_month;
+        let owner = self.snapshot.user.name.clone();
         let new_id = self.new_record_id();
         let table = self.active_base_table_mut()?;
         let parent_title = table
@@ -911,12 +913,12 @@ impl OpenLarkAppView {
         table.records.push(BaseRecord {
             id: new_id,
             title: child_title,
-            owner: "Alice".to_string(),
+            owner,
             status: BaseStatus::Todo,
             priority: "P1".to_string(),
             estimate_days: 2,
             progress: 0,
-            due_date: format!("{cal_year:04}-{cal_month:02}-20"),
+            due_date: openlark_core::project::today(),
             done: false,
             module_tag: "Subtask".to_string(),
         });
@@ -1036,7 +1038,7 @@ impl OpenLarkAppView {
             trigger: AutomationTrigger::OnRecordCreated,
             condition_field: "priority".to_string(),
             condition_value: "P1".to_string(),
-            action: AutomationAction::AssignOwnerKay,
+            action: AutomationAction::AssignCurrentUser,
             run_count: 0,
             last_result: "等待运行".to_string(),
         });
@@ -1057,6 +1059,7 @@ impl OpenLarkAppView {
         };
 
         let mut matched = 0usize;
+        let owner = self.snapshot.user.name.clone();
         if let Some(table) = self.active_base_table_mut() {
             for rec in &mut table.records {
                 let cond_ok = match rule.condition_field.as_str() {
@@ -1072,8 +1075,8 @@ impl OpenLarkAppView {
                             rec.done = true;
                             rec.progress = 100;
                         }
-                        AutomationAction::AssignOwnerKay => {
-                            rec.owner = "Kay".to_string();
+                        AutomationAction::AssignCurrentUser => {
+                            rec.owner.clone_from(&owner);
                         }
                         AutomationAction::EscalatePriorityP0 => {
                             rec.priority = "P0".to_string();

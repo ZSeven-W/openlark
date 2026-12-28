@@ -699,7 +699,7 @@ pub fn render_survey_workspace(
             v_flex()
                 .gap(2.0)
                 .child(
-                    text(survey.title.clone())
+                    text(if survey.share_url.is_empty() { locale.text("问卷预览","Survey preview").to_owned() } else { survey.title.clone() })
                         .size(16.0)
                         .weight(700)
                         .color(theme.kit.text_primary),
@@ -707,7 +707,7 @@ pub fn render_survey_workspace(
                 .child(
                     text(format!(
                         "{} · {} {}",
-                        survey.share_url,
+                        if survey.share_url.is_empty() {locale.text("仅本次会话","This session only")} else {&survey.share_url},
                         survey.responses.len(),
                         t(locale, "survey.responses")
                     ))

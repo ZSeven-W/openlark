@@ -177,20 +177,20 @@ impl BlockKind {
     pub fn default_payload(self) -> &'static str {
         match self {
             Self::CollabTable => {
-                "| 模块 | 负责人 | 状态 |\n| --- | --- | --- |\n| 云文档块引擎 | Kay | 进行中 |\n| 电子表格公式 | 林晨 | 已完成 |"
+                "| 模块 | 负责人 | 状态 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |"
             }
             Self::Columns => "左侧分栏：核心目标与里程碑说明\n|||\n右侧分栏：关键指标与风险应对",
             Self::Math => r"\sum_{i=1}^{n} x_i = \frac{n(n+1)}{2}",
             Self::Mermaid => "flowchart LR\n  A[需求评审] --> B[架构设计]\n  B --> C[研发联调]\n  C --> D[灰度发布]",
-            Self::Image => "系统架构图.png|https://cdn.openlark.local/arch.png|OpenLark 纯 Rust GPU 渲染架构示意|680",
-            Self::Audio => "架构评审录音.m4a|https://cdn.openlark.local/review.m4a|04:32",
-            Self::Video => "产品发布演示.mp4|https://cdn.openlark.local/demo.mp4|02:18|1080p",
-            Self::FileAttachment => "Q4-架构评审报告.pdf|application/pdf|1420|https://cdn.openlark.local/q4-review.pdf",
-            Self::Poll => "下周技术分享主题投票\nRust GPU 渲染管线优化::5\nCRDT 离线协同架构::8\n企业安全治理与 DLP::3",
-            Self::Countdown => "OpenLark v2.0 正式发布|2026-12-31|28",
-            Self::Tabs => "方案概览::采用纯 Rust GPU 渲染引擎，支持桌面端、Web WASM 与 HarmonyOS NEXT。\n|||\n性能指标::冷启动 < 180ms，内存占用较 Electron 降低 72%。\n|||\n回滚预案::保留增量版本快照与本地离线草稿箱。",
+            Self::Image => "图片|||",
+            Self::Audio => "音频|||",
+            Self::Video => "视频|||",
+            Self::FileAttachment => "附件|||",
+            Self::Poll => "发起投票\n选项 A::0\n选项 B::0",
+            Self::Countdown => "里程碑倒计时||14",
+            Self::Tabs => "标签 1::内容 1\n|||\n标签 2::内容 2\n|||\n标签 3::内容 3",
             Self::SyncedBlock => "sync-release-notice|OpenLark 产品路线图|本同步块在多个文档间共享，任意位置修改将实时同步到所有引用处。",
-            Self::LinkPreview => "OpenLark 架构白皮书|https://openlark.dev/docs/architecture|openlark.dev|纯 Rust 驱动的协同文档、电子表格、多维表格与企业治理一体化套件。",
+            Self::LinkPreview => "链接|||",
             Self::SubpageToc => "文档大纲与子页面导航",
             Self::OpenPencil => r##"{"version":"0.8.5","name":"UI Metric Card","variables":{"primary":{"type":"color","value":"#3370FF"},"canvas":{"type":"color","value":"#FFFFFF"},"border":{"type":"color","value":"#DEE0E3"},"text":{"type":"color","value":"#1F2329"},"text-secondary":{"type":"color","value":"#646A73"},"success":{"type":"color","value":"#00B42A"}},"children":[{"id":"card-root","type":"frame","name":"Metric Card","x":24,"y":24,"width":380,"height":200,"layout":"vertical","gap":12,"padding":24,"cornerRadius":12,"fill":[{"type":"solid","color":"$canvas"}],"stroke":{"thickness":1,"fill":[{"type":"solid","color":"$border"}]},"children":[{"id":"card-title","type":"text","name":"Card Title","content":"Active Workspaces","fontSize":15,"fontWeight":500,"fill":[{"type":"solid","color":"$text-secondary"}]},{"id":"card-value","type":"text","name":"Metric Value","content":"12,840","fontSize":34,"fontWeight":700,"fill":[{"type":"solid","color":"$text"}]},{"id":"card-cta","type":"frame","name":"Primary Button","width":148,"height":36,"layout":"horizontal","justifyContent":"center","alignItems":"center","cornerRadius":8,"padding":[8,16],"fill":[{"type":"solid","color":"$primary"}],"children":[{"id":"card-cta-label","type":"text","name":"CTA Label","content":"View Report","fontSize":13,"fontWeight":600,"fill":[{"type":"solid","color":"#FFFFFF"}]}]}]}]}"##,
             _ => "",
@@ -379,7 +379,7 @@ impl PollData {
         if options.is_empty() {
             options.push(PollOption {
                 label: "选项 A".to_string(),
-                votes: 1,
+                votes: 0,
             });
             options.push(PollOption {
                 label: "选项 B".to_string(),
@@ -477,16 +477,15 @@ impl CountdownData {
             .copied()
             .unwrap_or("里程碑倒计时")
             .to_string();
-        let target_date = parts
-            .get(1)
-            .filter(|s| !s.is_empty())
-            .copied()
-            .unwrap_or("2026-12-31")
-            .to_string();
         let days_remaining = parts
             .get(2)
             .and_then(|s| s.parse::<i32>().ok())
             .unwrap_or(14);
+        let target_date = parts.get(1).filter(|s| !s.is_empty())
+            .map(|s| s.to_string()).unwrap_or_else(|| {
+                let today = openlark_core::project::today();
+                openlark_core::automation::date_add(&today, days_remaining.into()).unwrap_or(today)
+            });
         Self {
             title,
             target_date,
@@ -583,13 +582,13 @@ impl LinkPreviewData {
         let url = parts
             .get(1)
             .copied()
-            .unwrap_or("https://openlark.dev")
+            .unwrap_or_default()
             .to_string();
         let domain = parts
             .get(2)
             .filter(|s| !s.is_empty())
             .copied()
-            .unwrap_or("openlark.dev")
+            .unwrap_or_default()
             .to_string();
         let excerpt = parts.get(3).copied().unwrap_or("").to_string();
         Self {
