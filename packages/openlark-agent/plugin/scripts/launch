@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for cmd in "$(command -v node || true)" /opt/homebrew/bin/node /usr/local/bin/node; do
+  if test -x "$cmd" && "$cmd" -e 'process.exit(process.versions.node.split(".").map(Number).slice(0,2).reduce((a,b)=>a*100+b) >=2212 ? 0:1)'; then
+    exec "$cmd" "$root/dist/server.js" "$@"
+  fi
+done
+echo "OpenLark requires Node.js >=22.12." >&2
+exit 1

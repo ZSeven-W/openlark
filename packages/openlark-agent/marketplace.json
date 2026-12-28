@@ -1,0 +1,10 @@
+{
+  "name": "zseven-openlark",
+  "interface": {"displayName": "ZSeven · OpenLark"},
+  "plugins": [{
+    "name":"openlark",
+    "source":{"source":"local","path":"./plugins/openlark"},
+    "policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"},
+    "category":"Productivity"
+  }]
+}

@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>OpenLark · 本机确认</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7fa;
+      --paper: #fff;
+      --fg: #19202d;
+      --muted: #626b7b;
+      --edge: #e1e5eb;
+      --blue: #3158da;
+      --tint: #f0f4ff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #131519;
+        --paper: #1e2128;
+        --fg: #f5f6fa;
+        --muted: #abb4c5;
+        --edge: #353945;
+        --blue: #a7bbff;
+        --tint: #2b324a;
+      }
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font:
+        15px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    main {
+      max-width: 730px;
+      margin: clamp(24px, 9vh, 112px) auto;
+      padding: 0 22px;
+    }
+    header,
+    .bar,
+    .row,
+    label {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    header {
+      margin-bottom: 26px;
+      font-size: 18px;
+      font-weight: 650;
+    }
+    header small {
+      margin-left: auto;
+      font-weight: 400;
+    }
+    svg {
+      width: 30px;
+    }
+    section {
+      border: 1px solid var(--edge);
+      border-radius: 19px;
+      background: var(--paper);
+      padding: clamp(18px, 4vw, 34px);
+      box-shadow: 0 6px 22px #15234405;
+    }
+    h1 {
+      font-size: 24px;
+      line-height: 1.35;
+      letter-spacing: -0.6px;
+      margin: 0 0 8px;
+    }
+    p,
+    small,
+    footer {
+      color: var(--muted);
+      font-size: 14px;
+      margin: 4px 0;
+    }
+    footer {
+      text-align: center;
+      font-size: 13px;
+      margin-top: 18px;
+    }
+    #body {
+      margin-top: 22px;
+    }
+    h1,
+    p,
+    .row,
+    label,
+    b {
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+    .row,
+    label {
+      border-bottom: 1px solid var(--edge);
+      padding: 14px 0;
+    }
+    label {
+      cursor: pointer;
+    }
+    b,
+    strong {
+      font-weight: 590;
+    }
+    label small,
+    .row small {
+      margin-left: auto;
+    }
+    label:has(:checked) {
+      color: var(--blue);
+    }
+    .bar {
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      margin-top: 24px;
+    }
+    button,
+    a,
+    input {
+      font: inherit;
+      border-radius: 10px;
+      border: 1px solid var(--edge);
+      padding: 9px 16px;
+      color: inherit;
+      background: var(--paper);
+    }
+    button,
+    a {
+      display: inline-flex;
+      justify-content: center;
+      cursor: pointer;
+      text-decoration: none;
+      font-weight: 550;
+    }
+    button:hover,
+    a:hover {
+      filter: brightness(0.94);
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .primary {
+      background: #345be0;
+      border-color: transparent;
+      color: white;
+    }
+    input[type='search'] {
+      width: 100%;
+      margin-bottom: 6px;
+    }
+    input[type='checkbox'] {
+      height: 17px;
+      width: 17px;
+      flex-shrink: 0;
+      accent-color: #345be0;
+    }
+    #notice {
+      margin-top: 18px;
+      color: var(--blue);
+      white-space: pre-wrap;
+    }
+    #notice:empty,
+    [hidden] {
+      display: none !important;
+    }
+    #notice.error {
+      color: light-dark(#a6311d, #ffb7ab);
+    }
+    .delta {
+      display: grid;
+      align-items: baseline;
+      grid-template-columns: 1.1fr 2fr 20px 2fr;
+      gap: 12px;
+      padding: 15px 0;
+      border-bottom: 1px solid var(--edge);
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+    .delta b,
+    .delta span {
+      font-size: 17px;
+    }
+    .delta b {
+      color: var(--blue);
+    }
+    .delta .sentence {
+      font-size: 15px;
+      color: var(--fg);
+      font-weight: 400;
+    }
+    .delta mark {
+      background: var(--tint);
+      color: var(--blue);
+      border-radius: 4px;
+      font-weight: 650;
+    }
+    .delta small {
+      font-size: 13px;
+    }
+    details {
+      padding: 12px 0;
+      border-bottom: 1px solid var(--edge);
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 550;
+      overflow-wrap: anywhere;
+    }
+    pre {
+      background: var(--bg);
+      border-radius: 9px;
+      padding: 12px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font:
+        14px/1.65 ui-monospace,
+        monospace;
+    }
+    .files {
+      max-height: 42vh;
+      overflow: auto;
+    }
+    @media (max-width: 530px) {
+      main {
+        padding: 0 12px;
+      }
+      .delta {
+        grid-template-columns: 1fr 18px 1fr;
+      }
+      .delta small:first-child {
+        grid-column: 1/-1;
+      }
+      .bar button {
+        flex: auto;
+      }
+      label small {
+        font-size: 11px;
+      }
+      header small {
+        font-size: 12px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <svg viewBox="0 0 32 32">
+        <rect width="32" height="32" rx="8" fill="#375ee5" />
+        <path fill="#fff" d="M8 6h11l5 5v15H8z" />
+        <path fill="#bccbff" d="M19 6v5h5" />
+        <path fill="none" stroke="#375ee5" stroke-width="1.5" d="M11 11h5M11 16h10M11 20h10M15 15v8" /></svg
+      >OpenLark<small id="account">本机工作区</small>
+    </header>
+    <section>
+      <h1 id="title">正在读取本机草稿…</h1>
+      <p id="note"></p>
+      <div id="body"></div>
+      <div role="status" id="notice"></div>
+      <div class="bar" id="actions"></div>
+    </section>
+    <footer>仅在本机确认 · 返回对话后可继续核对</footer>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const secret = location.hash.slice(1) || sessionStorage.review
+    history.replaceState(null, '', '/')
+    window.addEventListener('hashchange', () => location.reload())
+    if (secret) sessionStorage.review = secret
+    let account,
+      busy = false
+    function el(tag, text, parent = $('body'), css = '') {
+      const e = document.createElement(tag)
+      e.textContent = text
+      e.className = css
+      parent.append(e)
+      return e
+    }
+    function notice(s, error = false) {
+      $('notice').className = error ? 'error' : ''
+      $('notice').textContent = s
+    }
+    function page(title, note) {
+      $('title').textContent = title
+      $('note').textContent = note
+      $('body').replaceChildren()
+      $('actions').replaceChildren()
+      notice('')
+    }
+    async function task(fn) {
+      if (busy) return
+      busy = true
+      $('actions').inert = $('body').inert = true
+      try {
+        await fn()
+      } catch (e) {
+        notice(e.message, true)
+      } finally {
+        busy = false
+        $('actions').inert = $('body').inert = false
+      }
+    }
+    function button(text, fn, primary = true) {
+      const b = el('button', text, $('actions'), primary ? 'primary' : '')
+      b.onclick = () => task(fn)
+      return b
+    }
+    async function request(op, args = {}) {
+      const res = await fetch('/ui', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-OpenLark': secret },
+        body: JSON.stringify({ op, key: account?.key, ...args }),
+      })
+      if (!res.ok) throw Error('此面板已过期，请从对话重新打开')
+      const { result, error } = await res.json()
+      if (error) throw Error(error)
+      return result
+    }
+    const name = (s) => s.path.replace(/\.openlark\.json$/, '')
+    function sentence(parent, text, other) {
+      const a = Array.from(text),
+        b = Array.from(other)
+      let start = 0,
+        end = 0
+      while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++
+      while (end < Math.min(a.length, b.length) - start && a.at(-end - 1) === b.at(-end - 1)) end++
+      // Keep an entire changed number legible, including unchanged leading digits.
+      while (start && /[0-9]/.test(a[start] || '') && /[0-9]/.test(a[start - 1])) start--
+      while (end && /[0-9]/.test(a.at(-end)) && /[0-9]/.test(a.at(-end - 1))) end--
+      parent.className = 'sentence'
+      parent.textContent = a.slice(0, start).join('')
+      el('mark', a.slice(start, a.length - end).join('') || (a.length ? '' : '空白'), parent)
+      parent.append(a.slice(a.length - end).join(''))
+    }
+    function preview(s) {
+      const p = s.pending
+      page('核对修改', name(s) + ' · 确认后只更新本机草稿')
+      for (const c of p.changes) {
+        const row = el('div', '', $('body'), 'delta')
+        const cell = s.view.kind === 'sheet' && /^[B-Z]([1-9]\d*)$/.exec(c.target)
+        const label = cell && s.view.display[Number(cell[1]) - 1]?.[0]
+        const description = label && label.length <= 14 ? label + '\n' : ''
+        el('small', description + c.target + (c.derived ? ' · 联动' : ''), row)
+        const from = el('span', c.before || '空白', row)
+        el('small', '→', row)
+        const to = el('b', c.after || '空白', row)
+        if (s.view.kind === 'doc' && c.before && c.after) {
+          sentence(from, c.before, c.after)
+          sentence(to, c.after, c.before)
+        }
+      }
+      for (const c of p.checks)
+        el(
+          'p',
+          c.a1 + ' 应为 ' + c.expected + '，计算结果 ' + c.actual + (c.passed ? ' · 通过' : ' · 未通过'),
+        )
+      for (const w of p.warnings) el('p', w)
+      button(
+        '放弃修改',
+        async () => {
+          await request('discard')
+          page('已放弃修改', s.path + ' 保持原样。')
+        },
+        false,
+      )
+      button('确认修改', async () => {
+        await request('apply')
+        page('已保存到本机', s.path + ' 已更新。云端副本保持原样。')
+      }).disabled = p.blocked || !p.changes.length
+    }
+    function login() {
+      page('登录 OpenLark', '在官方页面确认设备登录。本机只在当前会话内使用授权。')
+      async function start(region) {
+        notice('正在请求设备登录…')
+        let data = await request('login', { region })
+        page('在官方页面确认登录', '请核对设备名 OpenLark Agent，确认后回到这里。')
+        const link = el('a', '打开 ZSeven 登录页', $('body'), 'primary')
+        link.href = data.url
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+        notice('等待本人确认，链接 5 分钟内有效。')
+        const poll = async () => {
+          try {
+            data = await request('poll')
+            if (data.account) return await init()
+            setTimeout(poll, data.wait + 200)
+          } catch (e) {
+            login()
+            notice(e.message, true)
+          }
+        }
+        setTimeout(poll, data.wait + 200)
+      }
+      button('全球站', () => start('tech'), false)
+      button('中国大陆站', () => start('cn'))
+    }
+    function save(items) {
+      page('保存私有副本', '展开文件可核对内容。保存为独立的 Excel 或 Word 附件，之后修改不会自动同步。')
+      const remaining = new Set(items)
+      for (const s of items) {
+        const row = el('details', '')
+        el('summary', name(s) + (s.view.kind === 'sheet' ? '.xlsx' : '.docx'), row)
+        el(
+          'pre',
+          s.view.kind === 'sheet' ? s.view.display.map((r) => r.join('    ')).join('\n') : s.view.markdown,
+          row,
+        )
+        s.row = row
+      }
+      const b = button('确认保存 ' + items.length + ' 份', async () => {
+        b.disabled = true
+        for (const s of remaining) {
+          notice('正在保存 ' + name(s) + '…')
+          const { saved } = await request('save', { path: s.path })
+          s.row.firstChild.textContent = saved.name + ' · 已保存'
+          remaining.delete(s)
+        }
+        notice('已收到全部保存回执。')
+        b.remove()
+      })
+    }
+    async function choose() {
+      page('从云端打开', '选中的附件会在 ~/OpenLark 生成独立草稿。同名文件自动保留两份。')
+      notice('正在读取云端列表…')
+      const { files } = await request('list')
+      notice(files.length ? '' : '暂无支持的云端文件')
+      const search = el('input', '')
+      search.type = 'search'
+      search.placeholder = '搜索文件名'
+      const rows = el('div', '', $('body'), 'files')
+      const selected = new Set()
+      const b = button('打开所选文件', async () => {
+        notice('正在打开 ' + selected.size + ' 份文件…')
+        const { results } = await request('open', { ids: [...selected] })
+        const count = results.filter((r) => r.path).length
+        page('已打开 ' + count + ' 份文件', '返回对话后，可按下方名称继续工作。')
+        for (const r of results)
+          el('div', r.path || files.find((f) => f.id === r.id).name + ' · ' + r.error, $('body'), 'row')
+      })
+      b.disabled = true
+      const counts = new Map()
+      for (const file of files) counts.set(file.name, (counts.get(file.name) || 0) + 1)
+      for (const file of files) {
+        const row = el('label', '', rows)
+        const check = el('input', '', row)
+        check.type = 'checkbox'
+        el('span', file.name, row)
+        el(
+          'small',
+          (counts.get(file.name) > 1 ? '同名 · ' + file.id.slice(0, 6) + ' · ' : '') +
+            Math.ceil(file.size / 1024) +
+            ' KB',
+          row,
+        )
+        check.onchange = () => {
+          if (check.checked) selected.add(file.id)
+          else selected.delete(file.id)
+          b.disabled = !selected.size || selected.size > 10
+          b.textContent = selected.size ? '打开所选 ' + selected.size + ' 份' : '打开所选文件'
+          notice(selected.size > 10 ? '每次最多 10 份' : '')
+        }
+      }
+      search.oninput = () =>
+        [...rows.children].forEach(
+          (row, i) => (row.hidden = !files[i].name.toLowerCase().includes(search.value.toLowerCase())),
+        )
+    }
+    async function init() {
+      const data = await request('init')
+      account = data.account
+      if (data.applied)
+        return page(
+          data.applied === 'apply' ? '已保存到本机' : '已放弃修改',
+          '这份建议已处理，可返回对话核对当前版本。',
+        )
+      if (data.intent === 'preview') return preview(data.items[0])
+      if (!account) return login()
+      $('account').textContent = (account.region === 'cn' ? '中国大陆站' : '全球站') + ' · ' + account.name
+      if (data.intent === 'logout') {
+        page('退出登录', 'Antigravity 和 Codex 将同时退出本机会话。已保存的文件会保留。')
+        button('确认退出', async () => {
+          await request('logout')
+          $('account').textContent = '本机工作区'
+          page('已退出登录', '会话授权已撤销。')
+        })
+      } else if (data.intent === 'save') save(data.items)
+      else if (data.intent === 'open') await choose()
+      else {
+        page('已登录 OpenLark', '可返回 Antigravity 或 Codex 继续工作。')
+        const { usage } = await request('quota')
+        el(
+          'p',
+          '云空间已用 ' +
+            (usage.used / 1024 ** 2).toFixed(1) +
+            ' MB，共 ' +
+            (usage.limit / 1024 ** 3).toFixed(2) +
+            ' GB',
+        )
+      }
+    }
+    task(init)
+  </script>
+</html>

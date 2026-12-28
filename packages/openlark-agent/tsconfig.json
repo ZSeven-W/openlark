@@ -1,0 +1,4 @@
+{
+  "extends": "../openlark-dsh/tsconfig.json",
+  "include": ["src"]
+}

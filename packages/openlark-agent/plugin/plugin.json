@@ -1,0 +1,51 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "openlark",
+  "version": "0.1.0-rc.3",
+  "description": "Review Excel and Word together. Keep local drafts, verify formulas, and open private OpenLark copies across agents.",
+  "author": {
+    "name": "ZSeven-W",
+    "url": "https://github.com/ZSeven-W"
+  },
+  "repository": "https://github.com/ZSeven-W/openlark",
+  "homepage": "https://github.com/ZSeven-W/openlark",
+  "license": "SEE LICENSE IN LICENSE",
+  "keywords": [
+    "openlark",
+    "spreadsheet",
+    "document",
+    "xlsx",
+    "docx"
+  ],
+  "displayName": "OpenLark",
+  "logo": "assets/icon.svg",
+  "suggestedPrompts": [
+    "核对报价和客户方案的金额。",
+    "从 OpenLark 云端打开报价和方案。"
+  ],
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "OpenLark",
+        "shortDescription": "Work on local Excel and Word drafts across agents",
+        "longDescription": "Review formulas, propose changes, and carry drafts across Codex and Antigravity. Files stay in ~/OpenLark. Use the local confirmation panel for edits and private OpenLark cloud copies. Requires Node.js 22.12+ and a local Mac.",
+        "developerName": "ZSeven-W",
+        "category": "Productivity",
+        "capabilities": [
+          "Review Excel",
+          "Edit Word",
+          "Open private copies"
+        ],
+        "websiteURL": "https://github.com/ZSeven-W/openlark",
+        "defaultPrompt": [
+          "核对报价和客户方案的金额。",
+          "从 OpenLark 云端打开报价和方案。"
+        ],
+        "brandColor": "#375EE5",
+        "composerIcon": "./assets/icon.svg",
+        "logo": "./assets/icon.svg"
+      }
+    }
+  }
+}

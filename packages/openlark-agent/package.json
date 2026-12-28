@@ -1,0 +1,20 @@
+{
+  "name": "@zseven-w/openlark-agent",
+  "version": "0.1.0-rc.3",
+  "private": true,
+  "type": "module",
+  "description": "One lightweight OpenLark plugin for Antigravity and Codex",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": {"node": ">=22.12"},
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/build.mjs && node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@zseven-w/dsh-openlark": "workspace:*",
+    "esbuild": "0.28.2",
+    "typescript": "~5.6.3"
+  }
+}

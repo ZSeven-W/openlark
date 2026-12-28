@@ -124,7 +124,7 @@ export class Cloud {
       return {login:'无法确认',files:[]}
     return {login,files}
   }
-  constructor(private office: Office, private transport: typeof fetch = globalThis.fetch) {}
+  constructor(private office: Office, private transport: typeof fetch = globalThis.fetch, private deviceName = 'DSH OpenLark') {}
   private async send(url:string, init:RequestInit = {}) {
     const res = await this.transport(url, {...init, credentials:'omit', redirect:'error', signal:AbortSignal.timeout(25_000)})
     if (res.ok) return res
@@ -197,7 +197,7 @@ export class Cloud {
       s.pair = undefined
       const verifier = randomBytes(32).toString('base64url')
       const platform = process.platform === 'darwin' ? 'desktop_macos' : process.platform==='win32' ? 'desktop_windows' : 'desktop_linux'
-      const p = await this.json(login(region)+'start',post({device_name:'DSH OpenLark',platform,
+      const p = await this.json(login(region)+'start',post({device_name:this.deviceName,platform,
         challenge:hash(verifier).digest('base64url'),challenge_method:'S256'}))
       const id = p.pairing_id
       check(typeof id==='string' && token.test(id) && p.verification_uri===issuer(region)+'/login?device_pairing='+id)
