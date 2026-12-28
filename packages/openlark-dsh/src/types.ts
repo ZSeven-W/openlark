@@ -13,6 +13,8 @@ export type Change = { target: string; before: string; after: string; derived?: 
 export type View = { kind: 'doc'; markdown: string } | { kind: 'sheet'; rows: Cell[][]; display: string[][] }
 export type Format = 'md' | 'docx' | 'csv' | 'xlsx'
 export type Source = { path: string; revision: string }
+export type Brief = Source & { lines: number[]; range: string }
+export type Receipt = { name: string; revision: string; digest: string }
 export type Recent = { path: string; kind: Draft['kind']; current: boolean; at: number; sourcePath?: string }
 export type Proposal = { id: string; changes: Change[]; checks: CheckResult[]; warnings: string[]; blocked: boolean }
 export type State = {
@@ -22,10 +24,12 @@ export type State = {
   view: View
   pending?: Proposal
   exported?: string
+  lastExport?: { name: string; matchesDraft: boolean; file: 'unchanged' | 'changed' | 'missing' | 'unverified' }
+  brief?: Brief
   source?: Source & { stale: boolean }
 }
 export type Request =
-  | { action: 'create'; path: string; draft: Draft; source?: Source }
+  | { action: 'create'; path: string; draft: Draft; source?: Source; brief?: Brief }
   | { action: 'import'; path: string; name: string; data: string }
   | { action: 'read'; path: string }
   | { action: 'propose'; path: string; revision: string; operations: Operation[]; constraints?: Constraint[]; source?: Source }

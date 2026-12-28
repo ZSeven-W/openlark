@@ -261,6 +261,7 @@ function Editor({path, send, resource, onOpen, onImport}: Props) {
         <span className="ol-grow ol-truncate" title={source.path}>来源表 · {shortName(source.path)}</span>
         {onOpen && <button disabled={busy || dirty} onClick={() => onOpen(source.path)}>打开来源表</button>}
       </div>
+      {state.brief && <span>需求摘自「{shortName(state.brief.path)}」，同步仅更新报价区 {state.brief.range}。</span>}
       {source.stale ? <b role="alert">来源表已变动，请同步并确认后再导出。</b>
         : <span>已引用保存时的金额。改表后需确认同步，正文不会自动改写。</span>}
       {!source.stale && checkSource && dirty && <span role="status">处理当前修改后会重新核对来源表。</span>}

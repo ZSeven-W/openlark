@@ -1,7 +1,8 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { Workspace, filename, checkedSource, type Files, type Policy } from './storage.js'
-import type { Draft, Reply, Request, State, Proposal, Source, Recent, CheckResult, Constraint } from './types.js'
+import type { Draft, Reply, Request, State, Proposal, Source, Recent, CheckResult, Constraint, Receipt } from './types.js'
 
+import { checkedBrief, quoteTable, quoteText, syncQuote } from './quote.js'
 import { Recents } from './recents.js'
 
 // scripts/build.mjs emits the WASM-initializing runtime as dist/engine.js.
@@ -46,7 +47,7 @@ export class Office {
       if (value === undefined || value === '') throw new Error('来源表中没有可引用的值 ' + col + row)
       return value
     })
-    return { fill, review: constraints === undefined ? undefined : checkSource(sheet.draft, constraints) }
+    return { fill, view, review: constraints === undefined ? undefined : checkSource(sheet.draft, constraints) }
   }
 
   private proposals = new Map<string, Pending>()
@@ -67,8 +68,15 @@ export class Office {
       try {
         if (last) await last
         scope.signal?.throwIfAborted()
-        const state = await this.dispatch(workspace, JSON.stringify([key, scope.session]), request)
-        await this.recents.touch(scope.policy, scope.session, state)
+        let receipt: Receipt | undefined
+        const state = await this.dispatch(workspace, JSON.stringify([key, scope.session]), request, value => { receipt = value })
+        if (request.action === 'read') {
+          const last = this.recents.receipt(scope.policy, path)
+          if (last) state.lastExport = {
+            name: last.name, matchesDraft: last.revision === state.revision, file: await workspace.exportStatus(last),
+          }
+        }
+        await this.recents.touch(scope.policy, scope.session, state, receipt)
         return { ok: true, state }
       } finally {
         release()
@@ -82,7 +90,7 @@ export class Office {
     }
   }
 
-  private async dispatch(ws: Workspace, key: string, r: Request): Promise<State> {
+  private async dispatch(ws: Workspace, key: string, r: Request, record: (receipt: Receipt) => void): Promise<State> {
     const { normalizeDraft, render, preview, exportFile, importOffice } = await runtime()
     const { path } = r
     const now = Date.now()
@@ -91,6 +99,8 @@ export class Office {
       if (await ws.exists(path)) throw new Error('同名草稿已存在，请打开已有文件或换个文件名')
       let draft: Draft
       let source: Source | undefined
+      const brief = r.action === 'create' && r.brief ? checkedBrief(r.brief) : undefined
+      if (brief && (r.action !== 'create' || !r.source)) throw new Error('需求方案必须同时提供来源表格')
       if (r.action === 'import') {
         if (typeof r.data !== 'string' || r.data.length > 2796204 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(r.data))
           throw new Error('文件为空、过大或编码无效')
@@ -100,13 +110,23 @@ export class Office {
         if (r.source !== undefined) {
           if (draft.kind !== 'doc') throw new Error('仅文档可引用来源表')
           source = checkedSource(r.source)
-          const { fill } = await this.sourceValues(ws, source, path)
-          draft = normalizeDraft({ kind: 'doc', markdown: fill(draft.markdown) })
+          const { fill, view } = await this.sourceValues(ws, source, path)
+          let markdown: string
+          if (brief) {
+            const doc = await ws.load(brief.path)
+            if (doc.revision !== brief.revision || doc.draft.kind !== 'doc')
+              throw new Error('需求版本已变化或类型不符，请重新读取需求文档')
+            markdown = quoteText(doc.draft.markdown, brief, quoteTable(view, brief))
+          } else {
+            markdown = fill(draft.markdown)
+          }
+          draft = normalizeDraft({ kind: 'doc', markdown })
         }
       }
-      const revision = await ws.save(path, draft, undefined, false, source)
+      const revision = await ws.save(path, draft, undefined, false, source, brief)
       this.proposals.delete(key)
       return { path, revision, canUndo: false, view: render(draft),
+        ...(brief ? { brief } : {}),
         ...(source ? { source: { ...source, stale: false } } : {}) }
     }
     const saved = await ws.load(path)
@@ -116,6 +136,7 @@ export class Office {
     if (r.action !== 'read' && revision !== r.revision) throw new Error('原稿已修改，请刷新后重新预览')
     const pending = this.proposals.get(key)
     const state: State = { path, revision, canUndo: !!saved.previous, view: render(draft) }
+    if (saved.brief) state.brief = checkedBrief(saved.brief)
     let link = saved.source
     const stale = async (source: Source) => {
       try { return (await ws.load(source.path)).revision !== source.revision }
@@ -134,8 +155,14 @@ export class Office {
           const linked = await this.sourceValues(ws, source, path, r.constraints)
           const { fill } = linked
           review = linked.review
-          operations = operations.map(op => op.op === 'replaceMarkdown' ? { ...op, markdown: fill(op.markdown) }
-            : 'text' in op ? { ...op, text: fill(op.text) } : op)
+          if (state.brief && source.revision !== link?.revision) {
+            // Scope is an excerpt, independent of price updates. Free-form edits
+            // can be proposed separately with an explicit, visible diff.
+            operations = syncQuote(draft.markdown, quoteTable(linked.view, state.brief))
+          } else {
+            operations = operations.map(op => op.op === 'replaceMarkdown' ? { ...op, markdown: fill(op.markdown) }
+              : 'text' in op ? { ...op, text: fill(op.text) } : op)
+          }
         }
         const result = preview(draft, operations, source ? undefined : r.constraints)
         const { next, changes } = result
@@ -180,6 +207,7 @@ export class Office {
         if (link && await stale(link)) throw new Error('来源表有更新或已移除，请核对并同步文档后再导出')
         const bytes = await exportFile(draft, r.format)
         state.exported = await ws.export(path, r.format, bytes, r.output)
+        record({ name: state.exported, revision, digest: createHash('sha256').update(bytes).digest('hex') })
         break
       }
       default:

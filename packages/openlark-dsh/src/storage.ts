@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { open, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
-import type { Draft, Format, Source } from './types.js'
+import type { Brief, Draft, Format, Receipt, Source, State } from './types.js'
 
 // Narrow structural types keep all DSH runtime packages supplied by the host.
 export interface Policy {
@@ -58,6 +58,7 @@ export interface Stored {
   draft: Draft
   previous?: Draft
   source?: Source
+  brief?: Brief
   previousSource?: Source
   revision: string
   version: unknown
@@ -113,10 +114,11 @@ export class Workspace {
     return {
       draft: record.draft, previous: record.previous, revision: revisionOf(data), version: info.version,
       source: record.source ? checkedSource(record.source) : undefined,
+      brief: record.brief,
       previousSource: record.previousSource ? checkedSource(record.previousSource) : undefined,
     }
   }
-  async save(name: string, draft: Draft, base?: Stored, undo = false, source = undo ? base?.previousSource : base?.source) {
+  async save(name: string, draft: Draft, base?: Stored, undo = false, source = undo ? base?.previousSource : base?.source, brief = base?.brief) {
     this.writable()
     const target = await this.target(filename(name))
     const data =
@@ -125,6 +127,7 @@ export class Workspace {
         id: randomUUID(),
         draft,
         ...(source ? { source } : {}),
+        ...(brief ? { brief } : {}),
         ...(base && !undo ? { previous: base.draft } : {}),
         ...(base?.source && !undo ? { previousSource: base.source } : {}),
       }) + '\n'
@@ -134,6 +137,19 @@ export class Workspace {
       : { kind: 'createIfAbsent' as const }
     const saved = await this.fs.writeText(target, data, intent, this.signal, this.policy)
     return revisionOf(saved.after)
+  }
+  async exportStatus(receipt: Receipt): Promise<NonNullable<State['lastExport']>['file']> {
+    try {
+      const target = await this.target(receipt.name)
+      const info = await this.fs.stat(target, this.signal)
+      if (!info) return 'missing'
+      if (info.type !== 'file' || (info.size ?? 0) > 2 * MAX_FILE) return 'unverified'
+      const data = await this.fs.readBytes(target, this.signal, 2 * MAX_FILE)
+      return createHash('sha256').update(data).digest('hex') === receipt.digest ? 'unchanged' : 'changed'
+    } catch {
+      this.signal?.throwIfAborted()
+      return 'unverified'
+    }
   }
   async export(name: string, format: Format, bytes: Uint8Array, output?: string) {
     this.writable()

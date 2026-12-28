@@ -276,3 +276,51 @@ test('import creates a separate checked copy and cannot replace an existing draf
   assert.equal((await office.run(scope, {...copy,path:'其他.openlark.json',data:'broken'})).ok,false)
   assert.equal((await run(read)).revision, revision)
 })
+
+test('a client quote is built only from whole brief lines and an explicit sheet range; repricing cannot expand scope', async t => {
+  const { run, office, scope } = await setup(t)
+  const req = '新需求.openlark.json', quote = '项目报价.openlark.json'
+  const sourceDoc = await run({ ...create, path: req, draft: { kind: 'doc',
+    markdown: '# 新项目需求\n内部成本保密。\n只交付首页和活动页，不含购买。\n付款方式待确认。{{B2}}' } })
+  const original = await run({ action:'create', path:quote,
+    draft:{kind:'sheet', rows:[['项目','价格','内部底价'],['设计',100,50],['合计','=SUM(B2:B2)',null]]} })
+  const brief = { path:req, revision:sourceDoc.revision, lines:[4,3,3], range:'A1:B3' }
+  const request = { ...create, draft:{kind:'doc',markdown:'新增详情页面，首付五成。'},
+    brief, source:{path:quote,revision:original.revision} }
+  for (const v of [{lines:[]},{lines:[1]},{lines:[2,7]},{range:'A1:D5'},{revision:original.revision}]) {
+    assert.equal((await office.run(scope,{...request,brief:{ ...brief,...v }})).ok,false)
+  }
+  const saved=await run(request)
+  assert.deepEqual(saved.brief.lines,[3,4])
+  assert.match(saved.view.markdown,/只交付首页和活动页，不含购买。\n\n付款方式待确认。{{B2}}/)
+  assert.doesNotMatch(saved.view.markdown,/内部|详情|首付/)
+  assert.match(saved.view.markdown,/\| 合计 \| 100 \|/)
+  const p = await run({ action:'propose', path:quote, revision:original.revision,
+    operations:[{op:'setCell',a1:'B2',value:125}] })
+  const changed = await run({...approve(p),path:quote})
+  const sync = { ...propose(saved.revision, '新增一个详情页'), source:{path:quote,revision:changed.revision} }
+  const updated = await run(approve(await run(sync)))
+  assert.equal(updated.view.markdown,saved.view.markdown.replaceAll('100','125'))
+  assert.deepEqual(updated.brief,saved.brief)
+  const restored = await run({action:'undo',path,revision:updated.revision})
+  assert.equal(restored.view.markdown,saved.view.markdown)
+  assert.equal(restored.source.stale,true)
+  const syncAgain = { ...sync, revision:restored.revision, operations:[] }
+  assert.equal((await run(approve(await run(syncAgain)))).view.markdown, updated.view.markdown)
+})
+
+test('read verifies a local static export separately from its saved draft, including missing and replaced files', async t => {
+  const { run, root } = await setup(t)
+  const {revision} = await run(create)
+  const output='外发.docx'
+  await run({action:'export',path,format:'docx',output,revision})
+  assert.deepEqual((await run(read)).lastExport,{name:output,matchesDraft:true,file:'unchanged'})
+  await run(approve(await run(propose(revision))))
+  assert.deepEqual((await run(read,'another')).lastExport,{name:output,matchesDraft:false,file:'unchanged'})
+  await writeFile(join(root,output),'manually edited')
+  assert.equal((await run(read)).lastExport.file,'changed')
+  await rm(join(root,output))
+  assert.equal((await run(read)).lastExport.file,'missing')
+  await symlink(join(root,path),join(root,output))
+  assert.equal((await run(read)).lastExport.file,'unverified')
+})

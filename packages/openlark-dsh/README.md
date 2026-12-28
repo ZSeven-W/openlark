@@ -7,7 +7,7 @@
 本版为主仓内的开发预览包，已在 DSH Web 0.2.2-rc.1 测试。请使用符合宿主要求的 Node.js（该版本需要 24.9 或更高版本）和 pnpm。关闭正在使用该配置的 DSH 后，在安装包所在目录运行以下命令。建议先选独立测试工作区。
 
 ```sh
-dsh plugin --profile web add "$PWD/zseven-w-dsh-openlark-0.1.0-rc.7.tgz"
+dsh plugin --profile web add "$PWD/zseven-w-dsh-openlark-0.1.0-rc.9.tgz"
 dsh web
 ```
 
@@ -18,7 +18,13 @@ dsh web
 - 在右侧栏拖入一个 .xlsx 或 .docx，或点按钮选文件。导入会新建可编辑草稿，不改源文件。也可在 DSH 聊天中随消息附上文件，请模型整理。聊天附件限本轮，重名时请更名后再试。
 - 直接说「把设计单价调到 4500，省下来的补给开发，合计保持不变，先给我看」。模型可以根据会话内最近使用的文件找到报价，确认后再说「根据刚才的报价和需求写一份客户方案」。
 - 关联文档按已保存的来源版本生成。点击「打开来源表」可核对原数据。来源变化时，刷新文档会提示复核并暂停导出。让模型按新表同步方案，检查预览后确认。不会自动改写已有文档。
-- 回到 OpenLark 首页可从「最近文件」进入本会话或工作区其他会话的草稿。最多记住 24 份文件，每份保留最近 12 个会话的关联。DSH 本地存储只记录文件名、类型、来源文件名、时间和工作区及会话的散列标识。宿主未提供存储时仅在当前进程内有效。
+- 回到 OpenLark 首页可从「最近文件」进入本会话或工作区其他会话的草稿。最多记住 24 份文件，每份保留最近 12 个会话的关联。最近文件在 DSH 本地记录文件名、类型、来源文件名、时间和工作区及会话的散列标识。另为每份草稿保留最新一次导出的文件名、版本和文件摘要，不存正文。宿主未提供存储时仅在当前进程内有效。
+
+## 按原始需求报价
+
+- 用报价表和 Word 需求写客户方案时，模型选取需要的完整需求段落和报价区域。插件按原文和已保存的表格生成工作稿。请检查是否选全限制条件、是否包含内部信息。报价更新时，关联方案只同步报价区域，范围变更可另行提出并确认。
+- 询问「改报价后，方案和已经导出的 Word 会跟着改吗」时，插件能分别核对来源版本、最近一次导出对应的草稿版本以及文件是否仍与导出时相同。较早导出、被移走的文件或本机无法读取的副本不能据此核实。导出的 Word 不会跟随草稿更新。
+- 在支持按会话限制工具的 DSH 中，识别到明确的中文办公请求且有相应工作稿或附件时，仅在本轮提供办公相关工具。纯核实已有文件时只需最近文件和读取。混合编程、意图不明或用户在处理中追加要求时保留普通工具。此判断用于改善交互，不能替代宿主权限控制。
 
 ## 试一张报价表
 
@@ -60,6 +66,6 @@ cd packages/openlark-dsh
 npm pack
 ```
 
-服务端注册 `openlark_create`、`openlark_read`、`openlark_propose`、`openlark_export` 及 openlark_recent、openlark_import、openlark_report。根据表格写文档时传入 source（表格的 path 和 revision），用 {{D5}} 等引用插入已保存的计算值。建议工具接收最新的 `revision`、操作列表和可选的 `constraints`，如 `[{"a1":"B5","equals":30000}]`。确认、放弃和撤销通过 DSH Web 的 Connection 认证接口 发起，限宿主所有者操作。宿主提供 React、工具注册、会话、文件系统和工作区权限。安装包已包含引擎与 WASM。
+服务端注册 `openlark_create`、`openlark_read`、`openlark_propose`、`openlark_export` 及 openlark_recent、openlark_import、openlark_report。根据表格写文档时传入 source（表格的 path 和 revision），普通报告用 {{D5}} 等引用插入已保存的计算值。来自需求文档的客户方案传 brief（需求文档的 path、revision、正文行号 lines、表格范围 range）代替 markdown。同步这种方案的报价传入最新 source 和空 operations。建议工具接收最新的 `revision`、操作列表和可选的 `constraints`，如 `[{"a1":"B5","equals":30000}]`。确认、放弃和撤销通过 DSH Web 的 Connection 认证接口 发起，限宿主所有者操作。宿主提供 React、工具注册、会话、文件系统和工作区权限。安装包已包含引擎与 WASM。
 
 基于 [OpenLark SDK](https://github.com/ZSeven-W/openlark)（Copyright © 2026 ZSeven-W）开发。许可条款见 [LICENSE](LICENSE)。
