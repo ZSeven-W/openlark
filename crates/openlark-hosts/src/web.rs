@@ -229,9 +229,12 @@ impl OpenLarkWebHost {
     }
 
     pub fn project_quota(&mut self, used: f64, limit: f64) {
-        self.host.update_entity(&self.view,|v,_|{
-            v.workbench.remaining = (limit.is_finite() && limit>0. && used.is_finite() && used>=0.)
-                .then(|| (limit as u64).saturating_sub(used as u64));
+        self.host.update_entity(&self.view, |v, cx| {
+            let valid = limit.is_finite() && limit > 0. && used.is_finite() && used >= 0.;
+            v.hosted.used = if valid { used as u64 } else { 0 };
+            v.hosted.limit = if valid { limit as u64 } else { 0 };
+            v.workbench.remaining = valid.then(|| v.hosted.limit.saturating_sub(v.hosted.used));
+            cx.notify();
         });
     }
 

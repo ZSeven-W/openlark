@@ -4,6 +4,7 @@ import { openShare } from "./share.js";
 import { command, openCloud, bindCloud, readWorkspace } from "./cloud.js";
 import { accountPanel } from "./account.js";
 import { mountHome } from "./home.js";
+import { scheduleWarmup } from "./editor-warmup.js";
 
 const $ = (id) => document.getElementById(id);
 function progressBox() {
@@ -12,14 +13,18 @@ function progressBox() {
   const retry = $("load-retry");
   const preview = $("open-preview");
   const back = $("load-back");
+  let reveal;
   function hide() {
+    clearTimeout(reveal);
     box.hidden = true;
     preview.replaceChildren();
     retry.onclick = back.onclick = null;
   }
   return {
     show(label, cancel) {
-      box.hidden = false;
+      hide();
+      // Warm navigation usually finishes inside this interval.
+      reveal = setTimeout(() => { box.hidden = false; }, 220);
       retry.hidden = preview.hidden = true;
       preview.replaceChildren();
       meter.hidden = false;
@@ -33,6 +38,7 @@ function progressBox() {
       };
     },
     progress(percent) {
+      if (meter.hidden) return;
       meter.value = percent;
       $("load-percent").textContent = percent >= 100 ? t("正在渲染") : percent + "%";
     },
@@ -42,6 +48,7 @@ function progressBox() {
       preview.hidden = false;
     },
     error(message, again) {
+      clearTimeout(reveal);
       box.hidden = false;
       meter.hidden = true;
       retry.hidden = !again;
@@ -149,27 +156,10 @@ async function start() {
   }
   const home = $("openlark-home");
   mountHome(home, cloud, enter, ui);
-  // Only prepare the requested editor after deliberate pointer intent.
-  // Opening a profile or typing in search never pulls in WebAssembly.
-  if (!navigator.connection?.saveData) {
-    let hover;
-    home.addEventListener("pointerover", e => {
-      clearTimeout(hover);
-      const row=e.target.closest("[data-open]");
-      if (!row || e.pointerType!=="mouse") return;
-      const d=cloud.docs.find(doc=>String(doc.id)===row.dataset.open);
-      if (!d || d.kind==="folder")return;
-      hover=setTimeout(()=>{
-        if(!row.isConnected||!row.matches(":hover"))return;
-        import(editorURL)
-          .then(m=>m.preload(d.kind==="board"?"whiteboard":d.kind)).catch(()=>{});
-      },450);
-    });
-    home.addEventListener("exit-home",()=>clearTimeout(hover),{once:true});
-  }
   profile.refresh();
   splash.remove();
   performance.mark("openlark-home-ready");
+  scheduleWarmup({ home, active: ui.active, load: () => import(editorURL) });
 }
 if (mountShell()) start().catch(() => {
   $("openlark-progress").hidden = true;

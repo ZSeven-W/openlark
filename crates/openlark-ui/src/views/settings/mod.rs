@@ -4,6 +4,7 @@ pub(crate) mod feedback;
 mod feedback_input;
 mod general;
 mod languages;
+pub mod storage;
 mod knowledge;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hosted;

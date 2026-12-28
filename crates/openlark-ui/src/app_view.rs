@@ -310,13 +310,13 @@ pub struct OpenLarkAppView {
     pub drive_filter: DriveFilter,
 
     pub server_connected: bool,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub hosted: crate::views::settings::hosted::HostedPanel,
+    pub hosted: crate::views::settings::storage::HostedPanel,
     pub(crate) feedback: crate::views::settings::feedback::Feedback,
     pub(crate) knowledge_model: crate::views::knowledge_model::KnowledgeModel,
     pub(crate) links:crate::cloud_links::Panel,
     pub(crate) evidence_block:Option<u64>,
     pub web_storage: bool,
+    pub(crate) demo_workspace: bool,
     pub web_action: Option<&'static str>,
     pub server_url: String,
     pub remote_peers: Vec<RemotePeer>,
@@ -348,6 +348,8 @@ pub struct OpenLarkAppView {
     pub new_title_input: Entity<InputState>,
     pub server_url_input: Entity<InputState>,
     pub invite_email_input: Entity<InputState>,
+    pub org_email_input: Entity<InputState>,
+    pub org_department_input: Entity<InputState>,
     pub rename_input: Entity<InputState>,
     pub wiki_name_input: Entity<InputState>,
     pub kg_search_input: Entity<InputState>,
@@ -387,9 +389,14 @@ impl OpenLarkAppView {
         server_url: Option<String>,
         initial: Option<WorkspaceSnapshot>,
     ) -> Entity<Self> {
+        // Construct sample shelves only for the explicit, standalone demo.
+        let demo = initial.is_none() && server_url.is_none();
         let web_storage = initial.is_some();
         #[allow(unused_mut)]
-        let mut snapshot = initial.unwrap_or_else(default_snapshot);
+        let mut snapshot = initial.unwrap_or_else(|| {
+            if demo { default_snapshot() }
+            else { openlark_core::hosted::workspace(None, String::new(), openlark_core::project::today()) }
+        });
         #[allow(unused_mut)]
         let mut connected = false;
         let resolved_url = server_url
@@ -444,7 +451,7 @@ impl OpenLarkAppView {
             .and_then(|w| w.sheets.first())
             .and_then(|ws| ws.get_cell(1, 3))
             .map(|c| c.raw.clone())
-            .unwrap_or_else(|| "=B2*C2".to_string());
+            .unwrap_or_default();
         let first_wiki_id = snapshot.wiki_spaces.first().map(|s| s.id);
         let tree_roots = build_drive_tree_nodes(&snapshot.docs);
 
@@ -464,6 +471,8 @@ impl OpenLarkAppView {
         });
         let invite_email_input =
             app.new_entity(|_| InputState::new("").with_placeholder("输入邮箱邀请协作者"));
+        let org_email_input = app.new_entity(|_| InputState::new("").with_placeholder("name@example.com"));
+        let org_department_input = app.new_entity(|_| InputState::new(""));
         let rename_input = app.new_entity(|_| InputState::new("").with_placeholder("输入新名称…"));
         let kg_search_input = app.new_entity(|_| {
             InputState::new("").with_placeholder(crate::i18n::t(Default::default(), "kg.search"))
@@ -503,7 +512,10 @@ impl OpenLarkAppView {
         let board_canvas = app.new_entity(|_| CanvasSurfaceState::new(Density::Default));
         let slides_canvas = app.new_entity(|_| CanvasSurfaceState::new(Density::Default));
         let toasts = app.new_entity(|_| ToastStackState::new());
-        let openpencil = crate::views::openpencil_studio::OpenPencilState::new(app);
+        let mut openpencil = crate::views::openpencil_studio::OpenPencilState::new(app);
+        if !demo {
+            openpencil.doc = crate::views::openpencil_embed::create_blank_op_doc("Untitled Design");
+        }
         let initial_sync_status = if connected {
             "同步中...".to_string()
         } else {
@@ -522,9 +534,9 @@ impl OpenLarkAppView {
         app.new_entity(|cx| {
             let mut view = Self {
                 workbench: Default::default(),
+                active_workspace_id: snapshot.workspaces.first().map_or(1, |w| w.id),
                 snapshot,
                 active_module: NavModule::Home,
-                active_workspace_id: 1,
                 home_tab: HomeTab::Recent,
                 home_view_kind: HomeViewKind::List,
                 home_kind_filter: "all".to_string(),
@@ -646,13 +658,13 @@ impl OpenLarkAppView {
                 base_mode: BaseViewMode::Grid,
                 drive_filter: DriveFilter::All,
                 server_connected: connected,
-                #[cfg(not(target_arch = "wasm32"))]
                 hosted: Default::default(),
                 links:Default::default(),
                 evidence_block:None,
                 feedback: Default::default(),
                 knowledge_model: Default::default(),
                 web_storage,
+                demo_workspace: demo,
                 web_action: None,
                 server_url: resolved_url,
                 remote_peers: Vec::new(),
@@ -683,6 +695,8 @@ impl OpenLarkAppView {
                 new_title_input,
                 server_url_input,
                 invite_email_input,
+                org_email_input,
+                org_department_input,
                 rename_input,
                 wiki_name_input,
                 kg_search_input,
@@ -706,15 +720,22 @@ impl OpenLarkAppView {
                 base_extras: Default::default(),
                 slides_extras: Default::default(),
                 wb_extras: Default::default(),
-                admin_extras: Default::default(),
+                admin_extras: if demo {
+                    crate::views::overlays::AdminAndI18nState {
+                        upload_queue: crate::views::drive::DriveUploadQueueState::demo(),
+                        file_preview: crate::views::drive::FilePreviewState::demo(),
+                        ..Default::default()
+                    }
+                } else {
+                    Default::default()
+                },
                 openpencil,
             };
+            if !demo {
+                view.bind_workspace_defaults();
+            }
             if web_storage {
-                view.doc_extras.doc_reactions.clear();
-                view.admin_extras.upload_queue.items.clear();
                 view.live_sync_status = "ZSeven".to_owned();
-                view.admin_extras.auth.current_display_name = view.snapshot.user.name.clone();
-                view.admin_extras.auth.current_email = view.snapshot.user.email.clone();
                 view.admin_extras.auth.auth_provider = "ZSeven SSO".to_owned();
             }
             view.reset_doc_collab();
@@ -778,7 +799,7 @@ impl OpenLarkAppView {
             .find(|w| w.id == self.active_workspace_id)
             .or_else(|| self.snapshot.workspaces.first())
             .map(|w| w.name.as_str())
-            .unwrap_or("Kay 的空间")
+            .unwrap_or_else(|| self.admin_extras.locale.text("工作区", "Workspace"))
     }
 
     pub fn active_doc_meta(&self) -> Option<&DocMeta> {
@@ -2263,7 +2284,7 @@ impl OpenLarkAppView {
         copy_meta.title = copy_title.clone();
         copy_meta.pinned = false;
         copy_meta.updated_at = "刚刚".to_string();
-        copy_meta.created_at = "2026-12-01".to_string();
+        copy_meta.created_at = openlark_core::project::today();
         self.snapshot.docs.push(copy_meta);
 
         match src.kind.as_str() {
@@ -2804,7 +2825,7 @@ impl OpenLarkAppView {
     pub fn add_base_record_with_title(&mut self, title: &str, cx: &mut Context<Self>) {
         self.push_base_undo();
         let ids = || self.snapshot.bases.iter().flat_map(|b| b.records.iter()).map(|r| r.id);
-        let number = ids().filter(|id| *id < LOCAL_IDS).max().unwrap_or(10) + 1;
+        let number = ids().filter(|id| *id < LOCAL_IDS).max().unwrap_or(0) + 1;
         let id = self.new_grid_id(ids()).max(number);
         let clean = if title.trim().is_empty() {
             format!("新增需求项 #{number}")
@@ -2820,8 +2841,8 @@ impl OpenLarkAppView {
                 status: BaseStatus::Todo,
                 priority: "P1".to_string(),
                 estimate_days: 2,
-                progress: 10,
-                due_date: "2026-12-12".to_string(),
+                progress: 0,
+                due_date: openlark_core::project::today(),
                 done: false,
                 module_tag: "套件".to_string(),
             });
@@ -4611,7 +4632,7 @@ impl OpenLarkAppView {
             pinned: false,
             trashed: false,
             deleted_at: None,
-            created_at: "2026-12-01".to_string(),
+            created_at: openlark_core::project::today(),
             updated_at: "刚刚".to_string(),
         });
         self.snapshot.doc_contents.push(DocContent {
@@ -4705,17 +4726,18 @@ impl OpenLarkAppView {
             pinned: false,
             trashed: false,
             deleted_at: None,
-            created_at: "2026-12-01".to_string(),
+            created_at: openlark_core::project::today(),
             updated_at: "刚刚".to_string(),
         };
         self.snapshot.docs.push(meta);
 
+        let demo = self.is_demo();
         match kind {
             "doc" => {
                 self.snapshot.doc_contents.push(DocContent {
                     doc_id: next_id,
-                    markdown: format!("## 目标\n\n开始编写「{clean}」…\n\n- [ ] 待办事项"),
-                    callout: Some("所有操作在客户端先本地生效，支持分栏实时编辑。".to_string()),
+                    markdown: if demo { format!("## 目标\n\n开始编写「{clean}」…\n\n- [ ] 待办事项") } else { String::new() },
+                    callout: demo.then(|| "所有操作在客户端先本地生效，支持分栏实时编辑。".to_string()),
                     revision: 1,
                     comments: vec![],
                 });
@@ -4726,7 +4748,7 @@ impl OpenLarkAppView {
                     title: "Sheet1".to_string(),
                     rows: 6,
                     cols: 5,
-                    cells: vec![
+                    cells: if !demo { Vec::new() } else { vec![
                         SheetCell { a1: "A1".into(), row: 0, col: 0, raw: "项目".into(), computed: "项目".into() },
                         SheetCell { a1: "B1".into(), row: 0, col: 1, raw: "单价".into(), computed: "单价".into() },
                         SheetCell { a1: "C1".into(), row: 0, col: 2, raw: "数量".into(), computed: "数量".into() },
@@ -4735,7 +4757,7 @@ impl OpenLarkAppView {
                         SheetCell { a1: "B2".into(), row: 1, col: 1, raw: "1200".into(), computed: "1200".into() },
                         SheetCell { a1: "C2".into(), row: 1, col: 2, raw: "10".into(), computed: "10".into() },
                         SheetCell { a1: "D2".into(), row: 1, col: 3, raw: "=B2*C2".into(), computed: "12000".into() },
-                    ],
+                    ] },
                 };
                 recalculate_worksheet(&mut ws);
                 self.snapshot.sheets.push(SheetWorkbook {
@@ -4750,7 +4772,7 @@ impl OpenLarkAppView {
                     doc_id: next_id,
                     name: clean.to_string(),
                     revision: 1,
-                    records: vec![BaseRecord {
+                    records: if !demo { Vec::new() } else { vec![BaseRecord {
                         id: next_id * 10 + 1,
                         title: "初始化多维表字段".to_string(),
                         owner: self.snapshot.user.name.clone(),
@@ -4761,7 +4783,7 @@ impl OpenLarkAppView {
                         due_date: "2026-12-10".to_string(),
                         done: false,
                         module_tag: "套件".to_string(),
-                    }],
+                    }] },
                 });
             }
             "slides" => {
@@ -4772,11 +4794,11 @@ impl OpenLarkAppView {
                     pages: vec![SlidePage {
                         id: 1,
                         title: clean.to_string(),
-                        subtitle: "OpenLark Slides 演示文稿".to_string(),
-                        bullets: vec![
+                        subtitle: if demo { "OpenLark Slides 演示文稿".to_string() } else { String::new() },
+                        bullets: if !demo { Vec::new() } else { vec![
                             "纯 Rust WebGPU/wgpu 高清渲染".to_string(),
                             "点击工具栏「+ 新建页」可扩展更多幻灯片".to_string(),
-                        ],
+                        ] },
                         accent_hex: "#1456F0".to_string(),
                         notes: String::new(),
                         elements: Vec::new(),
@@ -4788,7 +4810,7 @@ impl OpenLarkAppView {
                     doc_id: next_id,
                     title: clean.to_string(),
                     revision: 1,
-                    nodes: vec![
+                    nodes: if !demo { Vec::new() } else { vec![
                         BoardNode {
                             id: "n1".into(),
                             label: "中心主题".into(),
@@ -4809,12 +4831,12 @@ impl OpenLarkAppView {
                             color_hex: "#00B42A".into(),
                             kind: "box".into(),
                         },
-                    ],
-                    edges: vec![BoardEdge {
+                    ] },
+                    edges: if !demo { Vec::new() } else { vec![BoardEdge {
                         from: "n1".into(),
                         to: "n2".into(),
                         label: "推导".into(),
-                    }],
+                    }] },
                 });
             }
             _ => {}
@@ -4848,6 +4870,7 @@ impl OpenLarkAppView {
                 Ok(client) => match client.snapshot() {
                     Ok(remote) => {
                         self.snapshot = remote;
+                        if self.demo_workspace { self.bind_workspace_defaults(); }
                         self.server_connected = true;
                         self.reset_grid_collab();
                         self.close_connection_settings();
@@ -4893,7 +4916,6 @@ impl OpenLarkAppView {
                     self.push_toast(&format!("客户端初始化失败: {e}"), ToastKind::Error, cx);
                 }
             }
-            return;
         }
         #[cfg(not(any(
             all(not(target_arch = "wasm32"), feature = "native-http"),
@@ -5055,6 +5077,7 @@ impl OpenLarkAppView {
                         WasmHttpEvent::BootstrapLoaded { url, snapshot } => {
                             if url == self.server_url.trim_end_matches('/') || self.server_url.trim().is_empty() {
                                 self.snapshot = snapshot;
+                                if self.demo_workspace { self.bind_workspace_defaults(); }
                                 self.server_connected = true;
                                 self.reset_grid_collab();
                                 self.close_connection_settings();
