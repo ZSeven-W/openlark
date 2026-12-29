@@ -25,6 +25,15 @@ fn edit_error<E>(err: EditError<E>) -> (u16, String) {
     }
 }
 
+/// Scoped knowledge credentials must never fall through to the legacy tools
+/// (including on a development server with anonymous demo access).
+pub(crate) fn agent_bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
+    let auth = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = auth.split_once(' ')?;
+    let token = token.trim();
+    (scheme.eq_ignore_ascii_case("bearer") && token.starts_with("ola_")).then_some(token)
+}
+
 pub fn list_tools() -> Vec<Value> {
     vec![
         json!({

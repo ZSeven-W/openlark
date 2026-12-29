@@ -1,4 +1,13 @@
 {
+ "Knowledge hub": "知識中樞",
+ "Notebooks": "專案筆記本",
+ "Research studio": "研究工作室",
+ "Code graph": "程式碼圖譜",
+ "Lessons": "講解與學習",
+ "Agent access": "Agent 召回",
+ "Team sharing": "團隊與共享",
+ "Evaluation": "檢索評估",
+ "Improvement": "經驗與改進",
  "Add member": "新增成員",
  "No members yet": "尚無組織成員",
  "Add members to view your team by department and role.": "新增成員後，可以在這裡按部門查看成員和角色。",

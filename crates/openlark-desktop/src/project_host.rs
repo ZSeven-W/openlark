@@ -68,6 +68,13 @@ impl Bridge {
         self.pending = Some((job.id, rx));
         std::thread::spawn(move || {
             let result = match job.area.as_str() {
+                "notebooks" => crate::project_notebooks::handle(&job.op, job.data),
+                "codegraph" => crate::project_codegraph::handle(&job.op, job.data),
+                "agents" => crate::project_agents::handle(&job.op, job.data, session.as_deref()),
+                "teams" => crate::project_teams::handle(&job.op, job.data, session.as_deref()),
+                "studio" => crate::project_studio::handle(&job.op, job.data),
+                "media" => crate::project_media::handle(&job.op, job.data),
+                "experiment" => crate::project_experiment::handle(&job.op, job.data),
                 "vault" => {
                     port.lock()
                         .map_err(|_| "笔记库不可用".to_owned())

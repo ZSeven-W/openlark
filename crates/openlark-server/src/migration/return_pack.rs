@@ -132,7 +132,7 @@ pub fn export_for_cloud(
         matches!(
             k.as_str(),
             "knowledge" | "references" | "formats" | "automation"
-        )
+        ) || openlark_core::hub::teams::portable_area(k)
     });
     continuity::validate(&snapshot)?;
     let backend = BlobBackend::from_env(

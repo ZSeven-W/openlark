@@ -1,4 +1,13 @@
 {
+ "Knowledge hub": "ナレッジハブ",
+ "Notebooks": "ノートブック",
+ "Research studio": "リサーチ",
+ "Code graph": "コードグラフ",
+ "Lessons": "学習と解説",
+ "Agent access": "エージェント",
+ "Team sharing": "チーム共有",
+ "Evaluation": "検索評価",
+ "Improvement": "経験と改善",
  "Add member": "メンバーを追加",
  "No members yet": "メンバーはまだいません",
  "Add members to view your team by department and role.": "追加したメンバーを部署や役割ごとに確認できます。",

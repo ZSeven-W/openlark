@@ -12,6 +12,14 @@ mod project_formats;
 mod project_delivery;
 mod project_vault;
 mod project_host;
+mod project_notebooks;
+mod project_codegraph;
+mod project_experiment;
+mod project_agents;
+mod project_teams;
+mod project_studio;
+mod project_media;
+
 mod screenshot;
 mod transfer;
 mod updater;

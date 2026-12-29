@@ -11,6 +11,7 @@ pub mod grid_write;
 pub mod graph_layout;
 mod graph_svg;
 pub mod hosted;
+pub mod hub;
 #[path = "changes.rs"]
 pub mod cloud_changes;
 pub mod discovery;

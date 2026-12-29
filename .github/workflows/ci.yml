@@ -36,6 +36,9 @@ jobs:
       - name: Test headless crates (collab, ooxml, wasm, server, cli)
         run: cargo test -p openlark-collab -p openlark-ooxml -p openlark-wasm -p openlark-server -p openlark-cli
 
+      - name: Rehearse isolated patch approval, canary and rollback
+        run: python3 -I -B scripts/test-hub-experiment.py
+
       - name: Verify hosted browser and device authentication
         run: cargo test --locked -p openlark-server --features web-store --bin openlark-web-store
 
@@ -85,7 +88,7 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Test Web asset integrity and origin fallback
-        run: node --test scripts/test-web-cdn.mjs scripts/test-continuity.mjs
+        run: node --test scripts/test-web-cdn.mjs scripts/test-continuity.mjs scripts/test-codegraph.mjs
 
       - name: Install matching wasm-bindgen-cli
         run: |

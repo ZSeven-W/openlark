@@ -1,4 +1,13 @@
 {
+ "Knowledge hub": "ศูนย์ความรู้",
+ "Notebooks": "สมุดบันทึก",
+ "Research studio": "สตูดิโอวิจัย",
+ "Code graph": "กราฟโค้ด",
+ "Lessons": "บทเรียน",
+ "Agent access": "สิทธิ์เอเจนต์",
+ "Team sharing": "แชร์ในทีม",
+ "Evaluation": "ประเมินผล",
+ "Improvement": "การปรับปรุง",
  "Add member": "เพิ่มสมาชิก",
  "No members yet": "ยังไม่มีสมาชิก",
  "Add members to view your team by department and role.": "เพิ่มสมาชิกเพื่อดูทีมตามแผนกและบทบาท",

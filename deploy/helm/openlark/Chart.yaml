@@ -2,8 +2,8 @@ apiVersion: v2
 name: openlark
 description: Production Helm chart for OpenLark collaborative docs, bases, sheets, slides, and wiki platform
 type: application
-version: 0.5.5
-appVersion: "0.5.5"
+version: 0.6.0-preview.1
+appVersion: "0.6.0-preview.1"
 keywords:
   - openlark
   - collaborative-docs

@@ -208,7 +208,7 @@ pub fn preview_in(
         .filter(|k| {
             !(matches!(k.as_str(), "references" | "formats" | SOURCE_KEY)
                 || (mode == RestoreMode::Migrate
-                    && matches!(k.as_str(), "knowledge" | "automation")))
+                    && (matches!(k.as_str(), "knowledge" | "automation") || crate::hub::teams::portable_area(k))))
         })
         .count();
     Ok(Plan {
@@ -300,7 +300,7 @@ fn build(
             matches!(
                 k.as_str(),
                 "references" | "formats" | "knowledge" | "automation"
-            )
+            ) || crate::hub::teams::portable_area(k)
         });
         out.attachments.retain(|a| urls.contains_key(&a.url));
         rewrite_urls(&mut out, urls, ids);
@@ -465,6 +465,7 @@ pub fn rewrite_urls(
 /// Cross-account restores are never a way to carry sharing capabilities,
 /// approved reference grants, model settings or undo history to another user.
 pub fn reset_grants(s: &mut WorkspaceSnapshot) -> Result<(), String> {
+    crate::hub::teams::sanitize_hub(s);
     let ids = s
         .docs
         .iter()

@@ -1,4 +1,13 @@
 {
+ "Knowledge hub": "Центр знаний",
+ "Notebooks": "Блокноты",
+ "Research studio": "Исследования",
+ "Code graph": "Граф кода",
+ "Lessons": "Обучение",
+ "Agent access": "Доступ агентов",
+ "Team sharing": "Командный доступ",
+ "Evaluation": "Оценка",
+ "Improvement": "Улучшения",
  "Add member": "Добавить участника",
  "No members yet": "Пока нет участников",
  "Add members to view your team by department and role.": "Добавьте участников, чтобы увидеть команду по отделам и ролям.",

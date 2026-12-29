@@ -51,6 +51,41 @@ export async function exportArchive(api, workspace, revision, current, download,
     content.projects ??= {};
     content.projects.continuity = { fileUrls: files.map(file => "/api/cloud/files/" + file.id) };
     delete content.projects.delivery;
+    // Keep this allowlist in sync with hub::teams::portable. Only content
+    // crosses accounts and installations. Authorization stays server-side.
+    for (const key of Object.keys(content.projects)) {
+      if (["teams","agents","teamGrants","agentGrants"].includes(key)) delete content.projects[key];
+      if (!key.startsWith("hub:")) continue;
+      if (!/^hub:[1-9]\d*:(notebooks|notebookfiles|codegraph|studio|media|quality|experience|evolution)$/.test(key)) {
+        delete content.projects[key];
+        continue;
+      }
+      const fields = /^(cache|localcache|cachedresults|accountcache|session|auth|authorizationheader|permits?|approvaltoken|clientkey|idtoken|accesstoken|refreshtoken|apikey|token|password|bearer|credentials?|sessiontoken|secret|clientsecret|privatekey|ticket|grants?|authorization|offlineuntil|offlinelease|agenttoken|receiptsecret|localpath)$/i;
+      content.projects[key] = JSON.parse(JSON.stringify(content.projects[key], (name, value) =>
+        fields.test(name.replace(/[_-]/g, "")) ? undefined : value));
+      const data = content.projects[key], area = key.split(":")[2];
+      if (!data || typeof data !== "object") continue;
+      const rows = x => Array.isArray(x) ? x.filter(v => v && typeof v === "object") : [];
+      if (area === "studio") for (const edition of rows(data)) edition.audience = "Research";
+      if (area === "notebooks") for (const book of rows(data.books)) book.scope = "private";
+      if (area === "media") for (const k of ["known","mastered","misses"]) delete data[k];
+      if (area === "quality") for (const k of ["events","ratings","report"]) delete data[k];
+      if (area === "evolution" || area === "experience") {
+        for (const lesson of rows(data.lessons)) {
+          if (lesson.stage !== "Retired") lesson.stage = "Candidate";
+          delete lesson.verifiedBy;
+          delete lesson.verified_by;
+        }
+        for (const patch of rows(data.patches)) {
+          patch.state = "Draft";
+          for (const k of ["approved_by","approved_at","approvedBy","approvedAt","training","holdout",
+            "percent","attempts","misses","training_hash","trainingHash","last_change"]) delete patch[k];
+        }
+        for (const receipt of rows(data.receipts)) Object.assign(receipt, {
+          decision: "historical", percent: 0, approval: "",
+        });
+      }
+    }
     const snapshot = utf8.encode(JSON.stringify(content));
     if (snapshot.length > 64 * 1024 * 1024) throw new Error("Migration pack exceeds snapshot limit");
     await add("workspace.json", snapshot);

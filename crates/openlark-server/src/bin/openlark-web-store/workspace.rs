@@ -58,6 +58,8 @@ pub async fn patch(
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
+    Agent { request: Value },
+    Teams { request: Box<teams::Operation> },
     Delivery { request: Box<delivery::Operation> },
     Search {
         query: String,
@@ -102,6 +104,12 @@ pub async fn command(
     }
     if body.len() > 65536 {
         return Err(Error::BadInput);
+    }
+    if let Command::Agent { request } = cmd {
+        return agents::owner(a, space, request).await;
+    }
+    if let Command::Teams { request } = cmd {
+        return teams::command(a, space, *request).await;
     }
     if let Command::Revoke { id } = cmd {
         return links::revoke(&a, space, id).await;

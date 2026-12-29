@@ -117,6 +117,8 @@ impl Db {
             conn.query_drop("SELECT space_id,delivery_id,digest,expires,sealed_summary,sealed_body,body_size,visits FROM ol_web_deliveries LIMIT 0").map_err(db_error)?;
             conn.query_drop("SELECT space_id,part,payload FROM ol_web_chunks LIMIT 0").map_err(db_error)?;
             conn.query_drop("SELECT space_id,doc_id,digest,expires,editable,pass_hash FROM ol_web_links LIMIT 0").map_err(db_error)?;
+            conn.query_drop("SELECT id,owner_id,member_id,workspace,generation,sealed_record FROM ol_web_team_memberships LIMIT 0")
+                .map_err(db_error)?;
             conn.query_drop("SELECT space_id,revision,sealed_snapshot FROM ol_web_spaces LIMIT 0")
                 .map_err(db_error)?;
             conn.query_drop(
@@ -193,10 +195,19 @@ impl Db {
         live: std::collections::HashSet<u64>,
         guard: Option<Vec<u8>>,
     ) -> Result<u64> {
+        self.write_guarded(space, revision, body, live, guard, None).await
+    }
+
+    pub(super) async fn write_guarded(
+        &self, space: Space, revision: u64, body: Vec<u8>,
+        live: std::collections::HashSet<u64>, guard: Option<Vec<u8>>,
+        team: Option<super::teams::WriteGuard>,
+    ) -> Result<u64> {
         self.run(move |c| {
             let mut tx=c.start_transaction(mysql::TxOpts::default()).map_err(db_error)?;
             let (current,previous)=lock_usage(&mut tx,space)?;
             if current!=revision{return Err(Error::Conflict);}
+            if let Some(team)=team { team.validate(&mut tx,space)?; }
             let files=file_usage(&mut tx,space)?;
             let bytes=(body.len() as u64).saturating_sub(ENVELOPE_BYTES);
             check_quota(files.saturating_add(previous),previous,bytes)?;

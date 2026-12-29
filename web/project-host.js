@@ -4,6 +4,15 @@ import { installDrop, handle as formats } from "./project-formats.js";
 import { handle as delivery } from "./project-delivery.js";
 import { handle as continuity } from "./project-continuity.js";
 
+import { handle as notebooks } from "./project-notebooks.js";
+import { handle as codegraph } from "./project-codegraph.js";
+import { handle as agents } from "./project-agents.js";
+import { handle as teams } from "./project-teams.js";
+import { handle as studio } from "./project-studio.js";
+import { handle as media } from "./project-media.js";
+
+import { handle as experiment } from "./project-experiment.js";
+
 async function vault(op) {
   if (op === "clipboard") return navigator.clipboard.readText();
   if (op !== "open") throw Error("Unsupported vault action");
@@ -31,7 +40,7 @@ async function vault(op) {
 }
 
 export function connectProjects(host, ui, redraw) {
-  const actions = { vault, formats, delivery, continuity };
+  const actions = { experiment, vault, formats, delivery, continuity, notebooks, codegraph, agents, teams, studio, media };
   const stopDrop = installDrop(files => {
     if (ui.active()) {
       host.project_drop(JSON.stringify(files));

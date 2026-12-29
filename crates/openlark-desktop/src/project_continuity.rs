@@ -3,7 +3,7 @@
 mod catalog;
 mod scope;
 pub(crate) use scope::Scope;
-mod sealed;
+pub(crate) mod sealed;
 mod store;
 pub use catalog::Scheduler;
 

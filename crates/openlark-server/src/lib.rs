@@ -3,6 +3,7 @@
 //! for the multi-platform OpenLark suite.
 
 pub mod ai_stream;
+pub mod agent_hub;
 pub mod collab_doc;
 pub mod collab_hub;
 pub mod db;
@@ -15,6 +16,7 @@ pub mod routes;
 pub mod security;
 pub mod state;
 pub mod storage;
+pub mod teams;
 
 pub use db::{BackupManifest, TableManifest};
 pub use jobs::spawn_background_jobs;

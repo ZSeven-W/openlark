@@ -1,5 +1,7 @@
 //! Separate Web persistence API. It never exposes the desktop demo workspace.
 mod activity;
+mod agents;
+mod teams;
 mod auth;
 mod db;
 mod delivery;
@@ -312,6 +314,7 @@ async fn main() -> Result<()> {
     });
     storage.db.ready().await?;
     let app = Router::new()
+        .merge(agents::router())
         .route("/api/cloud/quota", get(quota))
         .route(
             "/api/cloud/feedback",
@@ -327,7 +330,9 @@ async fn main() -> Result<()> {
                 .put(save)
                 .patch(workspace::patch)
                 .post(workspace::command)
-                .layer(DefaultBodyLimit::max(66 * 1024 * 1024)),
+                .layer(DefaultBodyLimit::max(66 * 1024 * 1024))
+                // Grant creation returns a credential once via this owner route.
+                .layer(axum::middleware::map_response(agents::private_response)),
         )
         .route(
             "/api/public/share",

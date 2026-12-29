@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 
+[features]
+# Read-only control bounds for exercising the canvas with pointer events.
+ui-probes = []
+
 [lib]
 crate-type = ["lib", "cdylib", "staticlib"]
 

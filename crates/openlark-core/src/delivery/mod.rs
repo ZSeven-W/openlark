@@ -153,6 +153,9 @@ impl Publication {
             if *project.get_or_insert(meta.workspace_id) != meta.workspace_id {
                 return Err(Fault::Denied);
             }
+            if !crate::hub::studio::can_share(s, meta.workspace_id, item.doc) {
+                return Err(Fault::Denied);
+            }
             let live = candidates(s, item.doc).ok_or(Fault::Missing)?;
             if item.title != live.title || item.kind != live.kind {
                 return Err(Fault::Changed);

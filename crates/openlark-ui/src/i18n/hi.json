@@ -1,4 +1,13 @@
 {
+ "Knowledge hub": "ज्ञान केंद्र",
+ "Notebooks": "नोटबुक",
+ "Research studio": "शोध स्टूडियो",
+ "Code graph": "कोड ग्राफ़",
+ "Lessons": "सीखें",
+ "Agent access": "एजेंट की पहुँच",
+ "Team sharing": "टीम साझाकरण",
+ "Evaluation": "मूल्यांकन",
+ "Improvement": "सुधार",
  "Add member": "सदस्य जोड़ें",
  "No members yet": "अभी कोई सदस्य नहीं है",
  "Add members to view your team by department and role.": "टीम को विभाग और भूमिका के अनुसार देखने के लिए सदस्य जोड़ें।",

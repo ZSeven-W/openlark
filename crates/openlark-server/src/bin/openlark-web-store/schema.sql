@@ -70,3 +70,29 @@ CREATE TABLE IF NOT EXISTS ol_web_deliveries (
   PRIMARY KEY (space_id, delivery_id),
   UNIQUE KEY delivery_grant (digest)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ol_web_agent_grants (
+  digest BINARY(32) NOT NULL,
+  space_id BINARY(32) NOT NULL,
+  grant_id CHAR(32) NOT NULL,
+  workspace_id BIGINT UNSIGNED NOT NULL,
+  expires BIGINT UNSIGNED NOT NULL,
+  sealed_body MEDIUMBLOB NOT NULL,
+  serial BIGINT UNSIGNED NOT NULL DEFAULT 1,
+  PRIMARY KEY (digest),
+  UNIQUE KEY agent_id (space_id, grant_id),
+  KEY agent_list (space_id, workspace_id, expires)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ol_web_team_memberships (
+  id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  owner_id BINARY(32) NOT NULL,
+  member_id BINARY(32) NOT NULL,
+  workspace BIGINT UNSIGNED NOT NULL,
+  generation BIGINT UNSIGNED NOT NULL,
+  sealed_record MEDIUMBLOB NOT NULL,
+  updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (id),
+  UNIQUE KEY team_person (owner_id, workspace, member_id),
+  KEY team_inbox (member_id, updated_at)
+) ENGINE=InnoDB;

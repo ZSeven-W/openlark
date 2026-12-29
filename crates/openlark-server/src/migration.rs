@@ -76,7 +76,10 @@ pub fn export<W: Write>(
         return Err("too many files".into());
     }
     let mut tar = tar::Builder::new(target);
-    let json = serde_json::to_vec(snapshot).map_err(err)?;
+    let mut portable = snapshot.clone();
+    openlark_core::hub::teams::sanitize_hub(&mut portable);
+    let json = serde_json::to_vec(&portable).map_err(err)?;
+    drop(portable);
     if json.len() > 64 * 1024 * 1024 {
         return Err("workspace too large".into());
     }
@@ -269,6 +272,11 @@ pub fn import(
     snapshot.user.email = owner.trim().to_ascii_lowercase();
     // Only the new owner can sign in. Imported directory members have no usable password.
     db.persist_full_snapshot_internal(&snapshot, Some("!"))?;
+    // Imported private content is available to the new owner only. Reissue
+    // any team grants explicitly on the destination instance.
+    for w in &snapshot.workspaces {
+        db.set_meta(&format!("team:protected:{}", w.id), &w.id.to_string())?;
+    }
     let hash = hash_password(password, DEFAULT_PBKDF2_ITERATIONS)?;
     db.update_user_password(1, &hash)?;
     db.set_meta(

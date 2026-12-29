@@ -142,6 +142,10 @@ fn preview(v: &mut App) {
         .into();
         return;
     }
+    if !studio_sources_available(v, &publication) {
+        v.workbench.status = tr(v, "请从研究工作室重新生成客户版。", "Rebuild the client edition in Studio.").into();
+        return;
+    }
     if !visibility::screened(v, &publication) {
         v.workbench.status = tr(
             v,
@@ -181,7 +185,7 @@ fn publish(v: &mut App) {
     }
     let s = &v.workbench.delivery;
     let Some(p) = s.preview.as_ref() else { return };
-    if p.validate(&v.snapshot, &s.files).is_err() || !visibility::screened(v, p) {
+    if p.validate(&v.snapshot, &s.files).is_err() || !visibility::screened(v, p) || !studio_sources_available(v, p) {
         v.workbench.status = tr(
             v,
             "来源已变更，请重新预览",
@@ -350,4 +354,41 @@ pub fn render(
         }
     };
     pane.child(body)
+}
+
+fn studio_sources_available(v: &App, release: &Publication) -> bool {
+    release.materials.iter().all(|item| {
+        openlark_core::hub::studio::can_share(&v.snapshot, v.active_workspace_id, item.doc)
+    })
+}
+
+/// Populate a new review, never publish or inherit a prior recipient, file,
+/// download permission or link. The guest projection is checked again here.
+pub(super) fn prepare_studio(v: &mut App, id: u64, cx: &mut Context<App>) {
+    let Some(material) = delivery::candidates(&v.snapshot, id)
+        .filter(|m| !m.fields.is_empty() &&
+            openlark_core::hub::studio::can_share(&v.snapshot, v.active_workspace_id, id))
+    else {
+        v.workbench.status = tr(v, "没有可安全交付的内容", "Nothing to deliver").into();
+        return;
+    };
+    reset(v);
+    v.workbench.set(TITLE, material.title.clone());
+    v.workbench.delivery.picked.push(material);
+    v.go_project("delivery", cx);
+    v.workbench.status = tr(
+        v,
+        "已生成客户副本。请填写收件人，复核可见内容后再发布。",
+        "Client copy created. Enter a recipient and review the visible content before publishing.",
+    ).into();
+}
+
+/// Honor the same transient row and column filters as the delivery picker.
+pub(super) fn studio_cell_visible(v: &App, doc_id: u64, tab: usize, row: usize, col: usize) -> bool {
+    if tab >= 16_384 || row >= 1_048_576 || col >= 16_384 {
+        return false;
+    }
+    let column = openlark_core::col_index_to_letters(col);
+    let label = format!("S{} · {}{}", tab + 1, column, row + 1);
+    visibility::allowed(v, doc_id, &label)
 }

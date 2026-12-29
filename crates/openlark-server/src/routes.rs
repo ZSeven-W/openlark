@@ -73,6 +73,7 @@ pub fn build_router(state: AppState) -> Router {
     let metrics = state.metrics.clone();
     Router::new()
         // System & Observability
+        .merge(crate::teams::router())
         .route("/healthz", get(healthz))
         .route("/health", get(healthz))
         .route("/readyz", get(readyz))
@@ -312,6 +313,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/ai/tools", get(list_ai_tools))
         .route("/api/ai/tools/{name}", post(call_ai_tool))
         .route("/api/mcp", post(mcp_endpoint))
+        .merge(crate::agent_hub::router())
         // Noema Memory & Knowledge Base
         .route("/api/noema/state", get(noema_get_state))
         .route("/api/noema/remember", post(noema_remember))
@@ -388,6 +390,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/slides/{id}/ws", get(ws_slides_sync))
         .route("/api/bases/{id}/sync", get(ws_base_sync))
         .route("/api/sync/{room}", get(ws_room_sync))
+        .route_layer(middleware::from_fn_with_state(state.clone(), crate::teams::legacy::guard))
         .layer(DefaultBodyLimit::max(25 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(metrics, security_headers_middleware))
         .layer(CorsLayer::permissive())
@@ -524,11 +527,14 @@ fn pat_allows_method(scopes: &[String], method: &str) -> bool {
 }
 
 #[allow(clippy::result_large_err)]
-fn verified_credential(
+pub(crate) fn verified_credential(
     state: &AppState,
     headers: &HeaderMap,
     method: &str,
 ) -> Result<Option<AuthContext>, Response> {
+    if mcp::agent_bearer(headers).is_some() {
+        return Err(err_resp(StatusCode::FORBIDDEN, "knowledge endpoint required"));
+    }
     let Some((token, bearer)) = extract_token(headers) else {
         return Ok(None);
     };
@@ -6458,6 +6464,9 @@ async fn mcp_endpoint(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    if mcp::agent_bearer(&headers).is_some() {
+        return crate::agent_hub::call(State(state), headers, Json(body)).await;
+    }
     if let Err(r) = require_auth(&state, &headers, "POST").await {
         return r;
     }

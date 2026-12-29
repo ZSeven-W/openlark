@@ -528,6 +528,15 @@ impl OpenLarkWebHost {
         }
     }
 
+    #[cfg(feature = "ui-probes")]
+    pub fn workbench_bounds(&self, name: &str) -> Option<Vec<f32>> {
+        if !self.host.read_entity(&self.view, |v| v.workbench.open) {
+            return None;
+        }
+        let rect = self.host.window().element_bounds(&name.to_owned().into())?;
+        Some(vec![rect.origin.x, rect.origin.y, rect.size.x, rect.size.y])
+    }
+
     /// CSS-pixel anchors for the profile and avatars, including compact layouts.
     pub fn web_anchor(&self, name: &str) -> Option<Vec<f32>> {
         if matches!(name, "cloudControls" | "signOut" | "settings" | "account" | "settingsHeader")

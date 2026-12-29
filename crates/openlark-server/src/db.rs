@@ -3697,6 +3697,10 @@ impl Db {
 
             let mut tables_data = Vec::with_capacity(table_names.len());
             for tbl in table_names {
+                // Project shares and agent capabilities are instance-local.
+                if local_authorization_table(&tbl) {
+                    continue;
+                }
                 validate_sql_ident(&tbl)?;
                 let mut col_stmt = guard
                     .prepare(&format!("PRAGMA table_info(\"{tbl}\")"))
@@ -3863,6 +3867,20 @@ impl Db {
             let mut guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
             let tx = guard.transaction().map_err(|e| e.to_string())?;
 
+            // A restore can remove grants but must never turn a protected
+            // workspace back into the legacy, instance-wide shared snapshot.
+            let protected: Vec<u64> = {
+                let mut stmt = tx
+                    .prepare("SELECT value FROM kv_meta WHERE key GLOB 'team:protected:*'")
+                    .map_err(|e| e.to_string())?;
+                let entries = stmt
+                    .query_map([], |r| r.get::<_, String>(0))
+                    .map_err(|e| e.to_string())?;
+                entries
+                    .map(|id| id.map_err(|e| e.to_string())?.parse::<u64>().map_err(|e| e.to_string()))
+                    .collect::<Result<_, _>>()?
+            };
+
             // Clear all existing user tables
             let existing_tables: Vec<String> = {
                 let mut stmt = tx
@@ -3880,6 +3898,11 @@ impl Db {
             }
 
             for tm in &manifest.tables {
+                // Rows from older archives cannot authorize a new instance.
+                // Keep the tables empty after clearing the destination above.
+                if local_authorization_table(&tm.name) {
+                    continue;
+                }
                 let raw = entries
                     .get(&tm.entry)
                     .ok_or_else(|| format!("missing table {}", tm.entry))?;
@@ -3936,6 +3959,28 @@ impl Db {
                 }
             }
 
+            // Raw SQLite archives bypass the cloud migration reader. Remove
+            // all imported activation and deployment authority inside this tx.
+            let project_json: Option<String> = tx.query_row(
+                "SELECT state_json FROM project_state WHERE id=1", [], |row| row.get(0),
+            ).optional().map_err(|e|e.to_string())?;
+            if let Some(raw) = project_json {
+                let mut projects = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                openlark_core::hub::teams::sanitize_projects(&mut projects);
+                tx.execute("UPDATE project_state SET state_json=?1 WHERE id=1",
+                    [serde_json::to_string(&projects).map_err(|e|e.to_string())?])
+                    .map_err(|e|e.to_string())?;
+            }
+
+            for workspace in protected {
+                tx.execute(
+                    "INSERT INTO kv_meta(key,value) VALUES (?1,?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![format!("team:protected:{workspace}"), workspace.to_string()],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+
             Self::remove_legacy_reset_mail(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         }
@@ -3989,6 +4034,10 @@ fn sanitize_filename(name: &str) -> String {
     } else {
         cleaned
     }
+}
+
+fn local_authorization_table(name: &str) -> bool {
+    name.eq_ignore_ascii_case("ol_agent_grants") || name.eq_ignore_ascii_case("team_memberships")
 }
 
 fn validate_sql_ident(ident: &str) -> Result<(), String> {

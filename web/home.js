@@ -66,6 +66,7 @@ export function mountHome(root, cloud, enter, ui) {
         ${tool("new", "新建", "plus")}</div>
       <nav>
         ${nav(["home", "folder", "wiki", "design", "ai"])}
+        <button data-event="hub">${icon("wiki")}${t("知识中枢")}</button>
         <button data-event="projects">${icon("grid")}${t("工作台")}</button><hr>${nav(["recent", "star"])}
         <div class="rail-docs"></div>${nav(["org", "trash"])}
       </nav>
@@ -308,6 +309,7 @@ export function mountHome(root, cloud, enter, ui) {
     if (!b) return;
     const { event, nav, tab: filter, open: id, create } = b.dataset;
     const row = b.closest("[data-id]")?.dataset.id;
+    if (event === "hub") return open("projects", "notebooks", "projects", t("知识中枢"));
     if (event === "projects") return open("projects", "palette", "projects", t("工作台"));
     if (event === "fold") {
       root.classList.toggle("folded");
