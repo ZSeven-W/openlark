@@ -13,7 +13,9 @@ pub fn graph(ui: &Frame<'_>) -> Div {
     let graph = ui.index.graph();
     let state = ui.state();
     let mut root = column();
-    let mut toolbar = row();
+    let mut toolbar = row()
+        .child(crate::icons::network(18., ui.theme.kit.accent))
+        .child(ui.heading(ui.l("展开范围", "Explore")));
     for (depth, label) in [
         (false, ui.l("一跳", "1 hop")),
         (true, ui.l("两跳", "2 hops")),
@@ -37,7 +39,7 @@ pub fn graph(ui: &Frame<'_>) -> Div {
     for link in &ui.page().doc.links {
         let line = link.line;
         if lines.len() < 14 && lines.insert(line) {
-            toolbar = toolbar.child(ui.button(
+            toolbar = toolbar.child(ui.link(
                 &format!("knowledge-line-{line}"),
                 &format!("L{}", line + 1),
                 state.selection == Some(line),
@@ -45,17 +47,13 @@ pub fn graph(ui: &Frame<'_>) -> Div {
             ));
         }
     }
-    let mut panel = ui
-        .panel()
-        .child(ui.heading(ui.l("从当前段落展开", "Explore nearby references")))
-        .child(toolbar)
-        .child(ui.input(
-            "knowledge-filter",
-            ui.l(
-                "目录 path:　标签 tag:　日期 since: / until:",
-                "Filter by path:, tag:, since: or until:",
-            ),
-        ));
+    let mut panel = ui.panel().child(toolbar).child(ui.input(
+        "knowledge-filter",
+        ui.l(
+            "目录 path:　标签 tag:　日期 since: / until:",
+            "Filter by path:, tag:, since: or until:",
+        ),
+    ));
     if let Some(line) = state.selection {
         panel = panel.child(ui.caption(&short(
             ui.page().text.lines().nth(line).unwrap_or_default(),
@@ -80,7 +78,35 @@ pub fn graph(ui: &Frame<'_>) -> Div {
         .filter(|e| (e.from == ui.id || matches(&e.from)) && (e.to == ui.id || matches(&e.to)))
         .collect::<Vec<_>>();
     if !visible.is_empty() {
-        panel = panel.child(map::render(ui, &visible));
+        let mut legend = row();
+        for kind in [
+            Relation::Reference,
+            Relation::Task,
+            Relation::Dependency,
+            Relation::Delivery,
+        ] {
+            let count = visible.iter().filter(|e| e.kind == kind).count();
+            if count == 0 {
+                continue;
+            }
+            let (name, ink) = relation(ui, kind);
+            legend = legend.child(
+                h_flex()
+                    .gap(6.)
+                    .items_center()
+                    .px(4.)
+                    .child(div().w(8.).h(8.).rounded(4.).bg(ink))
+                    .child(
+                        text(format!("{name}  {count}"))
+                            .size(12.)
+                            .color(ui.theme.kit.text_secondary),
+                    ),
+            );
+        }
+        panel = panel
+            .child(map::render(ui, &visible))
+            .child(legend)
+            .child(div().h(1.).w_full().bg(ui.theme.kit.border));
     }
     let mut count = 0;
     for (i, e) in visible.into_iter().take(48).enumerate() {
@@ -90,19 +116,14 @@ pub fn graph(ui: &Frame<'_>) -> Div {
         let source = short(&ui.path(from), if ui.width < 540. { 8 } else { 18 });
         let target = short(&ui.path(to), if ui.width < 540. { 8 } else { 18 });
         let edge = row()
-            .child(ui.button(
+            .child(ui.link(
                 &format!("knowledge-edge-a-{i}"),
                 &source,
                 from == ui.id,
                 move |v, c| select(v, from, c),
             ))
-            .child(
-                text(format!("── {kind} →"))
-                    .size(12.)
-                    .color(ink)
-                    .weight(600),
-            )
-            .child(ui.button(
+            .child(text(format!("{kind}  →")).size(12.).color(ink).weight(600))
+            .child(ui.link(
                 &format!("knowledge-edge-b-{i}"),
                 &target,
                 to == ui.id,
@@ -113,8 +134,20 @@ pub fn graph(ui: &Frame<'_>) -> Div {
         count += 1;
     }
     if count == 0 {
-        panel =
-            panel.child(ui.caption(ui.l("此范围内没有关联", "No connections in this selection")));
+        panel = panel.child(
+            v_flex()
+                .items_center()
+                .w_full()
+                .gap(9.)
+                .py(28.)
+                .rounded(10.)
+                .bg(ui.theme.surface_subtle)
+                .child(crate::icons::network(26., ui.theme.kit.text_muted))
+                .child(ui.caption(ui.l(
+                    "此范围内没有关联，试试切换段落或扩大范围。",
+                    "No connections here. Select another paragraph or expand the scope.",
+                ))),
+        );
     }
     root = root.child(panel);
     let mut issues = ui

@@ -62,6 +62,7 @@ pub struct State {
     request: Option<Value>,
     confirmation: Option<String>,
     show_picker: bool,
+    outgoing: bool,
     page: usize,
 }
 

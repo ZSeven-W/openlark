@@ -41,9 +41,19 @@ impl Panel<'_> {
     pub(super) fn compose(&self) -> Div {
         let s = self.state();
         let count: usize = s.picked.iter().map(|m| m.fields.len()).sum();
-        let mut settings = self
-            .card()
-            .child(self.heading(self.tr("客户与封面", "Recipient & cover")));
+        let mut settings = self.card().child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(9.)
+                .child(crate::icons::share(18., self.t.kit.accent))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(0.)
+                        .child(self.heading(self.tr("客户与封面", "Recipient & cover"))),
+                ),
+        );
         settings = if let Some(d) = &s.details {
             settings
                 .child(self.body(&format!(
@@ -73,6 +83,7 @@ impl Panel<'_> {
             ));
         let mut options = self
             .row()
+            .child(crate::icons::clock(16., self.t.kit.text_secondary))
             .child(self.button(
                 "expires",
                 &format!(
@@ -112,11 +123,14 @@ impl Panel<'_> {
                 |v, _| v.workbench.delivery.history = !v.workbench.delivery.history,
             ));
         }
-        settings=settings.child(options).child(self.caption(self.tr(
+        settings=settings.child(div().w_full().h(1.).bg(self.t.border_subtle)).child(options).child(self.caption(self.tr(
             "每位客户单独生成链接，持有者可阅读和审批。最多保留 5 版，请勿转发。关闭历史不会在下次更新时重新开放已隐藏版本。",
             "Create a separate link per recipient. Anyone with it can read and review. Keep it private. Up to 5 editions. Hidden editions stay hidden.")));
         let mut body = self.column().child(settings);
-        let mut docs=self.card().child(self.heading(&format!("{}  ·  {} / 40",self.tr("选择材料","Select materials"),s.picked.len())))
+        let mut docs=self.card().child(h_flex().w_full().gap(9.).items_center()
+            .child(crate::icons::list_view(18.,self.t.kit.accent))
+            .child(text(self.tr("选择材料","Select materials")).size(15.).weight(650).color(self.t.kit.text_primary))
+            .child(self.badge(&format!("{} / 40",s.picked.len()))))
             .child(self.caption(self.tr("仅发布逐项确认的显示值。单元格按地址选择，不自动包含整列；请核对文档标题和每处引用的公开权限。",
                 "Only checked values and their titles are included. Review each cell and verify permission to publish referenced values.")))
             .child(self.input(FIND,self.tr("搜索本工作区的文件","Search workspace")));
@@ -164,6 +178,12 @@ impl Panel<'_> {
             };
             let row = self
                 .row()
+                .px(8.)
+                .py(4.)
+                .rounded(8.)
+                .when(selected > 0, |r| r.bg(self.t.active_bg))
+                .hover(|s| s.bg(self.t.surface_subtle))
+                .child(crate::icons::file_kind(&d.kind, 19.))
                 .child(
                     self.button(&format!("pick-{id}"), &pick, selected > 0, move |v, _| {
                         let mut candidate = delivery::candidates(&v.snapshot, id);

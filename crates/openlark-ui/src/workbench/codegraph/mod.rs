@@ -10,6 +10,7 @@ use openlark_core::hub::{
 use serde_json::{json, Value};
 
 mod diagram;
+pub(super) mod graph_ink;
 mod panels;
 #[cfg(test)]
 mod tests;
@@ -268,6 +269,15 @@ impl Ui<'_> {
     ) -> Div {
         controls::button(id, title, selected, self.theme, self.e.clone(), f)
     }
+    fn link(
+        &self,
+        id: &str,
+        label: &str,
+        primary: bool,
+        action: impl Fn(&mut View, &mut Ctx) + 'static,
+    ) -> Div {
+        controls::link(id, label, primary, self.theme, self.e.clone(), action)
+    }
     fn input(&self, id: &str, placeholder: &str) -> Div {
         controls::input(
             id,
@@ -281,7 +291,7 @@ impl Ui<'_> {
     fn caption(&self, content: &str) -> Div {
         crate::text_wrap::wrapped_text(
             content,
-            ((self.width - 46.) / 8.).max(19.) as usize,
+            ((self.width - 48.) / if content.is_ascii() { 7.6 } else { 12.5 }).max(12.) as usize,
             12.5,
             self.theme.kit.text_secondary,
             400,
@@ -301,20 +311,20 @@ impl Ui<'_> {
             .p(15.)
             .rounded(12.)
             .border_1()
-            .border_color(self.theme.border_subtle)
-            .bg(self.theme.kit.surface)
+            .border_color(self.theme.kit.border)
+            .bg(self.theme.surface_card)
     }
     fn pick(&self, id: usize, action: &str) -> Div {
         let n = &self.graph.nodes[id];
         let title = truncate(&n.label, ((self.width - 96.) / 15.).clamp(9., 32.) as usize);
-        self.button(action, &title, id == self.s.selected, move |v, _| {
+        self.link(action, &title, id == self.s.selected, move |v, _| {
             select(v, id)
         })
     }
     fn source(&self, id: &str, path: &str, line: usize) -> Div {
         let loc = path.to_owned();
         let label = truncate(path.rsplit('/').next().unwrap_or(path), 16);
-        self.button(id, &format!("{label}:{line}"), false, move |v, _| {
+        self.link(id, &format!("{label}:{line}"), true, move |v, _| {
             v.workbench.codegraph.source = Some((loc.clone(), line));
         })
     }
@@ -330,7 +340,7 @@ impl Ui<'_> {
 
     fn picker(&self) -> Div {
         let has_index = self.s.history.get(0).is_some();
-        let mut bar = self.panel().id("cg-picker");
+        let mut bar = self.panel().id("cg-picker").p(19.).gap(13.);
         let title = self.tr("本机代码索引", "Local code index");
         let mut top = row()
             .child(crate::icons::code(18., self.theme.kit.accent))
@@ -362,7 +372,11 @@ impl Ui<'_> {
                 },
             ));
         }
-        bar=bar.child(top).child(self.caption(self.tr(
+        bar = bar.child(top);
+        if !has_index && self.width >= 600. {
+            bar = bar.child(diagram::guide(self));
+        }
+        bar=bar.child(self.caption(self.tr(
             "只读本机目录，源码与最近 6 个版本留在当前窗口。每次最多 1,024 个文件、8 MiB。选择小型源码目录效果更好。",
             "Read only. Source and up to six revisions stay in this window. Select up to 1,024 files or 8 MiB."
         )));
@@ -411,7 +425,6 @@ impl Ui<'_> {
             cfg!(target_arch = "wasm32"),
             |v, _| begin(v, "folder"),
         ));
-        bar = bar.child(buttons);
         bar = bar.child(self.input(
             "cg-omit",
             self.tr(
@@ -419,6 +432,9 @@ impl Ui<'_> {
                 "Exclude paths, separated by commas",
             ),
         ));
+        bar = bar
+            .child(div().h(1.).w_full().bg(self.theme.kit.border))
+            .child(buttons);
         if has_index {
             bar = bar.child(row().child(self.button(
                 "cg-apply",
@@ -466,7 +482,7 @@ impl Ui<'_> {
             .size(13.)
             .color(self.theme.kit.text_secondary),
         );
-        let mut out = column().child(bar);
+        let mut out = column().gap(13.);
         if graph.nodes.is_empty() {
             return out
                 .child(self.caption(self.tr(
@@ -506,7 +522,7 @@ impl Ui<'_> {
             }
             search = search.child(self.pager(matches.len(), page, 6, true));
         }
-        let mut tabs = row();
+        let mut tabs = row().gap(13.);
         for (i, (m, name)) in [
             (Mode::Neighbors, self.tr("局部图", "Neighbors")),
             (Mode::Path, self.tr("最短路径", "Shortest path")),
@@ -517,17 +533,28 @@ impl Ui<'_> {
         .into_iter()
         .enumerate()
         {
-            tabs = tabs.child(self.button(
+            tabs = tabs.child(controls::tab(
                 &format!("cg-mode-{i}"),
                 name,
                 m == s.mode,
+                self.theme,
+                self.e.clone(),
                 move |v, _| mode(v, m),
             ));
         }
-        out = out.child(search).child(tabs);
+        out = out
+            .child(
+                column()
+                    .gap(0.)
+                    .child(tabs)
+                    .child(div().w_full().h(1.).bg(self.theme.kit.border)),
+            )
+            .child(bar)
+            .child(search);
         let node = &graph.nodes[s.selected];
         let mut focus = self
             .panel()
+            .gap(6.)
             .id("cg-focus")
             .child(
                 row()

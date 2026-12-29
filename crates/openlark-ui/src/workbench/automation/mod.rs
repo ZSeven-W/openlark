@@ -200,14 +200,44 @@ impl Ui<'_> {
         on: bool,
         handler: impl Fn(&mut View, &mut Context<View>) + 'static,
     ) -> Div {
-        controls::button(
-            &format!("automation-{id}"),
-            label,
-            on,
-            self.t,
-            self.e.clone(),
-            handler,
-        )
+        let key = format!("automation-{id}");
+        if id.starts_with("tab-") {
+            return controls::tab(&key, label, on, self.t, self.e.clone(), handler);
+        }
+        if matches!(
+            id,
+            "import"
+                | "settings"
+                | "current"
+                | "first"
+                | "previous"
+                | "next"
+                | "model"
+                | "refresh"
+                | "task-turn"
+                | "to-sources"
+                | "to-notes"
+                | "undo"
+                | "tasks"
+                | "none"
+                | "all"
+                | "snoozed"
+                | "pending"
+        ) || [
+            "goto-",
+            "remove-",
+            "open-",
+            "origin-",
+            "inbox-open-",
+            "doc-",
+            "project-",
+        ]
+        .iter()
+        .any(|prefix| id.starts_with(prefix))
+        {
+            return controls::link(&key, label, on, self.t, self.e.clone(), handler);
+        }
+        controls::button(&key, label, on, self.t, self.e.clone(), handler)
     }
     fn input(&self, id: &str, label: &str) -> Div {
         controls::input(
@@ -220,30 +250,36 @@ impl Ui<'_> {
         )
     }
     fn column(&self) -> Div {
-        v_flex().w_full().min_w(0.).gap(9.).flex_shrink_0()
+        v_flex().w_full().min_w(0.).gap(12.).flex_shrink_0()
     }
     fn card(&self) -> Div {
         self.column()
-            .rounded(11.)
+            .rounded(12.)
             .border_1()
             .border_color(self.t.kit.border)
-            .p(14.)
-            .bg(self.t.kit.surface)
+            .p(if self.width < 460. { 12. } else { 16. })
+            .bg(self.t.surface_card)
     }
     fn row(&self) -> Div {
         h_flex()
             .w_full()
             .min_w(0.)
-            .gap(6.)
+            .gap(8.)
             .flex_wrap()
             .items_center()
             .flex_shrink_0()
     }
     fn caption(&self, label: &str) -> Div {
-        self.lines(label, 12., self.t.kit.text_secondary)
+        self.lines(label, 12.5, self.t.kit.text_secondary)
     }
     fn title(&self, label: &str) -> Div {
-        self.lines(label, 14., self.t.kit.text_primary)
+        crate::text_wrap::wrapped_text(
+            label,
+            ((self.width - 64.) / 9.7).max(12.) as usize,
+            15.,
+            self.t.kit.text_primary,
+            650,
+        )
     }
     fn lines(&self, label: &str, size: f32, color: Color) -> Div {
         let width = (self.width - 52.).max(120.);
@@ -275,6 +311,7 @@ impl Ui<'_> {
         let scope = self.scope;
         let mut body = self.column().child(
             self.row()
+                .child(crate::icons::folder_color(19.))
                 .child(self.button(
                     "project",
                     &format!("{}  ▾", trim(&scope.label(&self.v.snapshot), 22)),
@@ -325,7 +362,7 @@ pub fn render(
         locale: view.admin_extras.locale,
         state: &view.workbench.automation,
     };
-    let mut tabs = ui.row();
+    let mut tabs = ui.row().gap(if width < 800. { 4. } else { 12. });
     for (i, (target, title)) in [
         (Page::Sources, ui.tr("选取材料", "Sources")),
         (Page::Draft, ui.tr("审阅提案", "Review")),
@@ -355,9 +392,14 @@ pub fn render(
         Page::Inbox => ui.inbox(),
     };
     ui.column()
-        .gap(15.)
+        .gap(16.)
+        .child(
+            v_flex()
+                .w_full()
+                .child(tabs)
+                .child(div().w_full().h(1.).bg(theme.kit.border)),
+        )
         .child(ui.projects())
-        .child(tabs)
         .child(pane)
 }
 

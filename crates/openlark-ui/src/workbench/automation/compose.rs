@@ -44,7 +44,17 @@ impl Ui<'_> {
         let selected = self.state.picked.len();
         let mut selection = self
             .card()
-            .child(self.title(self.tr("只使用勾选的材料", "Choose supporting material")))
+            .border_color(self.t.callout_border)
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(9.)
+                    .child(crate::icons::list_view(18., self.t.kit.accent))
+                    .child(div().flex_1().min_w(0.).child(
+                        self.title(self.tr("只使用勾选的材料", "Choose supporting material")),
+                    )),
+            )
             .child(self.caption(self.tr(
                 "先选文件，再点段落或单元格。生成的草稿需确认才会保存。默认只用本地检索。",
                 "Choose files, then lines or cells. Local by default. Review before saving.",
@@ -101,16 +111,30 @@ impl Ui<'_> {
             }
             if seen < 16 {
                 let selected = self.state.doc == Some(id);
-                docs = docs.child(self.button(
-                    &format!("doc-{id}"),
-                    &trim(&label, 20),
-                    selected,
-                    move |v, _| {
-                        v.workbench.automation.doc = Some(id);
-                        v.workbench.automation.offset = 0;
-                        v.workbench.set("automation-filter", "");
-                    },
-                ));
+                docs = docs.child(
+                    h_flex()
+                        .items_center()
+                        .gap(3.)
+                        .pl(6.)
+                        .pr(2.)
+                        .rounded(8.)
+                        .bg(if selected {
+                            self.t.active_bg
+                        } else {
+                            self.t.surface_subtle
+                        })
+                        .child(crate::icons::file_kind(&d.kind, 16.))
+                        .child(self.button(
+                            &format!("doc-{id}"),
+                            &trim(&label, ((self.width - 116.) / 14.).clamp(5., 20.) as usize),
+                            selected,
+                            move |v, _| {
+                                v.workbench.automation.doc = Some(id);
+                                v.workbench.automation.offset = 0;
+                                v.workbench.set("automation-filter", "");
+                            },
+                        )),
+                );
             }
             seen += 1;
         }
@@ -204,10 +228,33 @@ impl Ui<'_> {
                 );
             }
         }
-        let mut list = self.card().child(self.title(&format!(
-            "{}  ·  {selected}/32",
-            self.tr("已选材料", "Selection")
-        )));
+        let mut list = self.card().child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(9.)
+                .child(crate::icons::sparkles(18., self.t.memory_accent))
+                .child(
+                    text(self.tr("已选材料", "Selection"))
+                        .size(15.)
+                        .weight(650)
+                        .color(self.t.kit.text_primary),
+                )
+                .child(
+                    h_flex()
+                        .px(8.)
+                        .h(23.)
+                        .rounded(6.)
+                        .bg(self.t.memory_soft)
+                        .items_center()
+                        .child(controls::caption(
+                            &format!("{selected} / 32"),
+                            12.,
+                            600,
+                            self.t.memory_accent,
+                        )),
+                ),
+        );
         for (index, x) in self.state.picked.iter().enumerate() {
             let anchor = x.anchor.clone();
             let allowed = sc.contains(s, anchor.doc);
@@ -240,6 +287,9 @@ impl Ui<'_> {
             }
         }
         list = list
+            .when(selected > 0, |d| {
+                d.child(div().w_full().h(1.).bg(self.t.border_subtle))
+            })
             .child(self.input(
                 "command",
                 self.tr(

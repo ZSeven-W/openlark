@@ -4,48 +4,138 @@ use jian_kit::prelude::*;
 use jian_platform::{byte_to_utf16_offset, utf16_to_byte_offset};
 use jian_ui::{prelude::*, Modifiers};
 
+// A text run is not a flex box. Measure the actual painted run at render time
+// for centering (including fallback CJK fonts). The estimate only reserves space.
+pub(crate) fn label_width(label: &str, px: f32) -> f32 {
+    (label
+        .chars()
+        .map(|ch| match ch {
+            'i' | 'l' | 'I' | '!' | '.' | ',' | ' ' | ':' | ';' | '|' => 0.35,
+            'm' | 'w' | 'M' | 'W' | '@' => 0.96,
+            _ if ch.is_ascii_uppercase() => 0.72,
+            _ if ch.is_ascii() => 0.59,
+            _ => 1.0,
+        })
+        .sum::<f32>()
+        * px)
+        .ceil()
+        + 2.
+}
+
+pub(super) fn caption(label: &str, px: f32, weight: u16, ink: Color) -> Div {
+    div()
+        .w(label_width(label, px))
+        .h((px * 1.5).ceil())
+        .flex_shrink_0()
+        .child(crate::icons::CenteredTextElement::new(
+            label, px, weight, ink,
+        ))
+}
+
+type View = OpenLarkAppView;
+
+fn target(
+    id: &str,
+    label: &str,
+    entity: Entity<View>,
+    act: impl Fn(&mut View, &mut Context<View>) + 'static,
+) -> Div {
+    h_flex()
+        .id(id.to_owned())
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .cursor_pointer()
+        .a11y_role(jian_ui::accesskit::Role::Button)
+        .a11y_label(label.to_owned())
+        .on_click(move |_, _, app| {
+            entity.update(app, |v, c| {
+                act(v, c);
+                c.notify()
+            })
+        })
+}
 pub fn button(
     id: &str,
     label: &str,
     primary: bool,
     theme: OpenLarkTheme,
-    entity: Entity<OpenLarkAppView>,
-    f: impl Fn(&mut OpenLarkAppView, &mut Context<OpenLarkAppView>) + 'static,
+    entity: Entity<View>,
+    act: impl Fn(&mut View, &mut Context<View>) + 'static,
 ) -> Div {
     let k = theme.kit;
-    h_flex()
-        .id(id.to_owned())
+    let (background, stroke, ink) = if primary {
+        (k.accent, k.accent, Color::WHITE)
+    } else {
+        (theme.surface_card, k.border, k.text_primary)
+    };
+    target(id, label, entity, act)
         .h(32.)
         .px(12.)
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .rounded(7.)
+        .rounded(8.)
         .border_1()
-        .border_color(if primary { k.accent } else { k.border })
-        .bg(if primary { k.accent } else { k.surface })
-        .cursor_pointer()
-        .a11y_role(jian_ui::accesskit::Role::Button)
-        .a11y_label(label.to_owned())
-        .when(!primary, |d| {
-            d.hover(|s| s.bg(theme.active_bg).border_color(k.accent))
+        .border_color(stroke)
+        .bg(background)
+        .hover(move |s| {
+            if primary {
+                s.bg(k.accent_hover).border_color(k.accent_hover)
+            } else {
+                s.bg(theme.callout_bg).border_color(theme.callout_border)
+            }
         })
-        .on_click(move |_, _, app| {
-            entity.update(app, |v, c| {
-                f(v, c);
-                c.notify()
-            })
+        .child(caption(label, 13., if primary { 600 } else { 500 }, ink))
+}
+pub fn link(
+    id: &str,
+    label: &str,
+    primary: bool,
+    theme: OpenLarkTheme,
+    entity: Entity<View>,
+    act: impl Fn(&mut View, &mut Context<View>) + 'static,
+) -> Div {
+    let k = theme.kit;
+    target(id, label, entity, act)
+        .px(5.)
+        .h(30.)
+        .rounded(6.)
+        .hover(move |s| s.bg(theme.active_bg))
+        .child(caption(
+            label,
+            13.,
+            if primary { 600 } else { 500 },
+            if primary { k.accent } else { k.text_secondary },
+        ))
+}
+pub fn tab(
+    id: &str,
+    label: &str,
+    active: bool,
+    theme: OpenLarkTheme,
+    entity: Entity<View>,
+    act: impl Fn(&mut View, &mut Context<View>) + 'static,
+) -> Div {
+    let k = theme.kit;
+    let ink = if active { k.accent } else { k.text_secondary };
+    let w = label_width(label, 14.) + 16.;
+    target(id, label, entity, act)
+        .flex_col()
+        .w(w)
+        .h(40.)
+        .when(!active, |d| {
+            d.rounded(6.).hover(move |s| s.bg(theme.hover_bg))
         })
         .child(
-            text(label.to_owned())
-                .size(13.)
-                .weight(550)
-                .color(if primary {
-                    Color::WHITE
-                } else {
-                    k.text_primary
-                }),
+            div()
+                .w_full()
+                .h(38.)
+                .child(crate::icons::CenteredTextElement::new(
+                    label,
+                    14.,
+                    if active { 650 } else { 500 },
+                    ink,
+                )),
         )
+        .child(div().w_full().h(2.).when(active, |d| d.bg(k.accent)))
 }
 
 fn advance(c: char) -> f32 {
@@ -139,7 +229,13 @@ pub(super) fn field(
             .unwrap_or(340.);
         (w, 1)
     });
-    let visible_width = (width - 30.).max(48.);
+    let query = id == "hub-query";
+    let px = if query { 16. } else { 13. };
+    let scale = px / 13.;
+    let inset = if query { 5. } else { 10. };
+    let line_height = if query { 24. } else { 20. };
+    let padding = if query { 10. } else { 6. };
+    let visible_width = (width - 2. * inset - 8.).max(48.);
     let (anchor, focus) = state.selection_utf16();
     let value = state.value();
     let cursor = utf16_to_byte_offset(value, focus);
@@ -152,12 +248,12 @@ pub(super) fn field(
             last = i + 1;
             x = 0.;
         } else {
-            if x + advance(ch) > visible_width && i > last {
+            if x + (advance(ch) * scale) > visible_width && i > last {
                 starts.push(i);
                 last = i;
                 x = 0.;
             }
-            x += advance(ch);
+            x += advance(ch) * scale;
         }
     }
     let current = starts.partition_point(|s| *s <= cursor).saturating_sub(1);
@@ -191,7 +287,7 @@ pub(super) fn field(
             };
             let line = CaretTextLine::new(shown)
                 .caret(caret)
-                .size(13.)
+                .size(px)
                 .placeholder(if value.is_empty() {
                     placeholder.to_owned()
                 } else {
@@ -200,7 +296,7 @@ pub(super) fn field(
                 .placeholder_color(k.text_muted)
                 .color(k.text_primary)
                 .caret_color(k.accent);
-            div().h(20.).w_full().flex_shrink_0().child(line)
+            div().h(line_height).w_full().flex_shrink_0().child(line)
         })
         .collect::<Vec<_>>();
     let key_initial = state.clone();
@@ -209,18 +305,24 @@ pub(super) fn field(
         .id(name.clone())
         .w_full()
         .min_w(0.)
-        .h(14. + 20. * rows as f32)
-        .px(10.)
-        .py(6.)
+        .h(if query {
+            44.
+        } else {
+            14. + line_height * rows as f32
+        })
+        .px(inset)
+        .py(padding)
         .overflow_hidden()
         .flex_shrink_0()
-        .rounded(7.)
-        .border_1()
-        .border_color(if focused { k.accent } else { k.border })
+        .rounded(8.)
+        .when(!query, |d| {
+            d.border_1()
+                .border_color(if focused { k.accent } else { k.border })
+        })
         .bg(if focused && anchor != focus {
             theme.active_bg
         } else {
-            k.surface
+            theme.surface_card
         })
         .track_focus(&handle)
         .key_context("TextArea")
@@ -242,7 +344,8 @@ pub(super) fn field(
                     .or_insert_with(|| click_initial.clone());
                 if let Some(bounds) = bounds {
                     let line = (top
-                        + ((ev.position.y - bounds.origin.y - 6.) / 20.).max(0.) as usize)
+                        + ((ev.position.y - bounds.origin.y - padding) / line_height).max(0.)
+                            as usize)
                         .min(starts.len() - 1);
                     let value = field.value();
                     let mut pos = starts[line].min(value.len());
@@ -251,13 +354,13 @@ pub(super) fn field(
                         .copied()
                         .unwrap_or(value.len())
                         .min(value.len());
-                    let mut x = ev.position.x - bounds.origin.x - 10.;
+                    let mut x = ev.position.x - bounds.origin.x - inset;
                     if let Some(rest) = value.get(pos..end) {
                         for ch in rest.chars() {
-                            if x < advance(ch) * 0.5 || ch == '\n' {
+                            if x < (advance(ch) * scale) * 0.5 || ch == '\n' {
                                 break;
                             }
-                            x -= advance(ch);
+                            x -= advance(ch) * scale;
                             pos += ch.len_utf8();
                         }
                         let off = byte_to_utf16_offset(value, pos);

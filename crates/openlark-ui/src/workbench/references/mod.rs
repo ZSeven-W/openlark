@@ -1,6 +1,6 @@
 //! Shared native + WebAssembly data references. This view works on the same
 //! snapshot as each editor, so there is no background external data source.
-use super::controls::{button, input};
+use super::controls::{button, input, link, tab};
 use crate::{app_view::OpenLarkAppView, i18n::Locale, theme::OpenLarkTheme};
 use jian_ui::prelude::*;
 use openlark_core::references::{
@@ -86,7 +86,7 @@ fn panel(theme: OpenLarkTheme) -> Div {
     v_flex()
         .w_full()
         .gap(10.)
-        .p(14.)
+        .p(18.)
         .rounded(12.)
         .border_1()
         .border_color(theme.kit.border)
@@ -98,8 +98,8 @@ fn row() -> Div {
 fn hint(s: &str, t: OpenLarkTheme, w: f32) -> Div {
     crate::text_wrap::wrapped_text(
         s,
-        ((w - 36.) / 7.3).max(18.) as usize,
-        12.,
+        ((w - 42.) / if s.is_ascii() { 7.6 } else { 12.5 }).max(13.) as usize,
+        12.5,
         t.kit.text_secondary,
         460,
     )
@@ -107,10 +107,68 @@ fn hint(s: &str, t: OpenLarkTheme, w: f32) -> Div {
 fn heading(s: &str, t: OpenLarkTheme) -> Div {
     div().child(
         text(s.to_owned())
-            .size(14.)
-            .weight(630)
+            .size(15.)
+            .weight(650)
             .color(t.kit.text_primary),
     )
+}
+fn step(t: OpenLarkTheme, n: &str, label: &str) -> Div {
+    row()
+        .gap(10.)
+        .child(
+            h_flex()
+                .h(24.)
+                .px(7.)
+                .rounded(7.)
+                .items_center()
+                .bg(t.active_bg)
+                .child(text(n.to_owned()).size(12.).weight(650).color(t.kit.accent)),
+        )
+        .child(heading(label, t))
+}
+fn empty(t: OpenLarkTheme, title: &str, desc: &str, w: f32, done: bool) -> Div {
+    let (ink, bg) = if done {
+        (t.status_done_fg, t.status_done_bg)
+    } else {
+        (t.kit.accent, t.active_bg)
+    };
+    let mut lines = v_flex().w_full().items_center().gap(3.);
+    for sentence in desc.split_inclusive(['。', '.']) {
+        let sentence = sentence.trim();
+        if sentence.is_empty() {
+            continue;
+        }
+        if super::controls::label_width(sentence, 12.5) <= w - 44. {
+            lines = lines.child(super::controls::caption(
+                sentence,
+                12.5,
+                450,
+                t.kit.text_secondary,
+            ));
+        } else {
+            lines = lines.child(hint(sentence, t, w));
+        }
+    }
+    panel(t)
+        .py(32.)
+        .gap(12.)
+        .items_center()
+        .child(
+            h_flex()
+                .items_center()
+                .justify_center()
+                .w(44.)
+                .h(44.)
+                .rounded(13.)
+                .bg(bg)
+                .child(if done {
+                    crate::icons::check(23., ink)
+                } else {
+                    crate::icons::link(22., ink)
+                }),
+        )
+        .child(heading(title, t))
+        .child(lines)
 }
 fn compact(s: &str, n: usize) -> String {
     if s.chars().count() > n {
@@ -337,7 +395,7 @@ pub fn render(v: &View, t: OpenLarkTheme, e: Handle, w: f32, win: &Window, _cx: 
     if let Some(p) = &state.deletion {
         return deletion(v, t, e, w, p);
     }
-    let mut nav = row();
+    let mut nav = row().gap(if w < 450. { 3. } else { 16. });
     let changes = refs::preview(&v.snapshot);
     let count = changes.as_ref().map(Vec::len).unwrap_or(0);
     for (id, name, kind) in [
@@ -357,7 +415,7 @@ pub fn render(v: &View, t: OpenLarkTheme, e: Handle, w: f32, win: &Window, _cx: 
             Panel::Library,
         ),
     ] {
-        nav = nav.child(button(
+        nav = nav.child(tab(
             id,
             &name,
             kind == state.panel,
@@ -379,5 +437,15 @@ pub fn render(v: &View, t: OpenLarkTheme, e: Handle, w: f32, win: &Window, _cx: 
         Panel::Review => review::review(v, t, e, w, changes),
         Panel::Library => review::library(v, t, e, w, win),
     };
-    v_flex().w_full().gap(12.).child(nav).child(body)
+    v_flex()
+        .w_full()
+        .gap(17.)
+        .child(
+            v_flex()
+                .w_full()
+                .gap(0.)
+                .child(nav)
+                .child(div().h(1.).w_full().bg(t.kit.border)),
+        )
+        .child(body)
 }

@@ -1,4 +1,6 @@
 use super::*;
+use crate::icons;
+mod inbox;
 
 fn date(ts: i64) -> String {
     chrono::DateTime::from_timestamp(ts, 0)
@@ -46,10 +48,11 @@ impl Panel<'_> {
     fn card(&self) -> Div {
         self.column()
             .rounded(12.)
-            .p(16.)
+            .p(if self.w < 460. { 14. } else { 20. })
+            .gap(13.)
             .border_1()
-            .border_color(self.t.border_subtle)
-            .bg(self.t.kit.surface)
+            .border_color(self.t.kit.border)
+            .bg(self.t.surface_card)
     }
     fn heading(&self, s: &str) -> Div {
         wrapped_text(
@@ -88,423 +91,53 @@ impl Panel<'_> {
             move |v, _| f(v),
         )
     }
-    fn render(&self) -> Div {
-        let s = self.state();
-        if let Some(doc) = &s.preview {
-            return self.note(doc);
-        }
-        if s.active.is_some() {
-            return self.results();
-        }
-        let mut first=self.card().id("team-account")
-            .child(self.heading(self.tr("通过账号共享项目","Share with an account")))
-            .child(self.detail(self.tr(
-                "成员需登录并接受邀请。共享仅限选中的文件夹，不会授予实例管理员权限。",
-                "Members must sign in and accept. Folder grants never confer instance administration.")));
-        let desktop = !cfg!(target_arch = "wasm32");
-        if desktop && !self.v.web_storage {
-            if self.v.server_url.trim().is_empty() || self.v.is_demo() {
-                return first.child(self.detail(self.tr(
-                    "请先在设置中连接服务器",
-                    "Connect a server in Settings first",
-                )));
-            }
-            first = first
-                .child(self.detail(&self.v.server_url))
-                .child(self.field(
-                    CREDENTIAL,
-                    self.tr(
-                        "当前服务器的个人访问令牌",
-                        "Personal access token for this server",
-                    ),
-                ))
-        }
-        let mut nav = self.row().child(self.button(
-            "refresh",
-            self.tr("刷新团队与邀请", "Refresh team inbox"),
-            true,
-            |v| request(v, json!({"op":"list"})),
-        ));
-        if desktop && self.v.web_storage {
-            nav = nav
-                .child(self.button(
-                    "resume",
-                    self.tr("打开离线草稿", "Open offline draft"),
-                    false,
-                    |v| request(v, json!({"op":"resume"})),
-                ))
-                .child(self.button(
-                    "forget",
-                    self.tr("移除本机副本", "Remove local copy"),
-                    false,
-                    |v| {
-                        if v.workbench.teams.confirmation.as_deref() == Some("forget") {
-                            request(v, json!({"op":"forget"}))
-                        } else {
-                            v.workbench.teams.confirmation = Some("forget".into());
-                            v.workbench.status = tr(
-                                v,
-                                "再次点击以移除离线副本与草稿",
-                                "Click again to remove the local copy and draft",
-                            )
-                            .into();
-                        }
-                    },
-                ))
-        }
-        if let Some(list) = &s.list {
-            let account = list.account.clone();
-            first = first.child(self.detail(&format!(
-                "{} · {}",
-                self.tr("我的账号 ID", "My account ID"),
-                account
-            )));
-            if self.v.web_storage {
-                nav = nav.child(self.button(
-                    "copy",
-                    self.tr("复制 ID", "Copy ID"),
-                    false,
-                    move |v| request(v, json!({"op":"copy","account":account})),
-                ))
-            }
-        }
-        let mut page = self.column().child(first.child(nav));
-        let Some(list) = &s.list else {
-            return page.child(self.card().child(self.heading(self.tr("先刷新，再交换账号 ID","Refresh to exchange account IDs")))
-                .child(self.detail(self.tr(
-                    "双方打开团队收件箱。文件夹所有者输入对方的账号 ID 发出站内邀请，接收方可在此接受或拒绝。",
-                    "Both people open the team inbox. The folder owner sends an in-app invitation by account ID. The recipient accepts or declines here."))));
-        };
-        let incoming: Vec<_> = list
-            .memberships
-            .iter()
-            .filter(|m| m.member == list.account)
-            .collect();
-        if !incoming.is_empty() {
-            page = page.child(
-                self.heading(self.tr("收到的邀请与共享", "Invitations and shared projects")),
-            );
-            for record in incoming {
-                page = page.child(self.membership(record, false))
-            }
-        }
-        page = page.child(self.invite());
-        for record in list
-            .memberships
-            .iter()
-            .filter(|m| m.owner == list.account && m.workspace == self.v.active_workspace_id)
-        {
-            page = page.child(self.membership(record, true))
-        }
-        page
-    }
-
-    fn invite(&self) -> Div {
-        let state = self.state();
-        let folder = self.v.snapshot.docs.iter().find(|d| {
-            d.workspace_id == self.v.active_workspace_id
-                && Some(d.id) == state.folder
-                && d.kind == "folder"
-                && !d.trashed
-        });
-        let mut d = self.card().id("team-invite").child(
-            self.heading(self.tr("邀请成员 · 文件夹授权", "Invite a member · folder access")),
-        );
-        if self.v.snapshot.docs.iter().all(|d| {
-            d.workspace_id != self.v.active_workspace_id || d.trashed || d.kind != "folder"
-        }) {
-            return d.child(self.detail(self.tr(
-                "请先在当前云盘新建文件夹，并等待它同步完成。",
-                "Create a folder in this workspace and wait for it to sync.",
-            )));
-        }
-        let choose = self.tr("选择文件夹", "Select folder");
-        let title = folder
-            .map(|d| d.title.chars().take(15).collect::<String>())
-            .unwrap_or_else(|| choose.into());
-        d = d
-            .child(self.field(
-                TARGET,
-                self.tr(
-                    "对方的账号 ID（自托管也可填邮箱）",
-                    "Account ID, or email on self-hosted servers",
-                ),
-            ))
-            .child(
-                self.row()
-                    .child(self.button("picker", &format!("{title}  ▾"), false, |v| {
-                        let s = &mut v.workbench.teams;
-                        s.show_picker = !s.show_picker;
-                    }))
-                    .child(
-                        text(self.tr("文件夹包含所有子目录", "Includes subfolders"))
-                            .size(12.)
-                            .color(self.t.kit.text_secondary),
-                    ),
-            );
-        if state.show_picker {
-            let mut picker = self.row();
-            for f in self.v.snapshot.docs.iter().filter(|d| {
-                !d.trashed && d.kind == "folder" && d.workspace_id == self.v.active_workspace_id
-            }) {
-                let id = f.id;
-                let name = openlark_core::project::path(&self.v.snapshot, id);
-                if name.is_empty() {
-                    continue;
-                }
-                let title: String = name.chars().take(18).collect();
-                picker = picker.child(self.button(
-                    &format!("folder-{id}"),
-                    &format!("{title} · {id}"),
-                    Some(id) == state.folder,
-                    move |v| {
-                        let team = &mut v.workbench.teams;
-                        team.folder = Some(id);
-                        team.show_picker = false;
-                    },
-                ))
-            }
-            d = d.child(picker);
-        }
-        let mut roles = self.row();
-        for (i, r) in [Role::Read, Role::Comment, Role::Edit]
-            .into_iter()
-            .enumerate()
-        {
-            roles = roles.child(self.button(
-                &format!("role-{i}"),
-                self.role(r),
-                r == state.role,
-                move |v| v.workbench.teams.role = r,
-            ))
-        }
-        let mut expiry = self.row();
-        for days in [1, 7, 30, 90] {
-            let selected = if state.days == 0 { 7 } else { state.days };
-            expiry = expiry.child(self.button(
-                &format!("days-{days}"),
-                &format!("{days} {}", self.tr("天", "days")),
-                days == selected,
-                move |v| v.workbench.teams.days = days,
-            ))
-        }
-        let offline_label = if state.offline_allowed {
-            self.tr("✓ 已允许离线 24 小时", "✓ Offline for 24h")
-        } else {
-            self.tr("允许离线 24 小时", "Allow offline for 24h")
-        };
-        let offline = self.button("offline", offline_label, state.offline_allowed, |v| {
-            let s = &mut v.workbench.teams;
-            s.offline_allowed = !s.offline_allowed;
-        });
-        let send = self.button("send", self.tr("发送站内邀请","Send invitation"), true, |v| {
-            let member = v.workbench.value(TARGET).trim().to_owned();
-            if member.is_empty() {
-                v.workbench.status = tr(v,"请输入对方账号 ID","Enter an account ID").into();
-                return
-            }
-            let Some(share)=share(v) else { return };
-            request(v,json!({"op":"invite","workspace":v.active_workspace_id,"member":member,"share":share}))
-        });
-        d.child(roles)
-          .child(expiry)
-          .child(self.row().child(offline))
-          .child(self.detail(self.tr(
-            "离线默认关闭。启用后，断网设备在到期前仍可读取已保存的副本。重新联网时复核授权。",
-            "Offline access is off by default. A disconnected device can read a pinned copy until expiry. Access is checked on reconnect."
-          )))
-          .child(self.row().child(send))
-    }
-
-    fn membership(&self, m: &Membership, owner: bool) -> Div {
-        let party = if owner { &m.member } else { &m.owner };
-        let status = if m.accepted {
-            self.tr("已加入", "Joined")
-        } else {
-            self.tr("待接受", "Pending")
-        };
-        let mut card = self
-            .card()
-            .child(self.heading(&format!("{} · {status}", m.title)))
-            .child(self.detail(&format!(
-                "{} · {party}",
-                if owner {
-                    self.tr("成员", "Member")
-                } else {
-                    self.tr("所有者", "Owner")
-                }
-            )));
-        let generation = m.generation;
-        for grant in &m.folders {
-            let title = format!(
-                "{}  ·  {}  ·  {}",
-                grant.title,
-                self.role(grant.role),
-                date(grant.expires)
-            );
-            card = card.child(self.detail(&title));
-            if grant.offline_until > now() {
-                card = card.child(self.detail(&format!(
-                    "{} {}",
-                    self.tr("离线到期", "Offline until"),
-                    date(grant.offline_until)
-                )))
-            }
-            if owner && m.folders.len() > 1 {
-                let id = m.id.clone();
-                let folder = grant.folder;
-                card = card.child(self.row().child(self.button(
-                    &format!("unshare-{id}-{folder}"),
-                    self.tr("收回此文件夹", "Unshare folder"),
-                    false,
-                    move |v| {
-                        request(
-                            v,
-                            json!({"op":"unshare","id":id,"generation":generation,"folder":folder}),
-                        )
-                    },
-                )));
-            }
-        }
-        let id = m.id.clone();
-        let mut actions = self.row();
-        if owner {
-            actions = actions.child(self.button(
-                &format!("grant-{id}"),
-                self.tr("应用上方文件夹设置", "Apply folder settings above"),
-                false,
-                move |v| {
-                    let Some(share) = share(v) else { return };
-                    request(
-                        v,
-                        json!({"op":"share","id":id,"generation":generation,"share":share}),
-                    )
-                },
-            ))
-        } else {
-            let (label, op) = if m.accepted {
-                (self.tr("打开共享项目", "Open shared project"), "browse")
-            } else {
-                (self.tr("接受邀请", "Accept invitation"), "accept")
-            };
-            actions = actions.child(self.button(&format!("{op}-{id}"), label, true, move |v| {
-                request(v, json!({"op":op,"id":id,"generation":generation}))
-            }))
-        }
-        if owner && m.accepted {
-            let key = format!("show-returned-{}", m.id);
-            if self.state().confirmation.as_deref() == Some(&key) {
-                let copies = m.returned(&m.owner, &self.v.snapshot, now());
-                if copies.is_empty() {
-                    card = card.child(self.detail(self.tr(
-                        "暂无已同步的审阅稿，请同步工作区后重试。",
-                        "No synced review drafts. Sync this workspace and try again.",
-                    )));
-                }
-                for p in copies {
-                    card = card.child(self.returned(m, &p));
-                }
-            } else {
-                actions = actions.child(self.button(
-                    &key.clone(),
-                    self.tr("查看回交稿", "Returned drafts"),
-                    false,
-                    move |v| v.workbench.teams.confirmation = Some(key.clone()),
-                ));
-            }
-        }
-        let id = m.id.clone();
-        let label = if self.state().confirmation.as_ref() == Some(&id) {
-            self.tr("确认移除", "Confirm removal")
-        } else if owner {
-            self.tr("撤销全部访问", "Revoke all access")
-        } else if m.accepted {
-            self.tr("退出此项目", "Leave project")
-        } else {
-            self.tr("拒绝邀请", "Decline invitation")
-        };
-        let op = if owner { "revoke" } else { "leave" };
-        card.child(
-            actions.child(self.button(&format!("{op}-{id}"), label, false, move |v| {
-                if v.workbench.teams.confirmation.as_ref() != Some(&id) {
-                    v.workbench.teams.confirmation = Some(id.clone());
-                } else {
-                    request(v, json!({"op":op,"id":id,"generation":generation}))
-                }
-            })),
-        )
-    }
-
-    fn returned(&self, m: &Membership, p: &Preview) -> Div {
-        let Some(copy) = p.draft.as_ref() else {
-            return self.column();
-        };
-        let mut card = self
-            .card()
-            .child(self.heading(&format!(
-                "{} · v{} · {}",
-                p.title, copy.version, copy.author
-            )))
-            .child(self.detail(&copy.text));
-        for c in &p.comments {
-            card = card.child(self.detail(&format!("{} · {}", c.author_name, c.body)));
-        }
-        let key = p.review.clone();
-        let id = m.id.clone();
-        let generation = m.generation;
-        let title = self.tr("审阅稿", "Review draft");
-        card.child(controls::button(
-            &format!("team-import-{id}-{key}"),
-            self.tr("另存为我的文档", "Save as my document"),
-            true,
+    fn link(&self, key: &str, label: &str, primary: bool, f: impl Fn(&mut View) + 'static) -> Div {
+        controls::link(
+            &format!("team-{key}"),
+            label,
+            primary,
             self.t,
             self.e.clone(),
-            move |v, c| {
-                let Some(list) = v.workbench.teams.list.as_ref() else {
-                    return;
-                };
-                let Some(current) = list.memberships.iter().find(|r| {
-                    r.id == id && r.generation == generation && r.workspace == v.active_workspace_id
-                }) else {
-                    return;
-                };
-                let Some(proposal) = current
-                    .returned(&list.account, &v.snapshot, now())
-                    .into_iter()
-                    .find(|a| a.review == key)
-                    .and_then(|a| a.draft)
-                else {
-                    v.workbench.status = tr(
-                        v,
-                        "审阅稿已变更，请重新核对",
-                        "Draft changed. Review it again.",
-                    )
-                    .into();
-                    return;
-                };
-                let name = format!("{title} · v{}", proposal.version);
-                let new_doc =
-                    openlark_core::project::add_note(&mut v.snapshot, None, &name, &proposal.text);
-                if let Some(meta) = v.snapshot.docs.last_mut() {
-                    meta.workspace_id = v.active_workspace_id;
-                    if let Some(space) = v
-                        .snapshot
-                        .workspaces
-                        .iter()
-                        .find(|ws| ws.id == meta.workspace_id)
-                    {
-                        meta.location.clone_from(&space.name);
-                    }
-                }
-                v.project_changed(c);
-                v.close_project(c);
-                v.open_doc(new_doc, c);
-            },
-        ))
+            move |v, _| f(v),
+        )
     }
-
+    fn choice(
+        &self,
+        key: &str,
+        label: &str,
+        selected: bool,
+        f: impl Fn(&mut View) + 'static,
+    ) -> Div {
+        self.link(key, label, selected, f)
+            .px(10.)
+            .when(selected, |d| d.bg(self.t.active_bg))
+    }
+    fn rule(&self) -> Div {
+        div().w_full().h(1.).flex_shrink_0().bg(self.t.kit.border)
+    }
+    fn banner(&self, icon: icons::SvgIcon, label: &str) -> Div {
+        self.row()
+            .gap(11.)
+            .child(
+                h_flex()
+                    .w(35.)
+                    .h(35.)
+                    .rounded(10.)
+                    .items_center()
+                    .justify_center()
+                    .bg(self.t.active_bg)
+                    .child(icon),
+            )
+            .child(div().flex_1().min_w(0.).child(wrapped_text(
+                label,
+                ((self.w - 110.) / 9.).max(12.) as usize,
+                16.,
+                self.t.kit.text_primary,
+                650,
+            )))
+    }
     fn back(&self) -> Div {
-        self.button(
+        self.link(
             "back",
             self.tr("返回团队", "Back to team"),
             false,
@@ -519,7 +152,10 @@ impl Panel<'_> {
     fn results(&self) -> Div {
         let mut d = self.column().child(
             self.card()
-                .child(self.heading(self.tr("共享文件夹", "Shared folders")))
+                .child(self.banner(
+                    icons::search(18., self.t.kit.accent),
+                    self.tr("共享文件夹", "Shared folders"),
+                ))
                 .child(self.field(
                     QUERY,
                     self.tr("搜索标题和文档正文", "Search titles and document text"),
@@ -545,13 +181,22 @@ impl Panel<'_> {
                         .size(12.)
                         .color(self.t.kit.text_secondary),
                 )
-                .child(self.button(
+                .child(div().flex_1())
+                .child(self.link(
                     &format!("read-{doc}"),
                     self.tr("查看", "Open"),
-                    false,
+                    true,
                     move |v| action(v, "read", json!({"doc":doc})),
                 ));
-            d = d.child(self.card().child(self.heading(&e.title)).child(row))
+            d = d.child(
+                self.card()
+                    .child(
+                        self.row()
+                            .child(icons::file_kind(&e.kind, 18.))
+                            .child(div().flex_1().min_w(0.).child(self.heading(&e.title))),
+                    )
+                    .child(row),
+            )
         }
         d
     }
@@ -560,7 +205,7 @@ impl Panel<'_> {
         let st = self.state();
         let mut d = self
             .card()
-            .child(self.heading(&doc.title))
+            .child(self.banner(icons::wiki(18., self.t.kit.accent), &doc.title))
             .child(self.detail(&format!(
                 "{} · v{} · {}",
                 self.role(doc.role),
@@ -727,8 +372,40 @@ impl Panel<'_> {
             }
         }
         d = d.child(actions);
+        if !doc.comments.is_empty() || doc.role.can_comment() {
+            d = d.child(self.rule()).child(
+                self.row()
+                    .child(icons::comment(16., self.t.kit.text_secondary))
+                    .child(controls::caption(
+                        self.tr("讨论", "Discussion"),
+                        14.,
+                        620,
+                        self.t.kit.text_primary,
+                    ))
+                    .child(controls::caption(
+                        &doc.comments.len().to_string(),
+                        12.,
+                        500,
+                        self.t.kit.text_secondary,
+                    )),
+            );
+        }
         for note in &doc.comments {
-            d = d.child(self.detail(&format!("{} · {}", note.author_name, note.body)))
+            d = d.child(
+                self.column()
+                    .p(12.)
+                    .gap(5.)
+                    .rounded(8.)
+                    .bg(self.t.surface_subtle)
+                    .child(self.detail(&note.author_name))
+                    .child(wrapped_text(
+                        &note.body,
+                        ((self.w - 90.) / 8.).max(14.) as usize,
+                        13.,
+                        self.t.kit.text_primary,
+                        450,
+                    )),
+            )
         }
         if !st.offline && doc.role.can_comment() {
             d = d

@@ -27,6 +27,16 @@ fn attempt(v: &mut View, c: &mut Context<View>, choice: usize) {
     c.notify();
 }
 
+fn source_label(item: &Chapter) -> String {
+    let e = &item.source;
+    format!(
+        "{}   ·   {}   ·   {}",
+        compact(&e.title, 42),
+        compact(&hub::studio::location(e), 44),
+        compact(&e.revision, 10)
+    )
+}
+
 impl Ui<'_> {
     fn review(&self) -> Div {
         let approved = self.v.workbench.media.approved;
@@ -59,34 +69,59 @@ impl Ui<'_> {
     }
 
     fn source_actions(&self, item: &Chapter, idx: usize) -> Div {
+        let k = self.t.kit;
+        let field = self.field(
+            "lesson-question",
+            self.tr("针对当前章节提问", "Ask about this chapter"),
+        );
+        let ask = self.link("ask", self.tr("追问", "Ask"), true, follow);
+        let query = if self.w >= 380. {
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(8.)
+                .child(div().min_w(0.).flex_1().child(field))
+                .child(ask)
+        } else {
+            self.col().child(field).child(self.row().child(ask))
+        };
         self.col()
-            .child(self.small(&item.citation()))
+            .gap(8.)
             .child(
                 self.row()
-                    .child(self.btn(
+                    .gap(5.)
+                    .child(icons::quote(15., k.text_secondary))
+                    .child(controls::caption(
+                        self.tr("引用依据", "Citation"),
+                        13.,
+                        550,
+                        k.text_secondary,
+                    ))
+                    .child(div().flex_1())
+                    .child(self.link(
                         "jump",
                         self.tr("查看原文", "Open source"),
-                        false,
+                        true,
                         move |v, c| jump(v, c, idx),
-                    ))
-                    .child(self.btn("ask", self.tr("就此追问", "Ask about this"), false, follow)),
+                    )),
             )
-            .child(self.field(
-                "lesson-question",
-                self.tr("针对当前章节的追问", "Question about this chapter"),
-            ))
+            .child(self.small(&source_label(item)))
+            .child(query)
     }
 
     fn chapter_nav(&self, l: &Lesson) -> Div {
         let current = self.v.workbench.media.chapter;
-        let mut nav = self.row();
+        let mut nav = self
+            .row()
+            .gap(4.)
+            .child(icons::clock(15., self.t.kit.text_secondary));
         let cues = l.cues();
         for i in 0..l.chapters.len() {
             let pos = cues
                 .iter()
                 .find(|c| c.chapter == i)
                 .map_or(0, |c| c.start_ms);
-            nav = nav.child(self.btn(
+            nav = nav.child(self.option(
                 &format!("chapter-{i}"),
                 &format!("{:02}   {}", i + 1, stamp(pos)),
                 current == i,
@@ -101,7 +136,8 @@ impl Ui<'_> {
         let idx = st.chapter;
         let t = self.t;
         let item = &l.chapters[idx];
-        let mut settings = self.row();
+        let (columns, left, right) = self.columns();
+        let mut settings = self.row().gap(5.);
         for (id, mode, label) in [
             (
                 "dialogue",
@@ -116,32 +152,57 @@ impl Ui<'_> {
             ),
         ] {
             settings = settings
-                .child(self.btn(id, label, l.format == mode, move |v, _| set_format(v, mode)));
+                .child(self.option(id, label, l.format == mode, move |v, _| set_format(v, mode)));
         }
         let cues = l.cues();
         let total = stamp(cues.last().map_or(0, |c| c.end_ms));
         let active = &cues[st.cue];
-        let mut stage = self
-            .card()
-            .bg(t.active_bg)
-            .border_color(t.active_bg)
-            .child(
-                self.row().child(icons::play(17., t.kit.accent)).child(
-                    text(format!(
-                        "{:02}  /  {:02}    ·    {}  /  {}{}",
-                        idx + 1,
-                        l.chapters.len(),
-                        stamp(active.start_ms),
-                        if l.timed() { "" } else { "≈ " },
-                        total
-                    ))
-                    .size(13.)
-                    .weight(600)
-                    .color(t.kit.accent),
-                ),
-            )
-            .child(self.title(&item.heading))
-            .child(self.label(&active.text, 17., t.kit.text_primary, 500));
+        let mut track = h_flex().w_full().gap(3.).min_w(0.);
+        let segments = cues.len().min(36);
+        for i in 0..segments {
+            track = track.child(div().flex_1().min_w(0.).h(4.).rounded(2.).bg(
+                if i <= st.cue * segments / cues.len() {
+                    t.kit.accent
+                } else {
+                    t.callout_border
+                },
+            ));
+        }
+        let mut stage = left.card().w(left.w).gap(14.).child(settings).child(
+            left.col()
+                .rounded(10.)
+                .p(16.)
+                .gap(12.)
+                .bg(t.callout_bg)
+                .child(
+                    left.row()
+                        .child(icons::play(17., t.kit.accent))
+                        .child(controls::caption(
+                            &format!("{:02} / {:02}", idx + 1, l.chapters.len()),
+                            13.,
+                            600,
+                            t.kit.accent,
+                        ))
+                        .child(div().flex_1())
+                        .child(controls::caption(
+                            &format!(
+                                "{}  /  {}{}",
+                                stamp(active.start_ms),
+                                if l.timed() { "" } else { "≈ " },
+                                total
+                            ),
+                            12.,
+                            550,
+                            t.kit.text_secondary,
+                        )),
+                )
+                .child(left.subview(left.w - 24.).title(&item.heading))
+                .child(
+                    left.subview(left.w - 24.)
+                        .label(&active.text, 17., t.kit.text_primary, 500),
+                )
+                .child(track),
+        );
         let mut actions = self.review();
         if st.approved {
             let playing = st.playing;
@@ -158,13 +219,21 @@ impl Ui<'_> {
                 }
             }));
         }
-        stage = stage.child(actions);
-        let mut list = self
+        stage = stage
+            .child(actions)
+            .child(left.line())
+            .child(left.source_actions(item, idx));
+        let mut list = right
             .card()
-            .child(self.title(self.tr("同步字幕", "Synchronized captions")))
-            .child(self.small(self.tr(
-                "选择时间点定位到原句。首次导出音频前，时间为估算值。",
-                "Select a time to seek to a line. Timing is estimated until audio is exported.",
+            .w(right.w)
+            .gap(10.)
+            .child(right.section(
+                icons::bullet_list(17., t.kit.accent),
+                self.tr("同步字幕", "Synchronized captions"),
+            ))
+            .child(right.small(self.tr(
+                "点时间跳到原句。导出音频前显示估算时长。",
+                "Select a time to seek. Timing is estimated until audio export.",
             )));
         for (i, cue) in cues.iter().enumerate().filter(|(_, c)| c.chapter == idx) {
             let selected = i == st.cue;
@@ -176,7 +245,9 @@ impl Ui<'_> {
             let pos = stamp(cue.start_ms);
             let who = if cue.voice == 0 { "A" } else { "B" };
             list = list.child(
-                self.col()
+                right
+                    .col()
+                    .gap(4.)
                     .p(10.)
                     .rounded(8.)
                     .bg(if selected {
@@ -186,131 +257,143 @@ impl Ui<'_> {
                     })
                     .child(
                         self.row()
-                            .child(self.btn(
-                                &format!("cue-{i}"),
-                                &format!("▷  {pos}"),
-                                false,
-                                move |v, _| {
-                                    if current(v).is_none() {
-                                        older(v);
-                                        return;
-                                    }
-                                    v.workbench.media.playing = false;
-                                    v.workbench.media.cue = i;
-                                    if v.workbench.media.approved {
-                                        play(v)
-                                    }
-                                },
-                            ))
-                            .child(text(who).size(13.).weight(700).color(color)),
+                            .child(icons::play(13., color))
+                            .child(self.link(&format!("cue-{i}"), &pos, selected, move |v, _| {
+                                if current(v).is_none() {
+                                    older(v);
+                                    return;
+                                }
+                                v.workbench.media.playing = false;
+                                v.workbench.media.cue = i;
+                                if v.workbench.media.approved {
+                                    play(v)
+                                }
+                            }))
+                            .child(controls::caption(who, 13., 700, color)),
                     )
-                    .child(self.label(&cue.text, 14., t.kit.text_primary, 450)),
+                    .child(right.subview(right.w - 20.).label(
+                        &cue.text,
+                        14.,
+                        t.kit.text_primary,
+                        450,
+                    )),
             );
         }
         self.col()
-            .child(settings)
+            .gap(14.)
             .child(self.chapter_nav(l))
-            .child(stage)
-            .child(self.source_actions(item, idx))
-            .child(list)
+            .child(columns.child(stage).child(list))
     }
 
     pub(super) fn story(&self, l: &Lesson) -> Div {
         let index = self.v.workbench.media.chapter;
         let item = &l.chapters[index];
         let t = self.t;
-        self.col()
-            .child(self.chapter_nav(l))
+        let (columns, left, right) = self.columns();
+        let page = left
+            .card()
+            .w(left.w)
+            .p(22.)
+            .gap(16.)
             .child(
-                self.card()
-                    .bg(t.memory_soft)
-                    .border_color(t.memory_soft)
-                    .child(
-                        self.row()
-                            .child(icons::sparkles(19., t.memory_accent))
-                            .child(
-                                text(format!("{:02}  /  {:02}", index + 1, l.chapters.len()))
-                                    .size(12.)
-                                    .weight(650)
-                                    .color(t.memory_accent),
-                            ),
-                    )
-                    .child(self.label(&item.heading, 21., t.kit.text_primary, 700))
-                    .child(self.label(&item.script, 15., t.kit.text_primary, 450))
-                    .child(self.small(&item.citation())),
-            )
-            .child(
-                self.card()
-                    .child(self.title(self.tr("替换当前页", "Replace this page")))
-                    .child(self.field("lesson-title", self.tr("章节标题", "Chapter title")))
-                    .child(controls::field(
-                        "lesson-text",
-                        self.tr("本页讲稿", "Narration"),
-                        t,
-                        self.e.clone(),
-                        self.win,
-                        self.v,
-                        Some(((self.w - 48.).max(120.), 4)),
+                left.row()
+                    .child(icons::image_cover(18., t.memory_accent))
+                    .child(controls::caption(
+                        &format!("{:02} / {:02}", index + 1, l.chapters.len()),
+                        13.,
+                        650,
+                        t.memory_accent,
                     ))
-                    .child(
-                        self.row()
-                            .child(self.btn(
-                                "edit",
-                                self.tr("应用到本页", "Apply to page"),
-                                true,
-                                |v, _| edit(v),
-                            ))
-                            .child(self.btn(
-                                "inspect",
-                                self.tr("核对来源", "Check source"),
-                                false,
-                                move |v, c| jump(v, c, index),
-                            )),
-                    )
-                    .child(self.small(self.tr(
-                        "替换保留来源和其他章节。讲稿修改后需重新确认。",
-                        "The source and other chapters stay unchanged. Review again after editing.",
-                    ))),
+                    .child(div().flex_1())
+                    .child(self.link(
+                        "inspect",
+                        self.tr("核对来源", "Check source"),
+                        true,
+                        move |v, c| jump(v, c, index),
+                    )),
             )
+            .child(left.line())
+            .child(left.label(&item.heading, 21., t.kit.text_primary, 700))
+            .child(left.label(&item.script, 15., t.kit.text_primary, 450))
+            .child(left.line())
+            .child(left.small(&source_label(item)));
+        let edit_card = right
+            .card()
+            .w(right.w)
+            .child(right.section(
+                icons::edit(16., t.kit.accent),
+                self.tr("编辑当前页", "Edit page"),
+            ))
+            .child(right.field("lesson-title", self.tr("章节标题", "Chapter title")))
+            .child(controls::field(
+                "lesson-text",
+                self.tr("本页讲稿", "Narration"),
+                t,
+                self.e.clone(),
+                self.win,
+                self.v,
+                Some(((right.w - 42.).max(120.), 5)),
+            ))
+            .child(right.small(self.tr(
+                "保留原始引用。修改后需再次确认讲稿。",
+                "Sources are preserved. Review again after editing.",
+            )))
+            .child(right.row().child(self.btn(
+                "edit",
+                self.tr("应用到本页", "Apply to page"),
+                true,
+                |v, _| edit(v),
+            )));
+        self.col()
+            .gap(14.)
+            .child(self.chapter_nav(l))
+            .child(columns.child(page).child(edit_card))
     }
 
     pub(super) fn map(&self, l: &Lesson) -> Div {
         let t = self.t;
         let expanded = &self.v.workbench.media.expanded;
-        let mut root=self.col().child(self.card().bg(t.active_bg)
-            .child(self.row().child(icons::network(20.,t.kit.accent))
-                .child(text(self.tr("学习路径","Learning path")).size(15.).weight(670).color(t.kit.accent)))
-            .child(self.small(self.tr("依章节学习，展开查看相关来源。关键词相同只表示线索，依赖关系与反例需要核实。","Study in order or expand a branch to explore sources. Shared terms are clues. Verify dependencies and counterexamples."))));
+        let mut root=self.col().gap(12.)
+            .child(self.row().child(icons::network(18.,t.kit.accent))
+                .child(controls::caption(self.tr("学习路径","Learning path"),15.,650,t.kit.text_primary))
+                .child(controls::caption(&format!("·  {}",l.chapters.len()),13.,500,t.kit.text_secondary)))
+            .child(self.small(self.tr("展开章节查看依据。相同关键词只表示关联，依赖关系和反例需要核实。","Expand chapters for evidence. Shared terms are clues. Verify dependencies and counterexamples.")));
         for (i, chapter) in l.chapters.iter().enumerate() {
             let open = expanded.contains(&i);
-            let mut node = self.card().child(
-                self.row()
-                    .child(self.btn(
-                        &format!("expand-{i}"),
-                        &format!("{}   {:02}", if open { "−" } else { "+" }, i + 1),
-                        open,
-                        move |v, _| {
-                            let set = &mut v.workbench.media.expanded;
-                            if !set.remove(&i) {
-                                set.insert(i);
-                            }
-                        },
-                    ))
-                    .child(self.btn(
-                        &format!("node-{i}"),
-                        &compact(
-                            &chapter.heading,
-                            ((self.w - 135.) / 15.).clamp(6., 40.) as usize,
-                        ),
-                        false,
-                        move |v, c| jump(v, c, i),
-                    )),
-            );
+            let mut node = self
+                .card()
+                .py(12.)
+                .when(open, |d| d.border_color(t.callout_border))
+                .child(
+                    self.row()
+                        .child(self.option(
+                            &format!("expand-{i}"),
+                            &format!("{}   {:02}", if open { "−" } else { "+" }, i + 1),
+                            open,
+                            move |v, _| {
+                                let set = &mut v.workbench.media.expanded;
+                                if !set.remove(&i) {
+                                    set.insert(i);
+                                }
+                            },
+                        ))
+                        .child(self.link(
+                            &format!("node-{i}"),
+                            &compact(
+                                &chapter.heading,
+                                ((self.w - 135.) / 15.).clamp(6., 40.) as usize,
+                            ),
+                            false,
+                            move |v, c| jump(v, c, i),
+                        )),
+                );
             if open {
                 let mut branch = self
                     .col()
-                    .pl(12.)
-                    .child(self.small(&chapter.source.locator))
+                    .flex_1()
+                    .min_w(0.)
+                    .pl(14.)
+                    .child(self.small(&hub::studio::location(&chapter.source)))
                     .child(self.label(
                         &compact(&chapter.source.snippet, 126),
                         14.,
@@ -326,7 +409,7 @@ impl Ui<'_> {
                     };
                     branch = branch.child(
                         self.row()
-                            .child(self.btn(
+                            .child(self.link(
                                 &format!("peer-{i}-{next}"),
                                 &format!("↳  {prefix}  {:02}", next + 1),
                                 false,
@@ -355,13 +438,13 @@ impl Ui<'_> {
                             .child(self.btn(
                                 &format!("study-{i}"),
                                 self.tr("开始练习", "Start practice"),
-                                false,
+                                true,
                                 move |v, _| {
                                     select(v, i);
                                     switch(v, Tab::Study)
                                 },
                             ))
-                            .child(self.btn(
+                            .child(self.link(
                                 &format!("listen-{i}"),
                                 self.tr("查看讲稿", "Script"),
                                 false,
@@ -391,13 +474,13 @@ impl Ui<'_> {
         let review_only = st.review_only;
         let mut top = self
             .row()
-            .child(self.btn(
+            .child(self.option(
                 "all",
                 self.tr("全部闪卡", "All cards"),
                 !review_only,
                 |v, _| v.workbench.media.review_only = false,
             ))
-            .child(self.btn(
+            .child(self.option(
                 "misses",
                 &format!(
                     "{}  {}",
@@ -409,7 +492,7 @@ impl Ui<'_> {
                     v.workbench.media.review_only = true;
                 },
             ));
-        let mut nav = self.row();
+        let mut nav = h_flex().items_center().gap(4.).min_w(0.).flex_wrap();
         for (i, chapter) in l.chapters.iter().enumerate() {
             if review_only && !review_indices.contains(&i) {
                 continue;
@@ -424,7 +507,7 @@ impl Ui<'_> {
             } else {
                 ""
             };
-            nav = nav.child(self.btn(
+            nav = nav.child(self.option(
                 &format!("card-{i}"),
                 &format!("{:02}{icon}", i + 1),
                 st.chapter == i,
@@ -437,7 +520,7 @@ impl Ui<'_> {
                     .child(self.title(self.tr("没有待复习的题目", "No cards due for review"))),
             );
         }
-        top = top.child(nav);
+        top = top.child(div().flex_1()).child(nav);
         if review_only && !review_indices.contains(&st.chapter) {
             return self
                 .col()
@@ -448,7 +531,20 @@ impl Ui<'_> {
         let Some(question) = question(&l.chapters, st.chapter, l.zh) else {
             return top;
         };
-        let mut card = self.card().child(self.small(&item.heading));
+        let mut card = self
+            .card()
+            .gap(16.)
+            .child(self.section(
+                icons::wiki(17., t.kit.accent),
+                &format!(
+                    "{}   {:02} / {:02}",
+                    self.tr("填空练习", "Practice"),
+                    st.chapter + 1,
+                    l.chapters.len()
+                ),
+            ))
+            .child(self.small(&item.heading))
+            .child(self.line());
         if review.changed(&item.source) {
             card = card.child(self.label(
                 self.tr("来源已修订，请重新核对", "Source revised. Check again."),
@@ -457,26 +553,55 @@ impl Ui<'_> {
                 550,
             ));
         }
-        card = card.child(self.title(&question.prompt));
-        let mut options = self.row();
+        card = card.child(self.label(&question.prompt, 18., t.kit.text_primary, 600));
+        let mut options = self.col().gap(8.);
         for (i, option) in question.answers.iter().enumerate() {
-            options = options.child(self.btn(
-                &format!("option-{i}"),
-                &compact(option, ((self.w - 90.) / 14.).clamp(8., 34.) as usize),
-                st.answer == Some(i),
-                move |v, c| attempt(v, c, i),
-            ));
+            let label = format!(
+                "{}    {}",
+                (b'A' + i as u8) as char,
+                compact(option, ((self.w - 108.) / 14.).clamp(7., 34.) as usize)
+            );
+            let chosen = st.answer == Some(i);
+            let background = if chosen && i == question.correct {
+                t.status_done_bg
+            } else if chosen {
+                t.status_rev_bg
+            } else {
+                t.surface_subtle
+            };
+            options = options.child(
+                self.link(&format!("option-{i}"), &label, chosen, move |v, c| {
+                    attempt(v, c, i)
+                })
+                .w_full()
+                .h(40.)
+                .px(14.)
+                .justify_start()
+                .rounded(9.)
+                .bg(background)
+                .when(chosen && i == question.correct, |d| {
+                    d.gap(10.).child(icons::check(16., t.status_done_fg))
+                }),
+            );
         }
-        card = card.child(options).child(self.row().child(self.btn(
-            "reveal",
-            self.tr("翻看原文", "Reveal source"),
-            false,
-            |v, _| v.workbench.media.revealed = true,
-        )));
+        card = card
+            .child(options)
+            .child(
+                self.row()
+                    .child(icons::eye(16., t.kit.accent))
+                    .child(self.link(
+                        "reveal",
+                        self.tr("翻看原文", "Reveal source"),
+                        false,
+                        |v, _| v.workbench.media.revealed = true,
+                    )),
+            );
         if st.revealed || st.answer.is_some() {
             let correct = st.answer == Some(question.correct);
             let heading = if correct {
                 self.tr("回答正确", "Correct")
+            } else if st.answer.is_some() {
+                self.tr("再核对一下原文", "Check the passage again")
             } else {
                 self.tr("原文依据", "Source evidence")
             };
@@ -499,7 +624,7 @@ impl Ui<'_> {
 
     pub(super) fn export_panel(&self, l: &Lesson) -> Div {
         let st = &self.v.workbench.media;
-        let mut root=self.card().child(self.title(self.tr("导出与创作","Export and create")))
+        let mut root=self.card().child(self.section(icons::arrow_down(16.,self.t.kit.accent),self.tr("导出与创作","Export and create")))
             .child(self.small(self.tr("音频和 SRT 不含原始引用，保留出处请一并导出 Markdown 或 PPTX。请核对接收范围，导出后无法撤回。","Audio and SRT omit source references. Export Markdown or PPTX alongside them to retain citations. Check the audience before exporting. Files cannot be recalled.")));
         if !st.approved {
             return root.child(self.row().child(self.btn(
@@ -509,17 +634,23 @@ impl Ui<'_> {
                 |v, _| switch(v, Tab::Script),
             )));
         }
-        root = root.child(self.review());
+        root = root
+            .child(self.review())
+            .child(self.line())
+            .child(self.section(
+                icons::outline(15., self.t.kit.accent),
+                self.tr("文稿与字幕", "Documents and captions"),
+            ));
         root = root.child(
             self.row()
-                .child(self.btn("markdown", "Markdown", false, |v, _| export(v, "markdown")))
-                .child(self.btn(
+                .child(self.link("markdown", "Markdown", true, |v, _| export(v, "markdown")))
+                .child(self.link(
                     "srt",
                     if l.timed() { "SRT" } else { "SRT ≈" },
-                    false,
+                    true,
                     |v, _| export(v, "srt"),
                 ))
-                .child(self.btn("pptx", "PPTX", false, |v, _| export(v, "pptx")))
+                .child(self.link("pptx", "PPTX", true, |v, _| export(v, "pptx")))
                 .child(self.btn(
                     "slides",
                     self.tr("保存为演示稿", "Save as slides"),
@@ -532,21 +663,21 @@ impl Ui<'_> {
         if can_voice {
             video = video
                 .child(
-                    self.btn("wav", self.tr("语音 WAV", "WAV speech"), false, |v, _| {
+                    self.link("wav", self.tr("语音 WAV", "WAV speech"), true, |v, _| {
                         export(v, "wav")
                     }),
                 )
-                .child(self.btn(
+                .child(self.link(
                     "video",
                     self.tr("有声视频", "Narrated video"),
-                    false,
+                    true,
                     |v, _| export(v, "video"),
                 ));
         }
-        video = video.child(self.btn(
+        video = video.child(self.link(
             "silent",
             self.tr("字幕视频", "Captioned video"),
-            false,
+            true,
             |v, _| export(v, "silent"),
         ));
         let help = if cfg!(target_arch = "wasm32") {
@@ -554,6 +685,12 @@ impl Ui<'_> {
         } else {
             self.tr("音频使用本机语音。MP4 需要安装带字幕支持的 FFmpeg。导出音频后再保存 SRT 可使用实际时长。","Audio uses local voices. MP4 needs FFmpeg with subtitle support. Export SRT after audio for measured timing.")
         };
-        root.child(video).child(self.small(help))
+        root.child(self.line())
+            .child(self.section(
+                icons::play(15., self.t.kit.accent),
+                self.tr("音频与视频", "Audio and video"),
+            ))
+            .child(video)
+            .child(self.small(help))
     }
 }

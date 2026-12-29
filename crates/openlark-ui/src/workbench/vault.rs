@@ -282,6 +282,25 @@ fn short(s: &str, n: usize) -> String {
     }
     result
 }
+fn sheet(t: OpenLarkTheme) -> Div {
+    v_flex()
+        .w_full()
+        .min_w(0.)
+        .gap(12.)
+        .p(16.)
+        .rounded(12.)
+        .border_1()
+        .border_color(t.kit.border)
+        .bg(t.surface_card)
+}
+fn heading(label: &str, icon: crate::icons::SvgIcon, t: OpenLarkTheme) -> Div {
+    h_flex().w_full().items_center().gap(9.).child(icon).child(
+        text(label.to_owned())
+            .size(16.)
+            .weight(650)
+            .color(t.kit.text_primary),
+    )
+}
 fn preview(value: &str, w: f32, t: OpenLarkTheme) -> Div {
     div()
         .w_full()
@@ -308,40 +327,47 @@ pub fn render(
     let l = v.admin_extras.locale;
     let tr = |a: &'static str, b: &'static str| l.text(a, b);
     let state = &v.workbench.vault;
-    let col = v_flex().w_full().gap(12.).child(
-        h_flex()
-            .gap(6.)
-            .flex_wrap()
-            .child(button(
-                "daily-tab",
-                tr("每日笔记", "Daily note"),
-                state.tab == 0,
-                t,
-                e.clone(),
-                |v, _| {
-                    v.workbench.vault.tab = 0;
-                    v.workbench.scroll = 0.
-                },
-            ))
-            .child(button(
-                "vault-tab",
-                tr("私人文件夹", "Private folder"),
-                state.tab == 1,
-                t,
-                e.clone(),
-                |v, _| {
-                    v.workbench.vault.tab = 1;
-                    v.workbench.scroll = 0.
-                },
-            )),
+    let tabs = h_flex()
+        .w_full()
+        .gap(12.)
+        .flex_wrap()
+        .child(tab(
+            "daily-tab",
+            tr("每日笔记", "Daily note"),
+            state.tab == 0,
+            t,
+            e.clone(),
+            |v, _| {
+                v.workbench.vault.tab = 0;
+                v.workbench.scroll = 0.
+            },
+        ))
+        .child(tab(
+            "vault-tab",
+            tr("私人文件夹", "Private folder"),
+            state.tab == 1,
+            t,
+            e.clone(),
+            |v, _| {
+                v.workbench.vault.tab = 1;
+                v.workbench.scroll = 0.
+            },
+        ));
+    let col = v_flex().w_full().min_w(0.).gap(16.).child(
+        v_flex()
+            .w_full()
+            .child(tabs)
+            .child(div().w_full().h(1.).bg(t.kit.border)),
     );
     if state.tab == 0 {
         let day = project::today();
         let mut r = h_flex()
-            .gap(6.)
+            .w_full()
+            .gap(8.)
+            .child(crate::icons::clock(18., t.kit.accent))
             .flex_wrap()
             .items_center()
-            .child(button("daily-today", &day, false, t, e.clone(), |v, _| {
+            .child(link("daily-today", &day, false, t, e.clone(), |v, _| {
                 v.workbench.set("journal-date", project::today())
             }))
             .child(button(
@@ -366,7 +392,7 @@ pub fn render(
             .get("journalTemplate")
             .and_then(Value::as_str)
             .unwrap_or("");
-        return col
+        let settings = sheet(t)
             .child(r)
             .child(input(
                 "journal-date",
@@ -391,7 +417,7 @@ pub fn render(
                 h_flex()
                     .gap(6.)
                     .flex_wrap()
-                    .child(button(
+                    .child(link(
                         "template-save",
                         tr("保存模板", "Save template"),
                         false,
@@ -406,7 +432,7 @@ pub fn render(
                         },
                     ))
                     .when(!saved.is_empty(), |row| {
-                        row.child(button(
+                        row.child(link(
                             "template-apply",
                             tr("使用已存模板", "Load template"),
                             false,
@@ -424,7 +450,14 @@ pub fn render(
                             },
                         ))
                     }),
-            )
+            );
+        let editor = sheet(t)
+            .border_color(t.callout_border)
+            .child(heading(
+                tr("快速收集", "Quick capture"),
+                crate::icons::edit(18., t.kit.accent),
+                t,
+            ))
             .child(field(
                 "journal-body",
                 tr(
@@ -435,7 +468,7 @@ pub fn render(
                 e.clone(),
                 win,
                 v,
-                Some((w, 7)),
+                Some(((w - 34.).max(120.), 7)),
             ))
             .child(input(
                 "journal-source",
@@ -452,7 +485,7 @@ pub fn render(
                 h_flex()
                     .gap(6.)
                     .flex_wrap()
-                    .child(button(
+                    .child(link(
                         "journal-paste",
                         tr("预览剪贴板", "Preview clipboard"),
                         false,
@@ -469,8 +502,20 @@ pub fn render(
                         |v, c| journal(v, c, false),
                     )),
             );
+        return col.child(editor).child(settings);
     }
-    folder::render(v, t, e, w, win, col)
+    col.child(folder::render(
+        v,
+        t,
+        e,
+        (w - 34.).max(120.),
+        win,
+        sheet(t).child(heading(
+            tr("私人文件夹", "Private folder"),
+            crate::icons::lock(true, 18., t.kit.accent),
+            t,
+        )),
+    ))
 }
 
 #[cfg(test)]

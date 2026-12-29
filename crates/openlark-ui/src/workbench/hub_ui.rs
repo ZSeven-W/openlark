@@ -21,30 +21,81 @@ impl Panel<'_> {
     ) -> Div {
         controls::button(id, label, primary, self.t, self.e.clone(), action)
     }
+    pub fn tab(
+        &self,
+        id: &str,
+        label: &str,
+        active: bool,
+        action: impl Fn(&mut View, &mut Context<View>) + 'static,
+    ) -> Div {
+        controls::tab(id, label, active, self.t, self.e.clone(), action)
+    }
     pub fn input(&self, id: &str, label: &str) -> Div {
         controls::input(id, label, self.t, self.e.clone(), self.win, self.v)
+    }
+    pub fn pair(&self, left: Div, right: Div) -> Div {
+        if self.w < 650. {
+            return v_flex().w_full().gap(12.).child(left).child(right);
+        }
+        h_flex()
+            .w_full()
+            .gap(20.)
+            .child(div().min_w(0.).flex_1().child(left))
+            .child(div().min_w(0.).flex_1().child(right))
+    }
+    pub fn field(&self, id: &str, label: &str, placeholder: &str) -> Div {
+        v_flex()
+            .w_full()
+            .gap(7.)
+            .child(
+                text(label.to_owned())
+                    .size(13.)
+                    .weight(560)
+                    .color(self.t.kit.text_primary),
+            )
+            .child(self.input(id, placeholder))
+    }
+    pub fn lead(&self, icon: crate::icons::SvgIcon, title: &str) -> Div {
+        self.row()
+            .gap(10.)
+            .child(
+                h_flex()
+                    .w(33.)
+                    .h(33.)
+                    .rounded(9.)
+                    .items_center()
+                    .justify_center()
+                    .bg(self.t.active_bg)
+                    .child(icon),
+            )
+            .child(
+                text(title.to_owned())
+                    .size(16.)
+                    .weight(650)
+                    .color(self.t.kit.text_primary),
+            )
     }
     pub fn row(&self) -> Div {
         h_flex().w_full().items_center().gap(8.).flex_wrap()
     }
     pub fn stack(&self) -> Div {
-        v_flex().w_full().gap(14.)
+        v_flex().w_full().gap(18.)
     }
     pub fn card(&self) -> Div {
         v_flex()
             .w_full()
-            .p(16.)
+            .p(if self.w >= 500. { 20. } else { 13. })
             .gap(10.)
             .rounded(12.)
             .border_1()
-            .border_color(self.t.border_subtle)
-            .bg(self.t.canvas_bg)
+            .border_color(self.t.kit.border)
+            .bg(self.t.surface_card)
     }
     pub fn title(&self, label: &str) -> Div {
         crate::text_wrap::wrapped_text(
             label,
             ((self.w - 60.) / 9.2).max(16.) as usize,
-            15.,
+            16.,
             self.t.kit.text_primary,
             650,
         )
@@ -55,14 +106,14 @@ impl Panel<'_> {
             ((self.w - 60.) / 7.8).max(16.) as usize,
             13.,
             self.t.kit.text_secondary,
-            450,
+            440,
         )
     }
     pub fn banner(&self, heading: &str, desc: &str) -> Div {
         self.card()
-            .bg(self.t.active_bg)
-            .border_color(self.t.active_bg)
-            .child(self.title(heading))
+            .bg(self.t.callout_bg)
+            .border_color(self.t.callout_border)
+            .child(self.lead(crate::icons::outline(17., self.t.kit.accent), heading))
             .child(self.description(desc))
     }
     pub fn badge(&self, label: &str) -> Div {
@@ -72,12 +123,12 @@ impl Panel<'_> {
             .rounded(6.)
             .items_center()
             .bg(self.t.active_bg)
-            .child(
-                text(short(label, 30))
-                    .size(12.)
-                    .weight(550)
-                    .color(self.t.kit.accent),
-            )
+            .child(controls::caption(
+                &short(label, 30),
+                12.,
+                550,
+                self.t.kit.accent,
+            ))
     }
     pub fn metrics(&self, values: &[(&str, String)]) -> Div {
         let n = (values.len() as f32).min(((self.w + 10.) / 166.).floor().max(1.));
@@ -87,10 +138,12 @@ impl Panel<'_> {
             row = row.child(
                 v_flex()
                     .w(width)
-                    .rounded(10.)
-                    .p(14.)
-                    .gap(6.)
-                    .bg(self.t.surface_subtle)
+                    .rounded(12.)
+                    .border_1()
+                    .border_color(self.t.kit.border)
+                    .p(16.)
+                    .gap(9.)
+                    .bg(self.t.surface_card)
                     .child(
                         text(label.to_string())
                             .size(12.)
@@ -122,5 +175,33 @@ pub(super) fn complete(v: &mut View, c: &mut Context<View>, outcome: Result<Stri
             v.project_changed(c)
         }
         Err(message) => v.workbench.status = message,
+    }
+}
+
+pub(super) fn location(locator: &str) -> String {
+    let raw = locator.split('@').next().unwrap_or_default();
+    let mut pieces = raw.split(':');
+    let kind = pieces.next().unwrap_or_default();
+    let nums = pieces
+        .filter_map(|p| p.parse::<usize>().ok())
+        .collect::<Vec<_>>();
+    match (kind, nums.as_slice()) {
+        ("line" | "text", [n]) => format!("L{}", n.saturating_add(1)),
+        ("page", [p, n]) => format!("PDF p.{p} · L{}", n.saturating_add(1)),
+        ("slide", [n]) => format!("Slide {}", n.saturating_add(1)),
+        ("time", [n, _, _]) => format!(
+            "{:02}:{:02}:{:02}.{:03}",
+            n / 3_600_000,
+            n / 60_000 % 60,
+            n / 1000 % 60,
+            n % 1000
+        ),
+        ("cell", [i, r, c]) => format!(
+            "{} · R{}C{}",
+            i.saturating_add(1),
+            r.saturating_add(1),
+            c.saturating_add(1)
+        ),
+        _ => short(raw, 25),
     }
 }

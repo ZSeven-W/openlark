@@ -8,6 +8,7 @@ use openlark_core::hub::{agents::Mode, notebooks, now};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
+mod cards;
 mod review;
 
 pub struct State {
@@ -228,18 +229,18 @@ impl Ui<'_> {
     }
     fn card(&self) -> Div {
         self.stack()
-            .p(16.)
+            .p(if self.w < 460. { 14. } else { 18. })
             .border_1()
-            .border_color(self.t.border_subtle)
+            .border_color(self.t.kit.border)
             .rounded(12.)
-            .bg(self.t.canvas_bg)
+            .bg(self.t.surface_card)
     }
     fn lines(&self, label: &str, primary: bool) -> Div {
         let units = ((self.w - 86.) / 8.4).max(16.) as usize;
         crate::text_wrap::wrapped_text(
             label,
             units,
-            if primary { 14. } else { 12.5 },
+            if primary { 15. } else { 13. },
             if primary {
                 self.t.kit.text_primary
             } else {
@@ -302,7 +303,7 @@ impl Ui<'_> {
                 .take(if self.w < 550. { 15 } else { 32 })
                 .collect::<String>();
             books = books.child(
-                self.button(&format!("source-{i}"), &name, active, move |v, _| {
+                self.choice(&format!("source-{i}"), &name, active, move |v, _| {
                     v.workbench.agents.notebook = Some(id.clone())
                 }),
             );
@@ -313,7 +314,7 @@ impl Ui<'_> {
             (Mode::Manual, "manual"),
             (Mode::Auto, "auto"),
         ] {
-            modes = modes.child(self.button(
+            modes = modes.child(self.choice(
                 &format!("mode-{key}"),
                 self.label_mode(key),
                 mode == st.name_mode,
@@ -323,7 +324,7 @@ impl Ui<'_> {
         let mut days = self.row();
         for n in [1, 7, 30, 90] {
             let label = format!("{n} {}", self.tr("天", "days"));
-            days = days.child(self.button(
+            days = days.child(self.choice(
                 &format!("days-{n}"),
                 &label,
                 st.days == n,
@@ -337,7 +338,7 @@ impl Ui<'_> {
         };
         let options = self
             .row()
-            .child(self.button(
+            .child(self.choice(
                 "lessons",
                 self.tr("召回已验证经验", "Read verified lessons"),
                 st.lessons,
@@ -346,7 +347,7 @@ impl Ui<'_> {
                     st.lessons = !st.lessons;
                 },
             ))
-            .child(self.button(
+            .child(self.choice(
                 "proposal",
                 self.tr("提交候选经验", "Propose lessons"),
                 st.propose,
@@ -368,7 +369,7 @@ impl Ui<'_> {
                 |v, _| issue(v),
             ))
             .child(
-                self.button("cancel", self.tr("取消", "Cancel"), false, |v, _| {
+                self.link("cancel", self.tr("取消", "Cancel"), false, |v, _| {
                     v.workbench.agents.form = false
                 }),
             );
@@ -383,6 +384,7 @@ impl Ui<'_> {
                     "Exact recipient model or runtime name",
                 ),
             ))
+            .child(self.rule())
             .child(self.lines(self.tr("资料范围", "Sources"), true))
             .child(books)
             .child(self.lines(self.tr("召回方式", "Retrieval mode"), true))
@@ -395,6 +397,7 @@ impl Ui<'_> {
                 false,
             ))
             .child(options)
+            .child(self.rule())
             .child(self.lines(disclosure, false))
             .child(buttons)
     }
@@ -417,10 +420,7 @@ pub fn render(
         w,
     };
     let st = &v.workbench.agents;
-    let mut panel=ui.stack().id("agent-hub")
-        .child(ui.row().child(crate::icons::shield(18.,t.kit.accent))
-            .child(text(ui.tr("逐个授权，独立撤销","Independent agent grants")).size(16.).weight(640).color(t.kit.text_primary)))
-        .child(ui.lines(ui.tr("任意兼容 MCP 或 HTTP 的客户端都可以接入。权限按项目、笔记本与接收方分别生效。","Connect any compatible MCP or HTTP client. Each grant is limited to its project, notebook and recipient."),false));
+    let mut panel = ui.stack().gap(16.).id("agent-hub");
     if !v.web_storage {
         panel = panel.child(ui.lines(
             &format!(
@@ -474,93 +474,5 @@ pub fn render(
     if st.detail.is_object() {
         return panel.child(ui.review());
     }
-    panel = panel.child(
-        ui.row()
-            .child(
-                ui.button("new", ui.tr("新增授权", "New grant"), true, |v, _| {
-                    v.workbench.agents.credential = None;
-                    v.workbench.agents.form = true;
-                    v.workbench.scroll = 0.;
-                }),
-            )
-            .child(ui.button(
-                "list",
-                ui.tr("刷新授权", "Refresh grants"),
-                false,
-                |v, _| send(v, "list", json!({})),
-            )),
-    );
-    if st.requests.is_empty() {
-        let label = if st.loaded {
-            ui.tr("当前项目暂无授权", "No grants in this project")
-        } else {
-            ui.tr("刷新以查看已有授权", "Refresh to load your grants")
-        };
-        return panel.child(ui.card().child(ui.lines(label,true))
-            .child(ui.lines(ui.tr("从推荐后确认开始。你可以核对片段、来源版本与目标模型，再决定是否允许发送。","Start with review first. Check each excerpt, source version and recipient before releasing a response."),false)));
-    }
-    for (i, grant) in st.requests.iter().enumerate() {
-        let id = grant["id"].as_str().unwrap_or_default().to_owned();
-        let revoked = id.clone();
-        let mode = ui.label_mode(grant["mode"].as_str().unwrap_or_default());
-        let expiry = grant["expires"].as_i64().unwrap_or_default();
-        let active = grant["active"] == true && expiry > now();
-        let mut card = ui
-            .card()
-            .child(ui.lines(grant["name"].as_str().unwrap_or_default(), true))
-            .child(
-                ui.row()
-                    .child(ui.chip(mode, true))
-                    .child(ui.chip(
-                        &format!("{} {}", grant["pending"], ui.tr("项请求", "requests")),
-                        false,
-                    ))
-                    .child(ui.chip(
-                        &format!("{} {}", grant["receipts"], ui.tr("份回执", "receipts")),
-                        false,
-                    ))
-                    .when(grant["proposals"].as_u64().unwrap_or_default() > 0, |d| {
-                        d.child(ui.chip(ui.tr("候选经验", "Proposals"), true))
-                    }),
-            )
-            .child(ui.lines(
-                &format!(
-                    "{}  ·  {}",
-                    ui.notebook(grant["notebook"].as_str().unwrap_or_default()),
-                    grant["model"].as_str().unwrap_or_default()
-                ),
-                false,
-            ));
-        if active {
-            card = card
-                .child(ui.lines(
-                    &format!(
-                        "{} {} {}",
-                        ui.tr("剩余", "Valid for"),
-                        ((expiry - now()).max(0) + 86399) / 86400,
-                        ui.tr("天", "days")
-                    ),
-                    false,
-                ))
-                .child(
-                    ui.row()
-                        .child(ui.button(
-                            &format!("inspect-{i}"),
-                            ui.tr("审批与回执", "Review & receipts"),
-                            false,
-                            move |v, _| send(v, "inspect", json!({"id":id})),
-                        ))
-                        .child(ui.button(
-                            &format!("revoke-{i}"),
-                            ui.tr("撤销授权", "Revoke"),
-                            false,
-                            move |v, _| send(v, "revoke", json!({"id":revoked})),
-                        )),
-                );
-        } else {
-            card = card.child(ui.lines(ui.tr("已失效", "Inactive"), false));
-        }
-        panel = panel.child(card);
-    }
-    panel
+    panel.child(ui.grants())
 }

@@ -53,42 +53,24 @@ impl Ui<'_> {
         selected: bool,
         action: impl Fn(&mut View, &mut Ctx) + 'static,
     ) -> Div {
-        let k = self.t.kit;
-        let entity = self.e.clone();
-        h_flex()
-            .id(format!("studio-{key}"))
-            .h(28.)
-            .px(9.)
-            .items_center()
-            .rounded(7.)
-            .bg(if selected {
-                self.t.active_bg
-            } else {
-                self.t.surface_subtle
-            })
-            .cursor_pointer()
-            .a11y_role(jian_ui::accesskit::Role::Button)
-            .a11y_label(label.to_owned())
-            .hover(|s| s.bg(self.t.hover_bg))
-            .on_click(move |_, _, app| {
-                entity.update(app, |v, c| {
-                    bind(v);
-                    action(v, c);
-                    c.notify()
-                })
-            })
-            .child(
-                text(label.to_owned())
-                    .size(12.)
-                    .weight(if selected { 650 } else { 500 })
-                    .color(if selected { k.accent } else { k.text_secondary }),
-            )
+        let id = format!("studio-{key}");
+        let on_click = move |v: &mut View, c: &mut Ctx| {
+            bind(v);
+            action(v, c)
+        };
+        if key.starts_with("audience-") {
+            return controls::tab(&id, label, selected, self.t, self.e.clone(), on_click);
+        }
+        let soft = key.starts_with("kind-") || key.starts_with("toggle-");
+        controls::link(&id, label, selected, self.t, self.e.clone(), on_click)
+            .when(soft, |d| d.px(8.).rounded(7.))
+            .when(soft && selected, |d| d.bg(self.t.active_bg))
     }
     pub fn body(&self, text: &str, width: f32) -> Div {
         wrapped_text(
             text,
-            ((width - 8.) / 7.6).max(10.) as usize,
-            13.,
+            ((width - 6.) / 8.2).max(10.) as usize,
+            14.,
             self.t.kit.text_primary,
             450,
         )
@@ -118,48 +100,47 @@ impl Ui<'_> {
             (self.t.kit.accent, self.t.active_bg)
         };
         h_flex()
-            .h(23.)
+            .h(24.)
             .px(8.)
             .rounded(6.)
             .items_center()
+            .justify_center()
             .bg(bg)
-            .child(
-                text(text_value.to_owned())
-                    .size(11.5)
-                    .weight(600)
-                    .color(color),
-            )
+            .child(controls::caption(text_value, 12., 600, color))
+    }
+    pub fn line(&self) -> Div {
+        div().w_full().h(1.).flex_shrink_0().bg(self.t.kit.border)
     }
     pub fn card(&self) -> Div {
         col()
             .rounded(12.)
             .border_1()
-            .border_color(self.t.border_subtle)
-            .p(15.)
-            .bg(self.t.kit.surface)
+            .border_color(self.t.kit.border)
+            .p(16.)
+            .gap(12.)
+            .bg(self.t.surface_card)
     }
     pub fn inset(&self) -> Div {
         col().rounded(9.).p(11.).gap(6.).bg(self.t.surface_subtle)
     }
     pub fn heading(&self, index: usize, label: &str) -> Div {
-        let (tone, bg, glyph) = match index {
-            1 => (
-                self.t.kit.accent,
-                self.t.active_bg,
-                icons::wiki(16., self.t.kit.accent),
-            ),
+        let k = self.t.kit;
+        let (bg, glyph) = match index {
+            1 => (self.t.active_bg, icons::wiki(17., k.accent)),
             2 => (
-                self.t.memory_accent,
                 self.t.memory_soft,
-                icons::sparkles(16., self.t.memory_accent),
+                icons::comment(17., self.t.memory_accent),
             ),
-            _ => (
-                self.t.status_done_fg,
+            3 => (
                 self.t.status_done_bg,
-                icons::bullet_list(16., self.t.status_done_fg),
+                icons::outline(17., self.t.status_done_fg),
             ),
+            4 => (self.t.active_bg, icons::copy(16., k.accent)),
+            5 => (self.t.memory_soft, icons::play(16., self.t.memory_accent)),
+            _ => (self.t.active_bg, icons::arrow_down(16., k.accent)),
         };
         row()
+            .gap(10.)
             .child(
                 h_flex()
                     .w(30.)
@@ -170,14 +151,7 @@ impl Ui<'_> {
                     .bg(bg)
                     .child(glyph),
             )
-            .child(
-                text(label.to_owned())
-                    .size(15.)
-                    .weight(650)
-                    .color(self.t.kit.text_primary),
-            )
-            .child(div().h(1.).flex_1().bg(self.t.border_subtle))
-            .child(text(format!("0{index}")).size(11.).weight(600).color(tone))
+            .child(controls::caption(label, 16., 650, k.text_primary))
     }
     pub fn pages(&self, key: &'static str, count: usize, current: usize, limit: usize) -> Div {
         let total = count.div_ceil(limit);

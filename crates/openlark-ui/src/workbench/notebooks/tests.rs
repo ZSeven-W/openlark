@@ -90,3 +90,33 @@ fn source_preview_does_not_commit_until_confirmed_or_move_to_another_book() {
     });
     assert!(cx.render_frame().unwrap().bounds("nb-read-reset").is_some());
 }
+
+#[test]
+fn compare_on_desktop_and_narrow_views_and_expand_authorized_sources() {
+    for width in [1440., 700.] {
+        let mut s = hosted::workspace(None, "Kai".into(), "2026-01-01".into());
+        project::add_note(&mut s, None, "First", "Duration: 3 days");
+        project::add_note(&mut s, None, "Second", "Duration: 2 days");
+        let mut cx = TestAppContext::new(width, 900.);
+        let v = View::spawn_initial(&mut cx.app, None, Some(s));
+        cx.mount_root_view(&v);
+        v.update(&mut cx.app, |v, c| {
+            v.go_project("notebooks", c);
+            v.workbench.set("hub-query", "Duration");
+            c.notify();
+        });
+        click(&mut cx, "nb-ask");
+        let frame = cx.render_frame().unwrap();
+        let first = frame.bounds("nb-conflict-0-1-0").unwrap();
+        let second = frame.bounds("nb-conflict-0-1-1").unwrap();
+        if width > 1000. {
+            assert!(first.origin.x + first.size.x <= second.origin.x);
+        } else {
+            assert!(first.origin.y + first.size.y <= second.origin.y);
+        }
+        click(&mut cx, "nb-show-citations");
+        assert!(v.read(&cx.app).workbench.notebooks.show_citations);
+        click(&mut cx, "nb-adjust");
+        assert!(v.read(&cx.app).workbench.notebooks.selecting);
+    }
+}

@@ -12,7 +12,11 @@ pub(super) fn render(
     let state = &v.workbench.vault;
     if let Some(stage) = state.stage.as_ref() {
         col = col.child(
-            text(format!("{} · {}",tr("确认复制到","Copy to"),state.destination.as_ref().map_or("—",|d|d.2.as_str())))
+            text(format!(
+                "{} · {}",
+                tr("确认复制到", "Copy to"),
+                state.destination.as_ref().map_or("—", |d| d.2.as_str())
+            ))
             .size(15.)
             .weight(600)
             .color(t.kit.text_primary),
@@ -49,7 +53,7 @@ pub(super) fn render(
             .child(
                 h_flex()
                     .gap(8.)
-                    .child(button(
+                    .child(link(
                         "vault-cancel",
                         tr("取消", "Cancel"),
                         false,
@@ -116,7 +120,7 @@ pub(super) fn render(
                 v.workbench.request("vault", "open", Value::Null);
             },
         ))
-        .child(button(
+        .child(link(
             "vault-import",
             tr("导入文件或 ZIP", "Files or ZIP"),
             false,
@@ -125,7 +129,7 @@ pub(super) fn render(
             |v, c| v.go_project("formats", c),
         ));
     if !state.local.files.is_empty() && !cfg!(target_arch = "wasm32") {
-        row = row.child(button(
+        row = row.child(link(
             "vault-scan",
             tr("比较外部修改", "Compare disk changes"),
             false,
@@ -136,14 +140,18 @@ pub(super) fn render(
             },
         ));
     }
-    col = col.child(row).child(
-        text(tr(
-            "私人目录不会自动上传，写回需单独确认。",
-            "Folders stay private. Writing requires separate approval.",
+    col = col
+        .child(wrapped_text(
+            tr(
+                "私人目录不会自动上传，写回需单独确认。",
+                "Folders stay private. Writing requires separate approval.",
+            ),
+            ((w - 16.) / 8.).max(12.) as usize,
+            13.,
+            t.kit.text_secondary,
+            400,
         ))
-        .size(12.)
-        .color(t.kit.text_secondary),
-    );
+        .child(row);
     if state.local.files.is_empty() {
         return col;
     }
@@ -165,7 +173,7 @@ pub(super) fn render(
     let page = state.page.min(names.len().saturating_sub(1) / 15);
     let mut choices = h_flex().gap(8.).items_center().flex_wrap();
     if page > 0 {
-        choices = choices.child(button(
+        choices = choices.child(link(
             "vault-prev",
             "‹",
             false,
@@ -175,7 +183,7 @@ pub(super) fn render(
         ))
     }
     if page * 15 + 15 < names.len() {
-        choices = choices.child(button(
+        choices = choices.child(link(
             "vault-next",
             "›",
             false,
@@ -198,7 +206,7 @@ pub(super) fn render(
             |v, _| {
                 let s = &mut v.workbench.vault;
                 s.stage = Some(Review::Batch(s.selected.iter().cloned().collect()));
-                v.workbench.vault.destination=destination(v);
+                v.workbench.vault.destination = destination(v);
                 v.workbench.scroll = 0.;
             },
         ));
@@ -207,7 +215,15 @@ pub(super) fn render(
     for (i, p) in names.into_iter().skip(page * 15).take(15).enumerate() {
         let name = p.clone();
         let target = p.clone();
-        let mut r = h_flex().gap(6.).flex_wrap().items_center();
+        let mut r = h_flex()
+            .w_full()
+            .gap(6.)
+            .px(6.)
+            .py(3.)
+            .rounded(7.)
+            .flex_wrap()
+            .items_center()
+            .hover(|s| s.bg(t.surface_subtle));
         if !state.local.links.contains_key(p) {
             r = r.child(button(
                 &format!("vault-check-{i}"),
@@ -227,9 +243,9 @@ pub(super) fn render(
                 },
             ));
         }
-        col = col.child(r.child(button(
+        col = col.child(r.child(crate::icons::file_kind("doc", 16.)).child(link(
             &format!("vault-path-{i}"),
-            &short(p, (w / 14.).max(12.) as usize),
+            &short(p, ((w - 102.) / 14.).max(5.) as usize),
             p == &state.focused,
             t,
             e.clone(),
@@ -290,7 +306,7 @@ pub(super) fn render(
                         return;
                     }
                     v.workbench.vault.stage = Some(Review::Fragment(title.into(), body.into()));
-                    v.workbench.vault.destination=destination(v);
+                    v.workbench.vault.destination = destination(v);
                     v.workbench.scroll = 0.;
                 },
             ));
@@ -330,12 +346,12 @@ pub(super) fn render(
                         move |v, _| {
                             v.workbench.vault.stage =
                                 Some(Review::Replace(name.clone(), id, revision, before.clone()));
-                            v.workbench.vault.destination=destination(v);
+                            v.workbench.vault.destination = destination(v);
                             v.workbench.scroll = 0.;
                         },
                     ));
                     if !cfg!(target_arch = "wasm32") {
-                        actions=actions.child(button("vault-write",tr("将工作区版本写回…","Write workspace to disk…"),false,t,e,move|v,_|{
+                        actions=actions.child(link("vault-write",tr("将工作区版本写回…","Write workspace to disk…"),false,t,e,move|v,_|{
                             let s=&v.workbench.vault;
                             if let Some(doc)=v.snapshot.doc_contents.iter().find(|c|c.doc_id==id&&c.revision==revision){
                                 if let Some(old)=s.local.files.get(&s.focused){

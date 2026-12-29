@@ -3,7 +3,7 @@ use super::*;
 pub fn render(ui: &Frame<'_>) -> Div {
     let id = ui.id;
     let graph = ui.index.graph();
-    let mut root = column();
+    let mut root = column().gap(16.);
     if let Some((target, anchor)) = &ui.state().pane {
         if let Ok(hit) = ui.index.hit(*target, anchor) {
             root = root.child(split(ui, &hit));
@@ -18,7 +18,11 @@ pub fn render(ui: &Frame<'_>) -> Div {
         .trim_end_matches("]]");
     let mut finder = ui
         .panel()
-        .child(ui.heading(ui.l("双链与块引用", "Wiki links & block references")))
+        .child(
+            row()
+                .child(crate::icons::link(18., ui.theme.kit.accent))
+                .child(ui.heading(ui.l("双链与块引用", "Wiki links & block references"))),
+        )
         .child(ui.input(
             "knowledge-lookup",
             ui.l(
@@ -95,6 +99,12 @@ pub fn render(ui: &Frame<'_>) -> Div {
         ui.l("反向链接", "Backlinks"),
         inbound.len()
     )));
+    if inbound.is_empty() {
+        incoming = incoming.child(ui.caption(ui.l(
+            "其他笔记引用本页后，来源段落会显示在这里。",
+            "When another note links here, its source paragraph appears here.",
+        )));
+    }
     for (i, e) in inbound.iter().take(24).enumerate() {
         let p = &ui.index.pages[&e.from];
         incoming = incoming
@@ -103,7 +113,19 @@ pub fn render(ui: &Frame<'_>) -> Div {
                     .child(ui.choose(e.from, &format!("knowledge-back-{i}")))
                     .child(ui.open(e.from, e.line, &format!("knowledge-jump-{i}"))),
             )
-            .child(ui.caption(&short(p.text.lines().nth(e.line).unwrap_or_default(), 108)));
+            .child(crate::text_wrap::wrapped_text(
+                &short(p.text.lines().nth(e.line).unwrap_or_default(), 108),
+                ((if ui.width >= 865. {
+                    ui.width / 2.
+                } else {
+                    ui.width
+                } - 54.)
+                    / 13.)
+                    .max(10.) as usize,
+                12.5,
+                ui.theme.kit.text_secondary,
+                400,
+            ));
     }
     let saved = Saved::read(&ui.v.snapshot, ui.v.active_workspace_id);
     let mentions = ui.index.mentions(id, &saved.ignored, 40);
@@ -121,11 +143,19 @@ pub fn render(ui: &Frame<'_>) -> Div {
         let from = m.from;
         let line = m.line;
         suggestions = suggestions
-            .child(ui.caption(&format!(
-                "{} · {}",
-                short(&ui.path(from), 35),
-                short(&m.excerpt, 96)
-            )))
+            .child(crate::text_wrap::wrapped_text(
+                &format!("{} · {}", short(&ui.path(from), 35), short(&m.excerpt, 96)),
+                ((if ui.width >= 865. {
+                    ui.width / 2.
+                } else {
+                    ui.width
+                } - 54.)
+                    / 13.)
+                    .max(10.) as usize,
+                12.5,
+                ui.theme.kit.text_secondary,
+                400,
+            ))
             .child(
                 row()
                     .child(ui.open(from, line, &format!("knowledge-locate-{i}")))
@@ -146,7 +176,7 @@ pub fn render(ui: &Frame<'_>) -> Div {
                             ),
                         },
                     ))
-                    .child(ui.button(
+                    .child(ui.link(
                         &format!("knowledge-ignore-{i}"),
                         ui.l("忽略", "Ignore"),
                         false,
@@ -162,7 +192,19 @@ pub fn render(ui: &Frame<'_>) -> Div {
                     )),
             );
     }
-    root.child(incoming).child(suggestions)
+    if ui.width >= 865. {
+        let side = (ui.width - 16.) / 2.;
+        root.child(
+            h_flex()
+                .items_start()
+                .w_full()
+                .gap(16.)
+                .child(incoming.w(side))
+                .child(suggestions.w(side)),
+        )
+    } else {
+        root.child(incoming).child(suggestions)
+    }
 }
 
 fn split(ui: &Frame<'_>, hit: &Hit) -> Div {

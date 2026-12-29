@@ -35,7 +35,7 @@ pub fn render(
     .into_iter()
     .enumerate()
     {
-        tabs = tabs.child(p.button(
+        tabs = tabs.child(p.tab(
             &format!("quality-tab-{idx}"),
             label,
             v.workbench.quality.tab == idx,
@@ -52,7 +52,14 @@ pub fn render(
         1 => history(&p, &state),
         _ => benchmark(&p, &state),
     };
-    p.stack().child(tabs).child(content)
+    p.stack()
+        .child(
+            v_flex()
+                .w_full()
+                .child(tabs)
+                .child(div().w_full().h(1.).bg(t.kit.border)),
+        )
+        .child(content)
 }
 
 fn review(p: &Panel<'_>, state: &q::History) -> Div {
@@ -108,7 +115,10 @@ fn review(p: &Panel<'_>, state: &q::History) -> Div {
         }
         body = body.child(
             p.card()
-                .child(p.title(&format!("{}  ·  {}", e.title, e.locator)))
+                .child(p.lead(
+                    crate::icons::quote(17., p.t.kit.accent),
+                    &format!("{}  ·  {}", short(&e.title, 32), location(&e.locator)),
+                ))
                 .child(p.description(&short(&e.snippet, 180)))
                 .child(p.description(&format!(
                     "{} {}  ·  {} {}",
@@ -160,7 +170,10 @@ fn review(p: &Panel<'_>, state: &q::History) -> Div {
     if live.is_empty() {
         body = body.child(
             p.card()
-                .child(p.title(p.tr("从实际引用开始", "Start with real citations")))
+                .child(p.lead(
+                    crate::icons::quote(17., p.t.kit.accent),
+                    p.tr("还没有待核对的引用", "No citations to review yet"),
+                ))
                 .child(p.description(p.tr(
                     "在项目笔记本中提问，再检查来源、过期记录和受影响的成果。",
                     "Ask in a notebook first to review citations and affected outputs.",
@@ -454,13 +467,37 @@ fn history(p: &Panel<'_>, state: &q::History) -> Div {
 }
 
 fn benchmark(p: &Panel<'_>, state: &q::History) -> Div {
-    let mut result=p.stack()
-   .child(p.banner(p.tr("100 个合成问题 · 离线对照","100 synthetic questions · Offline comparison"),p.tr("每组 20 题，覆盖代码符号、来源矛盾、版本变化、无答案及跨空间隔离。仅衡量证据覆盖和定位，不代表模型回答准确率。","20 cases per group across code, conflicts, revisions, abstention and isolation. Measures retrieval, not model accuracy.")))
-   .child(p.row().child(p.button("quality-run",p.tr("运行 100 题","Run benchmark"),true,|v,c|{
-       let report=q::benchmark::run();
-       let result=q::report(&mut v.snapshot,v.active_workspace_id,report).map(|_|v.admin_extras.locale.text("评测已完成","Benchmark complete").to_string());
-       complete(v,c,result)
-   })));
+    let header = p
+        .row()
+        .child(
+            p.lead(
+                crate::icons::todo_box(true, 17., p.t.kit.accent, p.t.kit.border),
+                p.tr("离线对照评测", "Offline evaluation"),
+            )
+            .w(if p.w < 520. { p.w - 50. } else { 250. }),
+        )
+        .child(div().flex_1())
+        .child(p.button(
+            "quality-run",
+            if state.report.is_some() {
+                p.tr("重新评测", "Run again")
+            } else {
+                p.tr("运行 100 题", "Run 100 cases")
+            },
+            true,
+            |v, c| {
+                let report = q::benchmark::run();
+                let result = q::report(&mut v.snapshot, v.active_workspace_id, report).map(|_| {
+                    v.admin_extras
+                        .locale
+                        .text("评测已完成", "Benchmark complete")
+                        .to_string()
+                });
+                complete(v, c, result)
+            },
+        ));
+    let mut result=p.stack().child(p.card().child(header)
+        .child(p.description(p.tr("合成题覆盖代码符号、来源矛盾、版本变化、无答案及跨空间隔离，每类 20 题。仅衡量检索和定位。","20 synthetic cases each for code, conflicting sources, revisions, abstention and isolation. Measures retrieval and citation lookup."))));
     let Some(report) = &state.report else {
         return result;
     };

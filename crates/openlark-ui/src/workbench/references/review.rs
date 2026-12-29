@@ -96,7 +96,7 @@ pub(super) fn go_source(v: &mut View, c: &mut Ctx, id: u64) {
 fn buttons(v: &View, t: OpenLarkTheme, e: &Handle, b: &Binding, available: bool) -> Div {
     let l = v.admin_extras.locale;
     let id = b.id;
-    let mut actions = row().child(button(
+    let mut actions = row().child(link(
         &format!("ref-open-target-{id}"),
         l.text("查看目标", "Destination"),
         false,
@@ -105,10 +105,10 @@ fn buttons(v: &View, t: OpenLarkTheme, e: &Handle, b: &Binding, available: bool)
         move |v, c| go_destination(v, c, id),
     ));
     if available {
-        actions = actions.child(button(
+        actions = actions.child(link(
             &format!("ref-open-source-{id}"),
             l.text("定位来源", "Jump to source"),
-            false,
+            true,
             t,
             e.clone(),
             move |v, c| go_source(v, c, id),
@@ -142,8 +142,39 @@ fn data_diff(c: &Change, t: OpenLarkTheme, w: f32) -> Div {
         }
         let label =
             |line: Option<&Vec<String>>| line.map(|r| r.join(" · ")).unwrap_or_else(|| "—".into());
-        let line = format!("#{}   {}  →  {}", i + 1, label(a), label(b));
-        body = body.child(hint(&line, t, w));
+        let width = if w >= 620. { (w - 60.) / 2. } else { w - 42. };
+        let mut cells = if w >= 620. {
+            h_flex().w_full().items_start().gap(8.)
+        } else {
+            v_flex().w_full().gap(5.)
+        };
+        for (prefix, line, bg, ink) in [
+            ("−", a, t.status_rev_bg, t.status_rev_fg),
+            ("+", b, t.status_done_bg, t.status_done_fg),
+        ] {
+            cells = cells.child(
+                v_flex()
+                    .w(width)
+                    .rounded(8.)
+                    .p(11.)
+                    .gap(5.)
+                    .bg(bg)
+                    .child(
+                        text(format!("{prefix}  #{}", i + 1))
+                            .weight(650)
+                            .size(12.)
+                            .color(ink),
+                    )
+                    .child(crate::text_wrap::wrapped_text(
+                        &label(line),
+                        ((width - 24.) / 13.).max(9.) as usize,
+                        13.,
+                        t.kit.text_primary,
+                        500,
+                    )),
+            );
+        }
+        body = body.child(cells);
     }
     body
 }
@@ -190,8 +221,16 @@ pub(super) fn review(
     }
     body = body.child(actions);
     if pending.is_empty() {
-        body=body.child(panel(t).child(heading(l.text("当前没有待采纳的变更","No pending changes"),t))
-            .child(hint(l.text("修改来源后，按文件核对差异，再决定是否更新。固定版本不参与自动更新。","When a source changes, review each affected file here. Frozen versions will stay unchanged."),t,w)))
+        body = body.child(empty(
+            t,
+            l.text("当前没有待采纳的变更", "No pending changes"),
+            l.text(
+                "来源更新后，可在这里逐项核对。固定版本会保留原值。",
+                "Review updates here when a source changes. Frozen versions keep their values.",
+            ),
+            w,
+            true,
+        ));
     }
     let docs = pending.iter().map(|c| c.target).collect::<BTreeSet<_>>();
     for doc in docs {
@@ -416,11 +455,13 @@ pub(super) fn library(v: &View, t: OpenLarkTheme, e: Handle, w: f32, win: &Windo
         let current = b.current(&v.snapshot);
         let readable = current.is_ok();
         let dest = target_name(&v.snapshot, l, b);
-        let mut item = panel(t).child(hint(
-            &format!("{} · {}", kind_title(l, b.display), dest),
-            t,
-            w,
-        ));
+        let mut item = panel(t)
+            .child(
+                row()
+                    .child(crate::icons::link(17., t.kit.accent))
+                    .child(heading(kind_title(l, b.display), t)),
+            )
+            .child(hint(&dest, t, w));
         if let Ok(r) = &current {
             item = item.child(hint(
                 &format!(

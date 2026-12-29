@@ -19,32 +19,8 @@ fn playback(edition: &nb::Edition, ix: usize) -> Option<(u64, u64)> {
         .then(|| (start, end.min(start + 60_000)))
 }
 
-fn loc(e: &Evidence) -> String {
-    let raw = e.locator.split('@').next().unwrap_or_default();
-    let mut pieces = raw.split(':');
-    let kind = pieces.next().unwrap_or_default();
-    let nums = pieces
-        .filter_map(|p| p.parse::<usize>().ok())
-        .collect::<Vec<_>>();
-    match (kind, nums.as_slice()) {
-        ("line" | "text", [n]) => format!("L{}", n.saturating_add(1)),
-        ("page", [p, n]) => format!("PDF p.{p} · L{}", n.saturating_add(1)),
-        ("slide", [n]) => format!("Slide {}", n.saturating_add(1)),
-        ("time", [n, _, _]) => format!(
-            "{:02}:{:02}:{:02}.{:03}",
-            n / 3_600_000,
-            n / 60_000 % 60,
-            n / 1000 % 60,
-            n % 1000
-        ),
-        ("cell", [i, r, c]) => format!(
-            "{} · R{}C{}",
-            i.saturating_add(1),
-            r.saturating_add(1),
-            c.saturating_add(1)
-        ),
-        _ => short(raw, 25),
-    }
+pub(super) fn loc(e: &Evidence) -> String {
+    super::super::hub_ui::location(&e.locator)
 }
 
 pub(super) fn search(v: &mut View, existing: Option<u64>) {
@@ -91,13 +67,15 @@ pub(super) fn search(v: &mut View, existing: Option<u64>) {
         .filter(|h| !h.stale && h.reason != "context")
         .cloned()
         .collect();
+    v.workbench.notebooks.show_citations = false;
+    v.workbench.notebooks.selecting = false;
     v.workbench.notebooks.answer = Some(answer);
     v.workbench.notebooks.answer_book = id;
     v.workbench.notebooks.updating = existing;
     v.workbench.scroll = 0.;
 }
 
-fn save(v: &mut View, cx: &mut Ctx, existing: Option<u64>) {
+pub(super) fn save(v: &mut View, cx: &mut Ctx, existing: Option<u64>) {
     let Some(answer) = v.workbench.notebooks.answer.as_ref() else {
         return;
     };
@@ -133,32 +111,48 @@ impl Frame<'_> {
         };
         let source = e.clone();
         let focus = e.clone();
-        let mut header = row()
+        let t = self.t;
+        let header = row()
             .child(self.badge(&format!("[{}] {}", i + 1, loc(e))))
             .child(self.label(&short(&e.title, 27)))
-            .child(self.badge(tag));
-        if !owner.is_empty() {
-            header = header.child(self.badge(&short(owner, 16)))
-        }
+            .child(div().flex_1())
+            .child(text(tag).size(12.).weight(540).color(if e.stale {
+                t.status_rev_fg
+            } else {
+                t.kit.text_secondary
+            }));
         self.panel()
             .id(format!("nb-hit-{i}"))
             .child(header)
             .child(self.wrap(&e.snippet, self.w - 60., 14., self.t.kit.text_primary, 450))
-            .child(self.note(&format!(
-                "{} · {} · {}",
-                short(date, 19),
-                short(&e.revision, 13),
-                e.reason
-            )))
+            .child(surface::rule(t))
             .child(
                 row()
-                    .child(self.button(
+                    .gap(9.)
+                    .when(!owner.is_empty(), |d| {
+                        d.child(surface::glyph(surface::PERSON, t.kit.text_secondary))
+                            .child(
+                                text(short(owner, 16))
+                                    .size(12.5)
+                                    .color(t.kit.text_secondary),
+                            )
+                    })
+                    .when(!date.is_empty(), |d| {
+                        d.child(surface::glyph(surface::DATE, t.kit.text_secondary))
+                            .child(
+                                text(short(date.split('T').next().unwrap_or(date), 12))
+                                    .size(12.5)
+                                    .color(t.kit.text_secondary),
+                            )
+                    })
+                    .child(div().flex_1())
+                    .child(self.link(
                         &format!("nb-jump-{i}"),
                         self.l("查看原文", "Open source"),
-                        false,
+                        true,
                         move |v, c| jump(v, &source, c),
                     ))
-                    .child(self.button(
+                    .child(self.link(
                         &format!("nb-follow-{i}"),
                         self.l("围绕此处追问", "Follow up"),
                         false,
@@ -166,102 +160,11 @@ impl Frame<'_> {
                     )),
             )
     }
-    fn conflict(&self, answer: &Answer, c: &nb::Conflict) -> Div {
-        let width = if self.w >= 700. {
-            self.w / 2. - 64.
-        } else {
-            self.w - 76.
-        };
-        let mut sides = if self.w >= 700. {
-            h_flex().gap(9.).w_full()
-        } else {
-            col()
-        };
-        for ix in [c.left, c.right] {
-            let h = &answer.hits[ix];
-            let (author, date) = &answer.owners[ix];
-            let source = h.clone();
-            sides = sides.child(
-                col()
-                    .when(self.w >= 700., |d| d.flex_1())
-                    .rounded(9.)
-                    .bg(self.t.surface_subtle)
-                    .p(12.)
-                    .child(self.wrap(
-                        &format!("[{}] {} · {}", ix + 1, h.title, loc(h)),
-                        width,
-                        13.,
-                        self.t.kit.accent,
-                        600,
-                    ))
-                    .child(self.wrap(&h.snippet, width, 13., self.t.kit.text_primary, 500))
-                    .child(self.wrap(
-                        &format!(
-                            "{author} · {} · {}",
-                            short(date, 19),
-                            if h.stale {
-                                self.l("历史版本", "Archived")
-                            } else {
-                                self.l("当前版本", "Current")
-                            }
-                        ),
-                        width,
-                        12.,
-                        self.t.kit.text_secondary,
-                        420,
-                    ))
-                    .child(row().child(self.button(
-                        &format!("nb-conflict-{}-{}-{ix}", c.left, c.right),
-                        self.l("核对原文", "Inspect source"),
-                        false,
-                        move |v, c| jump(v, &source, c),
-                    ))),
-            );
-        }
-        self.panel()
-            .child(self.label(&format!(
-                "{} · {}",
-                self.l("来源差异待核对", "Check possible disagreement"),
-                c.key
-            )))
-            .child(sides)
-            .child(self.note(self.l(
-                "未自动采纳任一结论，请核对原文。",
-                "Check both sources before using either value.",
-            )))
-    }
-
-    pub(super) fn ask(&self, book: Option<&Book>) -> Div {
-        let mut body = col().gap(14.);
-        let mut pane = self.panel().id("nb-question-panel");
-        let total = book.map_or_else(
-            || {
-                self.v
-                    .snapshot
-                    .docs
-                    .iter()
-                    .filter(|d| {
-                        d.workspace_id == self.workspace() && !d.trashed && d.kind != "folder"
-                    })
-                    .count()
-            },
-            |b| b.sources.iter().filter(|s| s.included).count(),
-        );
-        pane = pane
-            .child(
-                row()
-                    .child(self.label(self.l("用选定资料回答", "Ask selected sources")))
-                    .child(self.badge(self.l("本机检索", "On-device search"))),
-            )
-            .child(self.note(&format!(
-                    "{} · {total} · {}",
-                    book.map(|b| b.name.as_str())
-                        .unwrap_or(self.l("当前工作区", "Workspace")),
-                    self.l(
-                        "只在本机检索，由工作区保存引用回执。",
-                        "Search runs locally. Citation receipts are stored in this workspace."
-                    )
-                )));
+    pub(super) fn ask(&self, book: Option<&Book>, lib: &Library) -> Div {
+        let mut body = col().gap(if self.w > 660. { 24. } else { 14. });
+        let available = self.selections(book, lib);
+        let total = available.iter().filter(|row| row.selected).count();
+        let mut pane = self.search_box(total);
         if let Some(focus) = &self.state().focus {
             if self.valid(focus) {
                 pane = pane.child(self.note(&format!(
@@ -278,31 +181,9 @@ impl Frame<'_> {
                 |v, _| v.workbench.notebooks.focus = None,
             )));
         }
-        pane = pane
-            .child(self.input(
-                "hub-query",
-                self.l("输入问题、术语或函数名", "Question, term or function name"),
-            ))
-            .child(
-                row()
-                    .child(self.button(
-                        "nb-ask",
-                        self.l("查找依据", "Find evidence"),
-                        true,
-                        |v, _| search(v, None),
-                    ))
-                    .child(self.button(
-                        "nb-adjust",
-                        self.l("选择来源", "Choose sources"),
-                        false,
-                        |v, _| {
-                            change_tab(v, Tab::Sources);
-                            if v.workbench.notebook.is_empty() {
-                                v.workbench.notebooks.new_book = true
-                            }
-                        },
-                    )),
-            );
+        if self.state().selecting {
+            pane = pane.child(self.selection_panel(book, &available));
+        }
         body = body.child(pane);
         let Some(answer) = self
             .state()
@@ -310,11 +191,8 @@ impl Frame<'_> {
             .as_ref()
             .filter(|_| self.state().answer_book == self.key())
         else {
-            if total == 0 {
-                body = body.child(self.note(self.l(
-                    "先加入文档、网页快照或字幕，再开始提问。",
-                    "Add documents, web snapshots or captions to begin.",
-                )))
+            if total == 0 && !self.state().selecting {
+                body = body.child(self.empty_library());
             }
             return body;
         };
@@ -330,22 +208,16 @@ impl Frame<'_> {
             .hits
             .iter()
             .filter(|h| h.reason != "context")
-            .map(|h| short(&h.title, 22))
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        body = body
-            .child(self.label(&answer.question))
-            .child(self.note(&format!(
-                "{} {} · {} {}  {}",
-                self.l("检索来源", "Searched"),
-                answer.searched.len(),
-                self.l("引用来源", "Cited"),
-                used.len(),
-                short(&used.join(" / "), 240)
-            )));
-        for conflict in answer.conflicts.iter().take(4) {
-            body = body.child(self.conflict(answer, conflict))
+            .map(|h| (&h.title, h.doc_id))
+            .collect::<std::collections::BTreeSet<_>>();
+        if answer.conflicts.is_empty() {
+            if !answer.hits.is_empty() {
+                body = body.child(self.results_header(answer, used.len()));
+            }
+        } else {
+            for conflict in answer.conflicts.iter().take(4) {
+                body = body.child(self.comparison(answer, conflict));
+            }
         }
         if !answer.unknown.is_empty() || answer.hits.is_empty() {
             body = body.child(self.gaps(answer));
@@ -353,36 +225,13 @@ impl Frame<'_> {
         if answer.hits.is_empty() {
             return body;
         }
-        let mut actions = row().child(self.button(
-            "nb-save",
-            self.l("另存为笔记", "Save as note"),
-            true,
-            |v, c| save(v, c, None),
-        ));
-        if let Some(doc) = self.state().updating {
-            actions = actions.child(self.button(
-                "nb-apply",
-                self.l("确认更新引用", "Apply refresh"),
-                false,
-                move |v, c| save(v, c, Some(doc)),
-            ))
+        body = body.child(self.result_actions());
+        if !answer.conflicts.is_empty() && !self.state().show_citations {
+            return body;
         }
-        if !self.v.workbench.evidence.is_empty() {
-            actions = actions
-                .child(self.button(
-                    "nb-open-studio",
-                    self.l("研究工作室", "Research studio"),
-                    false,
-                    |v, c| v.go_project("studio", c),
-                ))
-                .child(self.button(
-                    "nb-quality",
-                    self.l("评价引用", "Review evidence"),
-                    false,
-                    |v, c| v.go_project("quality", c),
-                ));
+        if !answer.conflicts.is_empty() {
+            body = body.child(self.results_header(answer, used.len()));
         }
-        body = body.child(actions);
         for i in 0..answer.hits.len() {
             body = body.child(self.hit(answer, i))
         }
@@ -404,7 +253,20 @@ impl Frame<'_> {
             };
             count += 1;
             let question = note.question.clone();
-            let mut panel = self.panel().child(self.label(&meta.title));
+            let mut panel = self
+                .panel()
+                .child(
+                    row()
+                        .child(surface::glyph(surface::NOTE, self.t.kit.accent))
+                        .child(self.label(&meta.title))
+                        .child(div().flex_1())
+                        .child(
+                            text(short(&meta.updated_at, 10))
+                                .size(12.5)
+                                .color(self.t.kit.text_secondary),
+                        ),
+                )
+                .child(surface::rule(self.t));
             let mut changed = 0;
             for (ix, old) in note.refs.iter().enumerate() {
                 if self.valid(old) {
@@ -436,10 +298,11 @@ impl Frame<'_> {
                         changed,
                         note.refs.len()
                     )))
-                    .child(self.button(
+                    .child(div().flex_1())
+                    .child(self.link(
                         &format!("nb-note-{id}"),
                         self.l("编辑", "Edit"),
-                        false,
+                        true,
                         move |v, c| {
                             v.close_project(c);
                             v.open_doc(id, c)
@@ -460,19 +323,45 @@ impl Frame<'_> {
             out = out.child(panel)
         }
         if count == 0 {
-            return out.child(self.note(self.l(
-                "提问后保存为研究笔记，可在这里核对引用变化。",
-                "Save an answer as a note to review source changes here.",
-            )));
+            return out.child(
+                self.panel()
+                    .items_center()
+                    .py(28.)
+                    .child(
+                        h_flex()
+                            .w(42.)
+                            .h(42.)
+                            .items_center()
+                            .justify_center()
+                            .rounded(12.)
+                            .bg(self.t.active_bg)
+                            .child(surface::glyph(surface::NOTE, self.t.kit.accent)),
+                    )
+                    .child(self.label(self.l("还没有研究笔记", "No saved notes")))
+                    .child(
+                        text(self.l(
+                            "保存问答后可在这里核对引用。",
+                            "Save answers here to review citations.",
+                        ))
+                        .size(13.)
+                        .color(self.t.kit.text_secondary),
+                    )
+                    .child(self.link(
+                        "nb-saved-ask",
+                        self.l("开始提问  →", "Ask a question  →"),
+                        true,
+                        |v, _| change_tab(v, Tab::Ask),
+                    )),
+            );
         }
         out
     }
 
     pub(super) fn reader(&self, ev: &Evidence) -> Div {
-        let mut out = col().child(row().child(self.button(
+        let mut out = col().child(row().child(self.link(
             "nb-back",
-            self.l("返回问答", "Back to answers"),
-            false,
+            self.l("←  返回问答", "←  Back to answers"),
+            true,
             |v, _| {
                 v.workbench.notebooks.inspect = None;
                 v.workbench.scroll = 0.

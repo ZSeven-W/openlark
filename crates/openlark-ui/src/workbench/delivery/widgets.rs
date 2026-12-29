@@ -28,14 +28,32 @@ impl Panel<'_> {
         primary: bool,
         f: impl Fn(&mut App, &mut Context<App>) + 'static,
     ) -> Div {
-        controls::button(
-            &format!("delivery-{key}"),
-            label,
-            primary,
-            self.t,
-            self.e.clone(),
-            f,
-        )
+        let id = format!("delivery-{key}");
+        if matches!(key, "new" | "manage") {
+            return controls::tab(&id, label, primary, self.t, self.e.clone(), f);
+        }
+        if matches!(
+            key,
+            "pick-back"
+                | "expires"
+                | "downloads"
+                | "history"
+                | "load-files"
+                | "refresh"
+                | "refresh-list"
+                | "edit"
+                | "cancel"
+                | "copy"
+                | "back"
+        ) || key.ends_with("-next")
+            || key.ends_with("-back")
+            || ["pick-", "drop-", "jump-", "resolve-", "open-", "version-"]
+                .iter()
+                .any(|p| key.starts_with(p))
+        {
+            return controls::link(&id, label, primary, self.t, self.e.clone(), f);
+        }
+        controls::button(&id, label, primary, self.t, self.e.clone(), f)
     }
     pub fn input(&self, key: &str, label: &str) -> Div {
         controls::input(key, label, self.t, self.e.clone(), self.window, self.v)
@@ -49,15 +67,15 @@ impl Panel<'_> {
             .flex_wrap()
     }
     pub fn column(&self) -> Div {
-        v_flex().w_full().flex_shrink_0().gap(10.)
+        v_flex().w_full().min_w(0.).flex_shrink_0().gap(12.)
     }
     pub fn card(&self) -> Div {
         self.column()
-            .p(14.)
-            .rounded(11.)
+            .p(if self.w < 460. { 12. } else { 16. })
+            .rounded(12.)
             .border_1()
             .border_color(self.t.kit.border)
-            .bg(self.t.kit.surface)
+            .bg(self.t.surface_card)
     }
     pub fn heading(&self, body: &str) -> Div {
         wrapped_text(
@@ -72,7 +90,7 @@ impl Panel<'_> {
         wrapped_text(
             body,
             ((self.w - 50.) / 7.5).max(12.) as usize,
-            12.,
+            12.5,
             self.t.kit.text_secondary,
             450,
         )
@@ -89,7 +107,8 @@ impl Panel<'_> {
     pub fn badge(&self, body: &str) -> Div {
         h_flex()
             .px(9.)
-            .py(4.)
+            .h(24.)
+            .items_center()
             .rounded(6.)
             .bg(self.t.active_bg)
             .child(

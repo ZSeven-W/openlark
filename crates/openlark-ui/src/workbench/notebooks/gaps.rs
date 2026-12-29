@@ -24,7 +24,12 @@ impl Frame<'_> {
         let owner = self.l("负责人", "Assignee");
         self.panel()
             .id("nb-gap")
-            .child(self.label(self.l("缺少可核验的依据", "Insufficient evidence")))
+            .gap(12.)
+            .child(
+                row()
+                    .child(surface::glyph(surface::WARNING, self.t.status_rev_fg))
+                    .child(self.label(self.l("缺少可核验的依据", "Insufficient evidence"))),
+            )
             .child(self.note(&format!(
                     "{} {} · {}",
                     self.l("已知片段", "Known passages"),
@@ -43,6 +48,12 @@ impl Frame<'_> {
                 self.l("未知", "Unanswered"),
                 answer.unknown.join(" · ")
             )))
+            .child(surface::rule(self.t))
+            .child(
+                row()
+                    .child(surface::glyph(surface::PERSON, self.t.kit.text_secondary))
+                    .child(self.label(self.l("请成员补充资料", "Assign a follow-up"))),
+            )
             .child(people)
             .child(self.input("nb-owner", owner))
             .child(self.input(
@@ -109,7 +120,16 @@ impl Frame<'_> {
             out = out.child(
                 self.panel()
                     .id(format!("nb-task-{doc}"))
-                    .child(self.label(&task.row.title))
+                    .child(
+                        row()
+                            .child(crate::icons::todo_box(
+                                done,
+                                17.,
+                                self.t.kit.accent,
+                                self.t.kit.border,
+                            ))
+                            .child(self.label(&task.row.title)),
+                    )
                     .child(self.note(&label))
                     .child(
                         row()
@@ -132,7 +152,8 @@ impl Frame<'_> {
                                     v.base_extras.inspected_record_id = Some(row_id)
                                 },
                             ))
-                            .child(self.button(
+                            .child(div().flex_1())
+                            .child(self.link(
                                 &format!("nb-task-toggle-{doc}"),
                                 if done {
                                     self.l("重新打开", "Reopen")

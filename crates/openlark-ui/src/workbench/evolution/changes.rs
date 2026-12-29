@@ -29,19 +29,35 @@ pub(super) fn signals(p: &Panel<'_>, l: &Ledger) -> Div {
                 "Remove private information, credentials and raw logs before recording a summary.",
             )))
             .child(row)
-            .child(p.input("signal-text", p.tr("同类问题的共同现象", "Common symptom")))
-            .child(p.input(
-                "signal-impact",
-                p.tr("影响范围和严重程度", "Scope and severity"),
+            .gap(16.)
+            .child(p.field(
+                "signal-text",
+                p.tr("问题摘要", "Summary"),
+                p.tr("哪些问题有共同现象？", "What are the common symptoms?"),
             ))
-            .child(p.input(
-                "signal-repro",
-                p.tr("复现步骤及预期结果", "Steps and expected result"),
+            .child(p.pair(
+                p.field(
+                    "signal-impact",
+                    p.tr("影响范围", "Impact"),
+                    p.tr("涉及哪些流程或人群？", "Affected groups or tasks"),
+                ),
+                p.field(
+                    "signal-repro",
+                    p.tr("如何复现", "Reproduction"),
+                    p.tr("步骤和预期结果", "Steps and expected results"),
+                ),
             ))
-            .child(p.input("signal-version", p.tr("首次出现版本", "Observed release")))
-            .child(p.input(
-                "signal-recipient",
-                p.tr("负责人或团队代号", "Owner or team alias"),
+            .child(p.pair(
+                p.field(
+                    "signal-version",
+                    p.tr("首次出现", "First seen"),
+                    p.tr("版本或提交", "Version or commit"),
+                ),
+                p.field(
+                    "signal-recipient",
+                    p.tr("负责人", "Owner"),
+                    p.tr("负责人或团队代号", "Owner or team alias"),
+                ),
             ))
             .child(p.row().child(p.button(
                 "signal-add",
@@ -207,17 +223,26 @@ pub(super) fn experiments(p: &Panel<'_>, l: &Ledger) -> Div {
     }
     let entry = p
         .card()
-        .child(p.title(p.tr("给检索增加同义词", "Expand a search term")))
-        .child(p.input(
-            "patch-trigger",
-            p.tr("输入用户常问的词", "Term in the question"),
+        .gap(14.)
+        .child(p.lead(
+            crate::icons::search(17., p.t.kit.accent),
+            p.tr("给检索增加同义词", "Expand a search term"),
         ))
-        .child(p.input(
-            "patch-expand",
-            p.tr("当前证据中使用的词", "Term used by your source"),
+        .child(p.pair(
+            p.field(
+                "patch-trigger",
+                p.tr("提问用词", "Query term"),
+                p.tr("用户通常怎么问？", "Term in the question"),
+            ),
+            p.field(
+                "patch-expand",
+                p.tr("原文用词", "Source term"),
+                p.tr("当前证据中使用的词", "Term in your source"),
+            ),
         ))
-        .child(p.input(
+        .child(p.field(
             "patch-reason",
+            p.tr("变更说明", "Description"),
             p.tr("改进原因和预期效果", "Why make this change?"),
         ))
         .child(

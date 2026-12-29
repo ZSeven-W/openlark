@@ -83,20 +83,45 @@ impl Ui<'_> {
         let edge = &self.graph.edges[id];
         let from = &self.graph.nodes[edge.from];
         let to = &self.graph.nodes[edge.to];
-        let label = format!(
-            "{}  →  {}  ·  {}",
-            from.label,
-            to.label,
-            self.relation(edge.relation)
-        );
-        let mut controls = row();
-        if link {
-            controls =
-                controls.child(self.pick(edge.other(self.s.selected), &format!("cg-go-{id}")));
+        let mut controls = row().gap(9.);
+        let selected = self.s.selected;
+        if link && edge.from == selected {
+            controls = controls.child(
+                text(truncate(&from.label, 24))
+                    .size(13.)
+                    .weight(600)
+                    .color(self.theme.kit.text_primary),
+            );
         } else {
-            controls = controls
-                .child(self.pick(edge.from, &format!("cg-from-{id}")))
-                .child(self.pick(edge.to, &format!("cg-to-{id}")));
+            let key = if link {
+                format!("cg-go-{id}")
+            } else {
+                format!("cg-from-{id}")
+            };
+            controls = controls.child(self.pick(edge.from, &key));
+        }
+        controls = controls.child(self.badge(
+            &format!("{}  →", self.relation(edge.relation)),
+            self.theme.memory_accent,
+            self.theme.memory_soft,
+        ));
+        if link && edge.to == selected {
+            controls = controls.child(
+                text(truncate(&to.label, 24))
+                    .size(13.)
+                    .weight(600)
+                    .color(self.theme.kit.text_primary),
+            );
+        } else {
+            let key = if link {
+                format!("cg-go-{id}")
+            } else {
+                format!("cg-to-{id}")
+            };
+            controls = controls.child(self.pick(edge.to, &key));
+        }
+        if self.width >= 700. {
+            controls = controls.child(div().flex_1());
         }
         controls = controls.child(self.source(&format!("cg-edge-{id}"), &edge.path, edge.line));
         if edge.inferred {
@@ -109,7 +134,7 @@ impl Ui<'_> {
         if link {
             let target = edge.other(self.s.selected);
             let start = self.s.selected;
-            controls = controls.child(self.button(
+            controls = controls.child(self.link(
                 &format!("cg-follow-{id}"),
                 self.tr("追问", "Follow up"),
                 false,
@@ -119,7 +144,10 @@ impl Ui<'_> {
                 },
             ));
         }
-        column().gap(5.).child(self.caption(&label)).child(controls)
+        column()
+            .gap(6.)
+            .child(div().w_full().h(1.).bg(self.theme.border_subtle))
+            .child(controls)
     }
     fn links(&self, mut panel: Div, links: &[usize], link: bool) -> Div {
         let page = self.s.page.min(links.len().saturating_sub(1) / 6);

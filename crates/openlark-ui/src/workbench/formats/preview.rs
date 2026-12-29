@@ -14,7 +14,7 @@ fn csv(v: &OpenLarkAppView, t: OpenLarkTheme, e: Entity<OpenLarkAppView>) -> Div
         } else {
             Some(name.to_owned())
         };
-        encoding = encoding.child(button(
+        encoding = encoding.child(link(
             &format!("formats-codec-{i}"),
             if i == 0 {
                 tr("自动编码", "Auto encoding")
@@ -41,7 +41,7 @@ fn csv(v: &OpenLarkAppView, t: OpenLarkTheme, e: Entity<OpenLarkAppView>) -> Div
     .into_iter()
     .enumerate()
     {
-        delimiter = delimiter.child(button(
+        delimiter = delimiter.child(link(
             &format!("formats-delim-{i}"),
             caption,
             opts.delimiter == c,
@@ -121,7 +121,7 @@ pub fn render(
         .unwrap_or_else(|| "—".into());
     let n = plan.selected();
     let mut summary = bar()
-        .child(button(
+        .child(link(
             "formats-reset",
             tr("仅补缺失项", "Retry missing"),
             false,
@@ -299,7 +299,7 @@ pub fn render(
                     label,
                     col.sample.chars().take(12).collect::<String>()
                 );
-                columns = columns.child(button(
+                columns = columns.child(link(
                     &format!("formats-column-{i}-{index}"),
                     &cap,
                     st.options.text_columns.contains(&index),
@@ -315,7 +315,7 @@ pub fn render(
                 ));
             }
             if count > page_size {
-                columns = columns.child(button(
+                columns = columns.child(link(
                     &format!("formats-column-page-{i}"),
                     tr("切换列", "Next columns"),
                     false,

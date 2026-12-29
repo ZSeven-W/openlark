@@ -20,6 +20,7 @@ pub mod notebooks;
 mod palette;
 pub mod quality;
 pub mod references;
+mod shell;
 pub mod studio;
 pub mod teams;
 pub mod vault;
@@ -54,6 +55,7 @@ pub struct Workbench {
     serial: u64,
     scroll: f32,
     rail: f32,
+    menu: bool,
     pair: [u64; 2],
 }
 
@@ -166,6 +168,7 @@ impl OpenLarkAppView {
         if section == "studio" && (self.workbench.section != section || !self.workbench.open) {
             studio::enter(self);
         }
+        self.workbench.menu = false;
         self.workbench.open = true;
         self.workbench.section = panel(section).0;
         self.workbench.scroll = 0.;
@@ -267,108 +270,28 @@ pub(crate) fn render_project_view(
     let locale = v.admin_extras.locale;
     let tr = |a: &'static str, b: &'static str| locale.text(a, b);
     let (width, _) = win.viewport_size();
-    let compact = width < 740.;
-    let pad = if compact { 12. } else { 24. };
-    let sidebar = if compact { 0. } else { 192. };
-    let w = (width - sidebar - 2. * pad - 12.).max(240.);
+    let compact = width < 760.;
+    let t = shell::palette(t);
+    let sidebar = if compact {
+        0.
+    } else if width < 1080. {
+        204.
+    } else {
+        228.
+    };
+    let pad: f32 = if compact {
+        14.
+    } else if width < 1080. {
+        20.
+    } else {
+        32.
+    };
+    let pad = pad.max((width - sidebar - 1440.) * 0.5);
+    let w = (width - sidebar - 2. * pad - 10.).max(220.);
     let tab = panel(v.workbench.section);
-    let kit = t.kit;
-    let title = tr(tab.1, tab.2);
-    let mut nav = if compact {
-        h_flex().flex_wrap().gap(4.).w_full().p(7.)
-    } else {
-        v_flex().w_full().p(10.).gap(5.)
-    };
     let hub = in_hub(tab.0);
-    let change = e.clone();
-    let destination = if hub { "palette" } else { "notebooks" };
-    let name = if hub {
-        tr("工作台", "Workbench")
-    } else {
-        tr("知识中枢", "Knowledge hub")
-    };
-    nav = nav.child(
-        h_flex()
-            .id("project-switch-group")
-            .px(10.)
-            .gap(8.)
-            .h(if compact { 28. } else { 36. })
-            .items_center()
-            .rounded(8.)
-            .bg(t.canvas_bg)
-            .border_1()
-            .border_color(kit.border)
-            .cursor_pointer()
-            .hover(|d| d.border_color(kit.accent))
-            .when(!compact, |d| d.w_full())
-            .child(crate::icons::grid_view(15., kit.accent))
-            .child(
-                text(name)
-                    .size(if compact { 11. } else { 13. })
-                    .weight(600)
-                    .color(kit.accent),
-            )
-            .when(!compact, |d| {
-                d.child(div().flex_1())
-                    .child(crate::icons::chevron_right(14., kit.text_secondary))
-            })
-            .on_click(move |_, _, app| change.update(app, |v, c| v.go_project(destination, c))),
-    );
-    if !compact {
-        nav = nav.child(div().my(5.).h(1.).w_full().bg(t.border_subtle));
-    }
-    for &(id, zh, en) in if hub { &HUB } else { &SECTIONS } {
-        let active = tab.0 == id;
-        let action = e.clone();
-        nav = nav.child(
-            h_flex()
-                .id(format!("project-section-{id}"))
-                .h(if compact { 28. } else { 37. })
-                .px(if compact { 6. } else { 10. })
-                .items_center()
-                .gap(9.)
-                .rounded(8.)
-                .when(!compact, |d| {
-                    use crate::icons;
-                    let icon = match id {
-                        "notebooks" => icons::wiki,
-                        "studio" => icons::sparkles,
-                        "codegraph" => icons::code,
-                        "media" => icons::play,
-                        "agents" => icons::brain,
-                        "teams" => icons::building,
-                        "quality" => icons::check,
-                        "evolution" => icons::inbox,
-                        "vault" => icons::wiki,
-                        "knowledge" => icons::network,
-                        "references" => icons::link,
-                        "automation" => icons::sparkles,
-                        "delivery" => icons::share,
-                        "formats" => icons::upload_tray,
-                        "continuity" => icons::shield,
-                        _ => icons::search,
-                    };
-                    d.w_full().child(icon(
-                        16.,
-                        if active {
-                            kit.accent
-                        } else {
-                            kit.text_secondary
-                        },
-                    ))
-                })
-                .bg(if active { t.active_bg } else { t.sidebar_bg })
-                .cursor_pointer()
-                .when(!active, |d| d.hover(|s| s.bg(t.hover_bg)))
-                .on_click(move |_, _, app| action.update(app, |v, c| v.go_project(id, c)))
-                .child(
-                    text(tr(zh, en))
-                        .size(if compact { 11. } else { 13. })
-                        .weight(if active { 650 } else { 480 })
-                        .color(if active { kit.accent } else { kit.text_primary }),
-                ),
-        );
-    }
+    let title = tr(tab.1, tab.2);
+    let kit = t.kit;
     let body = match tab.0 {
         "notebooks" => notebooks::render(v, t, e.clone(), w, win, cx),
         "studio" => studio::render(v, t, e.clone(), w, win, cx),
@@ -394,9 +317,12 @@ pub(crate) fn render_project_view(
         v_flex()
             .w_full()
             .px(pad)
-            .pt(8.)
-            .pb(42.)
-            .gap(14.)
+            .pt(if compact { 6. } else { 10. })
+            .pb(48.)
+            .gap(18.)
+            .when(tab.0 != "notebooks" && !compact, |d| {
+                d.child(text(title).size(26.).weight(700).color(kit.text_primary))
+            })
             .child(body),
     )
     .theme(kit)
@@ -406,96 +332,57 @@ pub(crate) fn render_project_view(
             c.notify();
         })
     });
-    let close = controls::button(
-        "close-project",
-        tr("返回", "Back"),
-        false,
-        t,
-        e.clone(),
-        |v, c| v.close_project(c),
-    );
-    let header = h_flex()
-        .w_full()
-        .px(pad)
-        .h(62.)
-        .items_center()
-        .justify_between()
-        .flex_shrink_0()
-        .child(text(title).size(20.).weight(670).color(kit.text_primary))
-        .child(
-            h_flex()
-                .gap(10.)
-                .items_center()
-                .when(v.workbench.busy, |d| {
-                    d.child(
-                        text(tr("处理中…", "Working…"))
-                            .size(12.)
-                            .color(kit.text_secondary),
-                    )
-                })
-                .child(close),
-        );
+    let header = shell::header(v, t, e.clone(), compact, pad, hub, title);
     let mut right = v_flex()
         .flex_1()
         .min_w(0.)
         .h_full()
         .bg(t.canvas_bg)
         .child(header);
+    if compact && v.workbench.menu {
+        right = right.child(shell::menu(v, t, e.clone(), hub));
+    }
     if !v.workbench.status.is_empty() {
-        right =
-            right.child(div().w_full().px(pad).pb(8.).child(
-                div().w_full().rounded(7.).p(9.).bg(t.active_bg).child(
-                    crate::text_wrap::wrapped_text(
-                        &v.workbench.status,
-                        ((w - 24.) / 7.5).max(15.) as usize,
-                        13.,
-                        kit.text_primary,
-                        500,
-                    ),
-                ),
-            ));
+        right = right.child(
+            div().w_full().px(pad).pb(4.).child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(10.)
+                    .rounded(9.)
+                    .px(14.)
+                    .py(9.)
+                    .bg(t.active_bg)
+                    .child(crate::icons::inbox(16., kit.accent))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(0.)
+                            .child(crate::text_wrap::wrapped_text(
+                                &v.workbench.status,
+                                ((w - 72.) / 8.).max(12.) as usize,
+                                13.,
+                                kit.text_primary,
+                                500,
+                            )),
+                    )
+                    .child(controls::link(
+                        "clear-project-status",
+                        tr("关闭", "Close"),
+                        true,
+                        t,
+                        e.clone(),
+                        |v, _| v.workbench.status.clear(),
+                    )),
+            ),
+        );
     }
     if compact {
-        right = right.child(nav.bg(t.sidebar_bg));
         return right.child(contents);
     }
-    let side = e.clone();
-    let rail = VScroll::new("project-rail", v.workbench.rail, nav)
-        .theme(kit)
-        .on_scroll(move |dy, max, _, app| {
-            side.update(app, |v, c| {
-                v.workbench.rail = (v.workbench.rail - dy).clamp(0., max);
-                c.notify();
-            })
-        });
     h_flex()
         .size_full()
-        .child(
-            v_flex()
-                .w(sidebar)
-                .h_full()
-                .flex_shrink_0()
-                .bg(t.sidebar_bg)
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap(8.)
-                        .pl(20.)
-                        .pt(22.)
-                        .pb(14.)
-                        .child(crate::icons::openlark_logo(23.))
-                        .child(
-                            text(if hub {
-                                tr("知识中枢", "Knowledge hub")
-                            } else {
-                                tr("工作台", "Workbench")
-                            })
-                            .size(17.)
-                            .weight(670)
-                            .color(kit.text_primary),
-                        ),
-                )
-                .child(rail),
-        )
+        .child(shell::sidebar(v, t, e, sidebar, hub))
+        .child(div().h_full().w(1.).bg(t.border_subtle).flex_shrink_0())
         .child(right.child(contents))
 }

@@ -13,10 +13,13 @@ use openlark_core::{
     },
 };
 use serde_json::{json, Value};
+mod comparison;
 mod gaps;
 mod library;
 mod repair;
 mod research;
+mod selection;
+mod surface;
 #[cfg(test)]
 mod tests;
 
@@ -38,6 +41,9 @@ pub struct State {
     audience: usize,
     picker: bool,
     issues_only: bool,
+    show_citations: bool,
+    selecting: bool,
+    more_books: bool,
     import: bool,
     offset: usize,
     opened: Option<String>,
@@ -121,8 +127,8 @@ impl Frame<'_> {
             .p(16.)
             .rounded(12.)
             .border_1()
-            .border_color(self.t.border_subtle)
-            .bg(self.t.kit.surface)
+            .border_color(self.t.kit.border)
+            .bg(self.t.surface_card)
     }
     fn note(&self, body: &str) -> Div {
         self.wrap(body, self.w - 56., 12.5, self.t.kit.text_secondary, 440)
@@ -145,12 +151,7 @@ impl Frame<'_> {
             .px(8.)
             .rounded(6.)
             .bg(self.t.active_bg)
-            .child(
-                text(s.to_string())
-                    .size(11.5)
-                    .weight(540)
-                    .color(self.t.kit.accent),
-            )
+            .child(controls::caption(s, 12., 570, self.t.kit.accent))
     }
     fn scope(&self, name: &str) -> &'static str {
         match name {
@@ -200,6 +201,8 @@ fn select(v: &mut View, id: &str) {
 }
 fn change_tab(v: &mut View, tab: Tab) {
     v.workbench.notebooks.tab = tab;
+    v.workbench.notebooks.new_book = false;
+    v.workbench.notebooks.selecting = false;
     v.workbench.notebooks.inspect = None;
     v.workbench.notebooks.offset = 0;
     v.workbench.notebooks.consent = None;
@@ -380,30 +383,12 @@ pub fn render(v: &View, t: Theme, e: Action, w: f32, win: &Window, _cx: &mut Ctx
     if let Some(ev) = &f.state().inspect {
         return f.reader(ev);
     }
-    let mut section = row().child(f.button(
-        "nb-workspace",
-        f.l("当前工作区", "Workspace"),
-        key.is_empty(),
-        |v, _| select(v, ""),
-    ));
-    for book in &lib.books {
-        let id = book.id.clone();
-        section = section.child(f.button(
-            &format!("nb-select-{id}"),
-            &short(&book.name, 16),
-            id == key,
-            move |v, _| select(v, &id),
-        ));
-    }
-    section = section.child(f.button(
-        "nb-new",
-        f.l("＋ 新建笔记本", "＋ Notebook"),
-        false,
-        |v, _| v.workbench.notebooks.new_book = !v.workbench.notebooks.new_book,
-    ));
-    let mut out = col().id("nb-root").gap(14.).child(section);
+    let out = col()
+        .id("nb-root")
+        .gap(if w > 660. { 27. } else { 16. })
+        .child(f.heading(&lib, chosen));
     if f.state().new_book {
-        out = out.child(f.creator())
+        return out.child(f.creator());
     }
     if !key.is_empty() && chosen.is_none() {
         return out.child(f.note(f.l(
@@ -411,21 +396,8 @@ pub fn render(v: &View, t: Theme, e: Action, w: f32, win: &Window, _cx: &mut Ctx
             "Choose an available notebook.",
         )));
     }
-    let mut tabs = row();
-    for (id, name, tab) in [
-        ("nb-ask-tab", f.l("有据问答", "Ask"), Tab::Ask),
-        ("nb-sources-tab", f.l("管理来源", "Sources"), Tab::Sources),
-        ("nb-saved-tab", f.l("研究笔记", "Saved notes"), Tab::Saved),
-    ] {
-        tabs = tabs.child(f.button(id, name, tab == f.state().tab, move |v, _| {
-            change_tab(v, tab)
-        }));
-    }
-    if let Some(b) = chosen {
-        tabs = tabs.child(f.badge(f.scope(&b.scope)))
-    }
-    out.child(tabs).child(match f.state().tab {
-        Tab::Ask => f.ask(chosen),
+    out.child(match f.state().tab {
+        Tab::Ask => f.ask(chosen, &lib),
         Tab::Sources => f.sources(chosen),
         Tab::Saved => f.saved(&lib),
     })

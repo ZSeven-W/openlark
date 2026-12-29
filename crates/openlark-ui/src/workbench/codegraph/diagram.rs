@@ -1,8 +1,8 @@
 //! Bounded, interactive local graph. Detailed rows below expose long names,
 //! accessible controls and source lines for all edges including clipped ones.
+use super::graph_ink::{self as paint, Glyph, Tile};
 use super::*;
 use jian_ui::{LayoutId, Length, Painter, Style};
-use jian_widgets::TextLayout;
 use std::rc::Rc;
 
 struct Card {
@@ -12,6 +12,8 @@ struct Card {
     title: String,
     kind: String,
     active: bool,
+    glyph: Glyph,
+    ink: Color,
 }
 impl Card {
     fn center(&self, bounds: Rect) -> Point2D {
@@ -32,7 +34,7 @@ struct Canvas {
 
 fn card(ui: &Ui<'_>, id: usize, x: f32, y: f32, w: f32) -> Card {
     let n = &ui.graph.nodes[id];
-    let limit = ((w - 20.) / 12.).max(3.) as usize;
+    let limit = 80;
     let name = if n.kind == Kind::File {
         n.label.rsplit('/').next().unwrap_or(&n.label)
     } else {
@@ -43,9 +45,83 @@ fn card(ui: &Ui<'_>, id: usize, x: f32, y: f32, w: f32) -> Card {
         at: Point2D::new(x, y),
         width: w,
         title: truncate(name, limit),
-        kind: truncate(ui.kind(n.kind), limit + 3),
+        kind: format!("{}  ·  L{}", ui.kind(n.kind), n.line),
+        glyph: match n.kind {
+            Kind::Test => Glyph::Test,
+            Kind::Function | Kind::Implementation | Kind::Type | Kind::Symbol => Glyph::Code,
+            _ => Glyph::Note,
+        },
+        ink: match n.kind {
+            Kind::Test => ui.theme.status_done_fg,
+            Kind::Function | Kind::Implementation | Kind::Type => ui.theme.kit.accent,
+            _ => ui.theme.memory_accent,
+        },
         active: id == ui.s.selected,
     }
+}
+
+/// An explanatory diagram for the empty state, never part of the index.
+pub(super) fn guide(ui: &Ui<'_>) -> Div {
+    let t = ui.theme;
+    let w = ((ui.width - 48.) * 0.24).min(208.);
+    let items = [
+        (
+            ui.tr("调用方", "Caller"),
+            ui.tr("追溯入口", "Trace entry"),
+            Glyph::Code,
+            t.memory_accent,
+        ),
+        (
+            ui.tr("目标函数", "Function"),
+            ui.tr("定位源码", "Open source"),
+            Glyph::Code,
+            t.kit.accent,
+        ),
+        (
+            ui.tr("回归测试", "Tests"),
+            ui.tr("检查测试引用", "Inspect test links"),
+            Glyph::Test,
+            t.status_done_fg,
+        ),
+    ];
+    let nodes = items
+        .into_iter()
+        .enumerate()
+        .map(|(id, (title, kind, glyph, ink))| Card {
+            id,
+            title: title.into(),
+            kind: kind.into(),
+            glyph,
+            ink,
+            width: w,
+            active: id == 1,
+            at: Point2D::new(0.17 + id as f32 * 0.33, 62.),
+        })
+        .collect();
+    let arrows = vec![
+        Segment {
+            a: 0,
+            b: 1,
+            guess: false,
+        },
+        Segment {
+            a: 2,
+            b: 1,
+            guess: false,
+        },
+    ];
+    div()
+        .w_full()
+        .h(124.)
+        .overflow_hidden()
+        .rounded(10.)
+        .bg(t.surface_subtle)
+        .child(Canvas {
+            nodes: Rc::new(nodes),
+            arrows,
+            t,
+            height: 124.,
+        })
 }
 
 pub(super) fn render(ui: &Ui<'_>, links: &[usize]) -> Div {
@@ -58,8 +134,8 @@ pub(super) fn render(ui: &Ui<'_>, links: &[usize]) -> Div {
         }
     }
     let rows = neighbors.len().div_ceil(2).max(1);
-    let wide = ui.width >= 550.;
-    let w = (ui.width * if wide { 0.255 } else { 0.425 }).min(210.);
+    let wide = ui.width >= 500.;
+    let w = (ui.width * if wide { 0.255 } else { 0.425 }).min(230.);
     let height = if wide {
         rows as f32 * 76. + 34.
     } else {
@@ -91,8 +167,8 @@ pub(super) fn render(ui: &Ui<'_>, links: &[usize]) -> Div {
 }
 
 pub(super) fn render_path(ui: &Ui<'_>, start: usize, path: &[usize]) -> Div {
-    let cols = ((ui.width / 195.).floor() as usize).clamp(1, 5);
     let count = (path.len() + 1).min(17);
+    let cols = ((ui.width / 214.).floor() as usize).clamp(1, 5).min(count);
     let rows = count.div_ceil(cols);
     let mut nodes = Vec::new();
     let mut current = start;
@@ -110,7 +186,7 @@ pub(super) fn render_path(ui: &Ui<'_>, start: usize, path: &[usize]) -> Div {
             current,
             (col as f32 + 0.5) / cols as f32,
             42. + (i / cols) as f32 * 78.,
-            (ui.width / cols as f32 - 50.).max(90.),
+            ((ui.width - 36.) / cols as f32 - 38.).clamp(74., 222.),
         ));
     }
     canvas(ui, nodes, path, rows as f32 * 78. + 10.)
@@ -139,9 +215,9 @@ fn canvas(ui: &Ui<'_>, nodes: Vec<Card>, links: &[usize], height: f32) -> Div {
         .h(height)
         .rounded(12.)
         .overflow_hidden()
-        .bg(ui.theme.surface_subtle)
+        .bg(ui.theme.surface_card)
         .border_1()
-        .border_color(ui.theme.border_subtle)
+        .border_color(ui.theme.kit.border)
         .cursor_pointer()
         .on_click(move |event, window, app| {
             let Some(bounds) = window.element_bounds(&"cg-graph".into()) else {
@@ -205,68 +281,40 @@ impl Element for Canvas {
         painter: &mut dyn Painter,
     ) {
         let t = self.t;
+        paint::grid(painter, bounds, t);
         for seg in &self.arrows {
-            let from = self.nodes[seg.a].center(bounds);
-            let to = self.nodes[seg.b].center(bounds);
-            let dir = (to - from).normalize_or_zero();
-            let normal = Point2D::new(-dir.y, dir.x);
-            let mid = (from + to) * 0.5;
-            let ink = if seg.guess { t.peer_3 } else { t.kit.accent };
-            painter.stroke_polyline(&[from, to], ink.with_alpha(0.44), 1.55);
-            painter.stroke_polyline(
-                &[
-                    mid - dir * 4. + normal * 3.,
-                    mid + dir * 2.,
-                    mid - dir * 4. - normal * 3.,
-                ],
+            let a = &self.nodes[seg.a];
+            let b = &self.nodes[seg.b];
+            let ink = if seg.guess {
+                t.status_rev_fg
+            } else if a.active {
+                b.ink
+            } else {
+                a.ink
+            };
+            paint::wire(
+                painter,
+                a.center(bounds),
+                b.center(bounds),
+                a.width / 2.,
                 ink,
-                1.7,
+                seg.guess,
             );
         }
         for n in self.nodes.iter() {
-            let c = n.center(bounds);
-            let x = c.x - n.width / 2.;
-            let fill = if n.active {
-                t.kit.accent
-            } else {
-                t.kit.surface
-            };
-            painter.fill_round_rect(
-                Rect::xywh(x - 1., c.y - 25., n.width + 2., 52.),
-                9.,
-                if n.active { t.kit.accent } else { t.kit.border },
+            paint::tile(
+                painter,
+                t,
+                n.center(bounds),
+                n.width,
+                Tile {
+                    title: &n.title,
+                    detail: &n.kind,
+                    ink: n.ink,
+                    selected: n.active,
+                    glyph: n.glyph,
+                },
             );
-            painter.fill_round_rect(Rect::xywh(x, c.y - 24., n.width, 50.), 8., fill);
-            for (label, sz, y, ink, weight) in [
-                (
-                    &n.title,
-                    13.,
-                    -16.,
-                    if n.active {
-                        Color::WHITE
-                    } else {
-                        t.kit.text_primary
-                    },
-                    620,
-                ),
-                (
-                    &n.kind,
-                    11.,
-                    2.,
-                    if n.active {
-                        Color::WHITE.with_alpha(0.84)
-                    } else {
-                        t.kit.text_secondary
-                    },
-                    450,
-                ),
-            ] {
-                let w = painter.measure_text_family_styled(label, sz, "sans-serif", weight, false);
-                let line =
-                    TextLayout::single_run(label, "sans-serif", sz, ink.to_jian(), Point2D::ZERO)
-                        .with_font_weight(weight);
-                painter.draw_text(&line, Point2D::new(c.x - w / 2., c.y + y));
-            }
         }
     }
 }

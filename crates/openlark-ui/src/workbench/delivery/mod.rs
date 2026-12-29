@@ -143,7 +143,12 @@ fn preview(v: &mut App) {
         return;
     }
     if !studio_sources_available(v, &publication) {
-        v.workbench.status = tr(v, "请从研究工作室重新生成客户版。", "Rebuild the client edition in Studio.").into();
+        v.workbench.status = tr(
+            v,
+            "请从研究工作室重新生成客户版。",
+            "Rebuild the client edition in Studio.",
+        )
+        .into();
         return;
     }
     if !visibility::screened(v, &publication) {
@@ -185,7 +190,10 @@ fn publish(v: &mut App) {
     }
     let s = &v.workbench.delivery;
     let Some(p) = s.preview.as_ref() else { return };
-    if p.validate(&v.snapshot, &s.files).is_err() || !visibility::screened(v, p) || !studio_sources_available(v, p) {
+    if p.validate(&v.snapshot, &s.files).is_err()
+        || !visibility::screened(v, p)
+        || !studio_sources_available(v, p)
+    {
         v.workbench.status = tr(
             v,
             "来源已变更，请重新预览",
@@ -318,10 +326,11 @@ pub fn render(
     let state = &v.workbench.delivery;
     let nav = panel
         .row()
+        .gap(12.)
         .child(panel.button(
             "new",
             panel.tr("新建交付", "New delivery"),
-            state.mode == Mode::Compose,
+            matches!(state.mode, Mode::Compose | Mode::Pick | Mode::Preview),
             |v, _| reset(v),
         ))
         .child(panel.button(
@@ -329,16 +338,28 @@ pub fn render(
             panel.tr("客户与反馈", "Recipients"),
             matches!(
                 state.mode,
-                Mode::Manage | Mode::Inspect | Mode::Review | Mode::Version
+                Mode::Manage
+                    | Mode::Inspect
+                    | Mode::Review
+                    | Mode::Version
+                    | Mode::Revoke
+                    | Mode::Clear
             ),
             |v, _| request(v, "list", json!({})),
         ));
-    let mut pane = v_flex().w_full().flex_shrink_0().gap(14.).child(nav);
+    let mut pane = v_flex().w_full().min_w(0.).flex_shrink_0().gap(16.).child(
+        v_flex()
+            .w_full()
+            .child(nav)
+            .child(div().w_full().h(1.).bg(t.kit.border)),
+    );
     if !v.web_storage {
-        pane = pane.child(panel.caption(panel.tr(
+        pane = pane.child(h_flex().w_full().p(12.).gap(9.).items_center().rounded(10.).bg(t.active_bg)
+            .child(crate::icons::cloud_check(18.,t.kit.accent))
+            .child(div().flex_1().min_w(0.).child(panel.caption(panel.tr(
             "可在本机预览。发布与反馈需要登录云空间。",
             "Local previews are available. Sign in to a hosted workspace to publish and review.",
-        )))
+        )))))
     }
     if v.workbench.busy {
         return pane
@@ -365,10 +386,10 @@ fn studio_sources_available(v: &App, release: &Publication) -> bool {
 /// Populate a new review, never publish or inherit a prior recipient, file,
 /// download permission or link. The guest projection is checked again here.
 pub(super) fn prepare_studio(v: &mut App, id: u64, cx: &mut Context<App>) {
-    let Some(material) = delivery::candidates(&v.snapshot, id)
-        .filter(|m| !m.fields.is_empty() &&
-            openlark_core::hub::studio::can_share(&v.snapshot, v.active_workspace_id, id))
-    else {
+    let Some(material) = delivery::candidates(&v.snapshot, id).filter(|m| {
+        !m.fields.is_empty()
+            && openlark_core::hub::studio::can_share(&v.snapshot, v.active_workspace_id, id)
+    }) else {
         v.workbench.status = tr(v, "没有可安全交付的内容", "Nothing to deliver").into();
         return;
     };
@@ -380,11 +401,18 @@ pub(super) fn prepare_studio(v: &mut App, id: u64, cx: &mut Context<App>) {
         v,
         "已生成客户副本。请填写收件人，复核可见内容后再发布。",
         "Client copy created. Enter a recipient and review the visible content before publishing.",
-    ).into();
+    )
+    .into();
 }
 
 /// Honor the same transient row and column filters as the delivery picker.
-pub(super) fn studio_cell_visible(v: &App, doc_id: u64, tab: usize, row: usize, col: usize) -> bool {
+pub(super) fn studio_cell_visible(
+    v: &App,
+    doc_id: u64,
+    tab: usize,
+    row: usize,
+    col: usize,
+) -> bool {
     if tab >= 16_384 || row >= 1_048_576 || col >= 16_384 {
         return false;
     }

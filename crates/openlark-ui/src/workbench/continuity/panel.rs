@@ -1,8 +1,9 @@
 use super::*;
 use crate::{
+    icons,
     text_wrap::wrapped_text,
     theme::OpenLarkTheme,
-    workbench::controls::{button, input},
+    workbench::controls::{button, input, link, tab as tab_control},
 };
 
 const LIMIT: usize = 6;
@@ -26,7 +27,12 @@ fn short(s: &str, n: usize) -> String {
     }
 }
 fn row() -> Div {
-    h_flex().w_full().items_center().gap(7.).flex_wrap()
+    h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .items_center()
+        .gap(9.)
+        .flex_wrap()
 }
 fn page(s: &mut State, tab: u8) -> &mut usize {
     match tab {
@@ -52,7 +58,7 @@ pub fn render(
     let body = |s: &str| {
         wrapped_text(
             s,
-            ((w - 42.) / 7.8).max(18.) as usize,
+            ((w - 70.) / 8.).max(18.) as usize,
             13.,
             t.kit.text_secondary,
             400,
@@ -67,15 +73,46 @@ pub fn render(
     let card = || {
         v_flex()
             .w_full()
-            .rounded(10.)
+            .rounded(12.)
             .border_1()
             .border_color(t.kit.border)
-            .bg(t.kit.surface)
-            .p(15.)
-            .gap(10.)
+            .bg(t.surface_card)
+            .flex_shrink_0()
+            .p(if w < 500. { 14. } else { 20. })
+            .gap(14.)
+    };
+    let rule = || div().h(1.).w_full().flex_shrink_0().bg(t.kit.border);
+    let head = |icon: icons::SvgIcon, label: &str| {
+        row()
+            .gap(11.)
+            .child(
+                h_flex()
+                    .w(34.)
+                    .h(34.)
+                    .rounded(10.)
+                    .items_center()
+                    .justify_center()
+                    .bg(t.active_bg)
+                    .child(icon),
+            )
+            .child(div().flex_1().min_w(0.).child(wrapped_text(
+                label,
+                ((w - 100.) / 8.6).max(13.) as usize,
+                16.,
+                t.kit.text_primary,
+                640,
+            )))
+    };
+    let callout = |label: &str| {
+        v_flex()
+            .w_full()
+            .rounded(9.)
+            .p(12.)
+            .bg(t.surface_subtle)
+            .child(body(label))
     };
     let lab = |s: &str| short(s, ((w - 80.) / 14.).clamp(10., 42.) as usize);
-    let mut tabs = row();
+    let mut tabs = row().gap(if w > 540. { 18. } else { 4. });
     for (tab, label) in [
         tr("离线项目", "Offline projects"),
         tr("备份", "Backups"),
@@ -86,7 +123,7 @@ pub fn render(
     .enumerate()
     {
         let tab = tab as u8;
-        tabs = tabs.child(button(
+        tabs = tabs.child(tab_control(
             &format!("continuity-tab-{tab}"),
             label,
             s.tab == tab,
@@ -131,35 +168,99 @@ pub fn render(
         }
         buttons
     };
-    let root = v_flex().w_full().gap(13.).child(tabs);
+    let root = v_flex()
+        .w_full()
+        .gap(19.)
+        .flex_shrink_0()
+        .child(v_flex().w_full().flex_shrink_0().child(tabs).child(rule()));
+    if cfg!(target_arch = "wasm32") && matches!(s.tab, 0 | 1) {
+        let offline = s.tab == 0;
+        let title = if offline {
+            tr("离线访问项目", "Offline access")
+        } else {
+            tr("定期备份", "Scheduled backups")
+        };
+        let hint = if offline {
+            tr(
+                "在桌面版选择要离线使用的文件夹或文档，关联附件可一起加密保存。",
+                "Use the desktop app to pin a folder or document with its linked files.",
+            )
+        } else {
+            tr("在桌面版设置备份周期，选择本机目录或 S3 存储，并单独保管恢复密钥。","Set up scheduled backups to a local folder or S3 in the desktop app. Store your recovery key separately.")
+        };
+        let id = if offline {
+            "continuity-web-export"
+        } else {
+            "continuity-web-pack"
+        };
+        let actions = row()
+            .child(button(
+                id,
+                tr("导出迁移包", "Export archive"),
+                true,
+                t,
+                e.clone(),
+                |v, _| ask(v, "archive", Value::Null),
+            ))
+            .child(link(
+                "continuity-to-restore",
+                tr("恢复与迁移", "Restore & migrate"),
+                true,
+                t,
+                e,
+                |v, _| {
+                    v.workbench.continuity.tab = 2;
+                    v.workbench.scroll = 0.;
+                },
+            ));
+        return root.child(card().child(head(icons::drive(18.,t.kit.accent),title)).child(body(hint)).child(rule())
+            .child(name(tr("下载云空间副本","Download a cloud copy")))
+            .child(body(tr("迁移包附带校验清单，未加密。请将它保存在安全的位置。","The archive includes a verification manifest and is unencrypted. Store it securely.")))
+            .child(actions));
+    }
     if s.tab == 0 {
-        let mut panel = card().child(name(tr("把项目带到离线环境", "Take a project offline")));
-        if cfg!(target_arch = "wasm32") {
-            return root.child(panel.child(body(tr("使用桌面版固定项目与附件。也可以将当前云空间导出为未加密的迁移包，请妥善保存。","Pin projects and files on desktop. An exported cloud archive is unencrypted. Keep it private."))).child(button("continuity-web-export",tr("导出迁移包","Export archive"),true,t,e,|v,_|ask(v,"archive",Value::Null))));
-        }
-        panel=panel.child(body(tr("选择一个目录或文档。仅保存它及其子项、内部引用和关联附件。排除私人查询和忽略项。通过备份列表可随时读取本机副本。","Select a folder or document to save its contents, internal references and linked files. Private searches and ignored matches stay out. Open local copies in Backups.")));
+        let mut panel=card().child(head(icons::drive(18.,t.kit.accent),tr("选择离线内容","Choose offline content")))
+            .child(body(tr("选中文件夹或文档后，将一并保存子项、内部引用和关联附件。私人查询和忽略项不包含在内。","Select a folder or document to include its contents, internal references and linked files. Private queries and ignored items are excluded."))).child(rule());
         let docs = v
             .snapshot
             .docs
             .iter()
             .filter(|d| !d.trashed)
             .collect::<Vec<_>>();
-        let mut picks = row();
+        let mut picks = v_flex().w_full().flex_shrink_0().gap(4.);
         for doc in docs.iter().skip(s.pin_page * LIMIT).take(LIMIT) {
             let id = doc.id;
             let title = lab(&openlark_core::project::path(&v.snapshot, id));
-            picks = picks.child(button(
-                &format!("continuity-pin-{id}"),
-                &title,
-                s.pin == Some(id),
-                t,
-                e.clone(),
-                move |v, _| {
-                    v.workbench.continuity.pin = Some(id);
-                    v.workbench.continuity.include_unlinked = false;
-                    ask(v, "files", Value::Null);
-                },
-            ))
+            let selected = s.pin == Some(id);
+            picks = picks.child(
+                row()
+                    .rounded(8.)
+                    .gap(7.)
+                    .px(10.)
+                    .py(3.)
+                    .bg(if selected {
+                        t.active_bg
+                    } else {
+                        t.surface_card
+                    })
+                    .child(icons::file_kind(&doc.kind, 17.))
+                    .child(link(
+                        &format!("continuity-pin-{id}"),
+                        &title,
+                        s.pin == Some(id),
+                        t,
+                        e.clone(),
+                        move |v, _| {
+                            v.workbench.continuity.pin = Some(id);
+                            v.workbench.continuity.include_unlinked = false;
+                            ask(v, "files", Value::Null);
+                        },
+                    ))
+                    .when(selected, |d| {
+                        d.child(div().flex_1())
+                            .child(icons::check(16., t.kit.accent))
+                    }),
+            )
         }
         if docs.is_empty() {
             return root.child(panel.child(body(tr(
@@ -192,9 +293,9 @@ pub fn render(
                     tr("份附件", "files"),
                     size(bytes)
                 );
-                panel = panel.child(body(&display)).child(
+                panel = panel.child(callout(&display)).child(
                     row()
-                        .child(button(
+                        .child(link(
                             "continuity-files",
                             tr("核对云附件", "Check files"),
                             false,
@@ -214,7 +315,7 @@ pub fn render(
                             },
                         )),
                 );
-                panel = panel.child(button(
+                panel = panel.child(row().child(button(
                     "continuity-pin",
                     tr("加密保存到本机", "Save encrypted copy"),
                     true,
@@ -227,34 +328,45 @@ pub fn render(
                             json!({"root":id,"allFiles":v.workbench.continuity.include_unlinked}),
                         )
                     },
-                ));
+                )));
             }
         }
         return root.child(panel);
     }
     if s.tab == 1 {
-        let mut panel = card().child(name(tr("备份计划", "Backup schedule")));
-        if cfg!(target_arch = "wasm32") {
-            return root.child(panel.child(body(tr("自动加密备份在桌面版运行。此处可导出带校验清单的未加密迁移包。","Scheduled encrypted backups run on desktop. You can download an unencrypted, verified migration archive here."))).child(button("continuity-web-pack",tr("导出迁移包","Export archive"),true,t,e,|v,_|ask(v,"archive",Value::Null))));
-        }
-        panel=panel.child(body(tr("桌面端登录期间到时备份，唤醒后补跑。恢复密钥只在系统钥匙串，务必另存并与备份分开保管。","Back up while signed in on desktop, catching up after sleep. Save a separate copy of your recovery key.")));
+        let mut panel=card().child(head(icons::clock(18.,t.kit.accent),tr("备份计划","Backup schedule")))
+            .child(body(tr("桌面版登录期间自动备份，休眠后会补跑。恢复密钥保存在系统钥匙串，请另存一份并与备份分开保管。","Backups run while signed in and catch up after sleep. Keep a copy of your recovery key separate from your backups.")));
         if let Some(label) = s.catalog["schedule"].as_str() {
-            panel = panel.child(body(label))
+            panel = panel.child(callout(label))
         }
         if let Some(error) = s.catalog["failure"].as_str() {
             panel = panel.child(body(error))
         }
-        panel = panel
-            .child(body(tr(
-                "间隔小时数（1–720，默认 24）",
-                "Interval in hours (1–720, default 24)",
-            )))
-            .child(input("continuity-hours", "24", t, e.clone(), win, v))
-            .child(body(tr(
-                "保留份数（1–365，默认 7）",
-                "Copies to retain (1–365, default 7)",
-            )))
-            .child(input("continuity-keep", "7", t, e.clone(), win, v));
+        let mut fields = if w > 600. { h_flex() } else { v_flex() };
+        fields = fields.w_full().gap(16.).flex_shrink_0();
+        for (id, hint, label) in [
+            (
+                "continuity-hours",
+                "24",
+                tr("备份间隔（1–720 小时）", "Interval (1–720 hours)"),
+            ),
+            (
+                "continuity-keep",
+                "7",
+                tr("保留副本（1–365 份）", "Keep copies (1–365)"),
+            ),
+        ] {
+            fields = fields.child(
+                v_flex()
+                    .min_w(0.)
+                    .gap(8.)
+                    .when(w > 600., |d| d.flex_1())
+                    .when(w <= 600., |d| d.w_full())
+                    .child(body(label))
+                    .child(input(id, hint, t, e.clone(), win, v)),
+            );
+        }
+        panel = panel.child(fields).child(rule());
         let mut actions = row();
         for (key, label) in [
             ("directory", tr("选择目录", "Choose directory")),
@@ -268,7 +380,7 @@ pub fn render(
             }));
         }
         actions = actions
-            .child(button(
+            .child(link(
                 "continuity-manual",
                 tr("立即备份", "Back up now"),
                 false,
@@ -276,7 +388,7 @@ pub fn render(
                 e.clone(),
                 |v, _| ask(v, "backup", Value::Null),
             ))
-            .child(button(
+            .child(link(
                 "continuity-key",
                 tr("另存恢复密钥", "Save recovery key"),
                 false,
@@ -285,7 +397,7 @@ pub fn render(
                 |v, _| ask(v, "key", Value::Null),
             ));
         if s.catalog["schedule"].is_string() {
-            actions = actions.child(button(
+            actions = actions.child(link(
                 "continuity-disable",
                 tr("暂停计划", "Pause schedule"),
                 false,
@@ -294,16 +406,19 @@ pub fn render(
                 |v, _| ask(v, "stop", Value::Null),
             ));
         }
-        let mut list = card()
-            .child(name(tr("离线副本与备份", "Local copies & backups")))
-            .child(button(
-                "continuity-refresh",
-                tr("刷新", "Refresh"),
-                false,
-                t,
-                e.clone(),
-                |v, _| ask(v, "list", Value::Null),
-            ));
+        let mut list = card().child(
+            row()
+                .justify_between()
+                .child(name(tr("离线副本与备份", "Local copies & backups")))
+                .child(link(
+                    "continuity-refresh",
+                    tr("刷新", "Refresh"),
+                    true,
+                    t,
+                    e.clone(),
+                    |v, _| ask(v, "list", Value::Null),
+                )),
+        );
         if let Some(items) = s.catalog["items"].as_array() {
             if items.is_empty() {
                 list = list.child(body(tr("还没有备份。", "No backups yet.")))
@@ -318,14 +433,25 @@ pub fn render(
                     tr("项", "items"),
                     size(entry["bytes"].as_u64().unwrap_or(0))
                 );
-                list = list.child(body(&label)).child(button(
-                    &format!("continuity-load-{id}"),
-                    tr("打开并校验", "Open & verify"),
-                    false,
-                    t,
-                    e.clone(),
-                    move |v, _| ask(v, "load", json!({"id":id})),
-                ));
+                list = list.child(rule()).child(
+                    row()
+                        .child(icons::lock(true, 15., t.kit.text_secondary))
+                        .child(div().flex_1().min_w(0.).child(wrapped_text(
+                            &label,
+                            ((w - 200.) / 8.).max(12.) as usize,
+                            13.,
+                            t.kit.text_primary,
+                            500,
+                        )))
+                        .child(link(
+                            &format!("continuity-load-{id}"),
+                            tr("打开并校验", "Open & verify"),
+                            true,
+                            t,
+                            e.clone(),
+                            move |v, _| ask(v, "load", json!({"id":id})),
+                        )),
+                );
             }
             if items.len() > LIMIT {
                 list = list.child(pager(1, s.archive_page, items.len()))
@@ -334,30 +460,39 @@ pub fn render(
         return root.child(panel.child(actions)).child(list);
     }
     if s.tab == 3 {
-        let mut panel=card().child(name(tr("最近一次同步冲突","Last sync conflicts")))
-            .child(body(tr("原文、单元格或文件在两端都已修改。云端版本保留在原位置，本地修改请查看冲突副本。","Check concurrent text, cell and file changes. Remote versions keep their IDs. Review local conflict copies before resolving.")));
+        let mut panel = card().child(head(
+            icons::cloud_check(18., t.kit.accent),
+            tr("同步记录", "Sync history"),
+        ));
         if s.conflicts.is_empty() {
-            panel = panel.child(body(tr("尚未记录冲突。", "No recorded conflicts.")))
+            return root.child(panel.child(callout(tr(
+                "尚未记录同步冲突。两端同时修改同一内容时，可在这里核对版本。",
+                "No conflicts recorded. Concurrent changes will appear here for comparison.",
+            ))));
         }
+        panel = panel.child(body(tr(
+            "云端内容保留在原位置，本机修改已另存为冲突副本。",
+            "Remote content stays in place. Local edits are available as conflict copies.",
+        )));
         for item in s.conflicts.iter().skip(s.conflict_page * LIMIT).take(LIMIT) {
             let path = openlark_core::project::path(&v.snapshot, item.doc_id);
-            panel = panel.child(body(&format!(
-                "{path} · {}\n{}  {}\n{}  {}\n{}  {}",
-                item.field,
-                tr("之前", "Before"),
-                item.before,
-                tr("本机", "Local"),
-                item.local,
-                tr("云端", "Remote"),
-                item.remote
-            )))
+            panel = panel
+                .child(rule())
+                .child(body(&format!("{path} · {}", item.field)));
+            for (label, value) in [
+                (tr("之前", "Before"), &item.before),
+                (tr("本机", "Local"), &item.local),
+                (tr("云端", "Remote"), &item.remote),
+            ] {
+                panel = panel.child(callout(&format!("{label}　{value}")));
+            }
         }
         if s.conflicts.len() > LIMIT {
             panel = panel.child(pager(3, s.conflict_page, s.conflicts.len()))
         }
         return root.child(panel);
     }
-    let mut recovery=card().child(name(tr("从备份或自建空间迁回","Restore or return from self-hosting")))
+    let mut recovery=card().child(head(icons::upload_tray(18.,t.kit.accent),tr("从备份或自建空间迁回","Restore or return from self-hosting")))
         .child(body(tr("从自建服务器用 --export-cloud 导出，再选择 .tar 文件。新账号只继承内容，旧角色、登录与分享权限不会迁移。","Create a .tar with --export-cloud on the self-hosted server. Roles, sessions and link permissions are excluded.")));
     if !s.transferring {
         recovery = recovery.child(
@@ -370,7 +505,7 @@ pub fn render(
                     e.clone(),
                     |v, _| ask(v, "open", Value::Null),
                 ))
-                .child(button(
+                .child(link(
                     "continuity-archive",
                     tr("导出未加密迁移包", "Export plain archive"),
                     false,
@@ -400,7 +535,7 @@ pub fn render(
         v.active_workspace_name(),
         v.active_workspace_id
     )));
-    let mut picks = row().child(button(
+    let mut picks = row().child(link(
         "continuity-everything",
         tr("整个工作区", "Entire workspace"),
         s.root.is_none(),
@@ -411,7 +546,7 @@ pub fn render(
     let rows = a.docs.iter().filter(|d| !d.trashed).collect::<Vec<_>>();
     for doc in rows.iter().skip(s.page * LIMIT).take(LIMIT) {
         let id = doc.id;
-        picks = picks.child(button(
+        picks = picks.child(link(
             &format!("continuity-select-{id}"),
             &lab(&openlark_core::project::path(a, id)),
             s.root == Some(id),
@@ -421,7 +556,7 @@ pub fn render(
         ));
     }
     if !s.transferring {
-        recovery = recovery.child(picks)
+        recovery = recovery.child(rule()).child(picks)
     }
     if rows.len() > LIMIT {
         recovery = recovery.child(pager(2, s.page, rows.len()))
@@ -530,7 +665,7 @@ pub fn render(
     }
     let mut extras = row();
     if !cfg!(target_arch = "wasm32") {
-        extras = extras.child(button(
+        extras = extras.child(link(
             "continuity-drill",
             tr("空目录恢复演练", "Test restore"),
             false,
@@ -539,7 +674,7 @@ pub fn render(
             |v, _| ask(v, "drill", Value::Null),
         ))
     }
-    extras = extras.child(button(
+    extras = extras.child(link(
         "continuity-close",
         tr("关闭预览", "Close preview"),
         false,
@@ -551,13 +686,16 @@ pub fn render(
                 state.inspection = None;
                 state.preview = None;
                 state.receipts.clear();
-                ask(v,"close",Value::Null);
+                ask(v, "close", Value::Null);
             }
         },
     ));
     recovery = recovery.child(extras);
     if !review.files.is_empty() {
-        let mut attachments = card().child(name(tr("归档附件", "Archived files")));
+        let mut attachments = card().child(head(
+            icons::drive(17., t.kit.accent),
+            tr("归档附件", "Archived files"),
+        ));
         for (i, item) in review
             .files
             .iter()

@@ -118,16 +118,25 @@ impl Frame<'_> {
     ) -> Div {
         controls::button(key, label, primary, self.theme, self.e.clone(), f)
     }
+    fn link(
+        &self,
+        key: &str,
+        label: &str,
+        primary: bool,
+        action: impl Fn(&mut View, &mut Ctx) + 'static,
+    ) -> Div {
+        controls::link(key, label, primary, self.theme, self.e.clone(), action)
+    }
     fn input(&self, key: &str, label: &str) -> Div {
         controls::input(key, label, self.theme, self.e.clone(), self.win, self.v)
     }
     fn panel(&self) -> Div {
         column()
-            .p(14.)
+            .p(18.)
             .rounded(12.)
             .border_1()
             .border_color(self.theme.kit.border)
-            .bg(self.theme.kit.surface)
+            .bg(self.theme.surface_card)
     }
     fn caption(&self, body: &str) -> Div {
         crate::text_wrap::wrapped_text(
@@ -142,7 +151,7 @@ impl Frame<'_> {
         div().child(
             text(short(title, ((self.width - 50.) / 14.).max(10.) as usize))
                 .size(15.)
-                .weight(620)
+                .weight(650)
                 .color(self.theme.kit.text_primary),
         )
     }
@@ -154,13 +163,13 @@ impl Frame<'_> {
             .unwrap_or_else(|| "—".into())
     }
     fn open(&self, id: u64, line: usize, key: &str) -> Div {
-        self.button(key, self.l("定位", "Open"), false, move |v, c| {
+        self.link(key, self.l("定位", "Open"), true, move |v, c| {
             jump(v, id, line, c)
         })
     }
     fn choose(&self, id: u64, key: &str) -> Div {
         let label = short(&self.path(id), if self.width < 450. { 13 } else { 26 });
-        self.button(key, &label, id == self.id, move |v, c| select(v, id, c))
+        self.link(key, &label, id == self.id, move |v, c| select(v, id, c))
     }
     fn page(&self) -> &Page<'_> {
         &self.index.pages[&self.id]
@@ -308,7 +317,7 @@ pub fn render(
         index,
         id: selected.unwrap_or_default(),
     };
-    let mut top = column();
+    let mut top = column().gap(15.);
     if selected.is_none() {
         return top.child(
             ui.panel()
@@ -344,6 +353,7 @@ pub fn render(
     }
     let id = ui.id;
     let mut line = row()
+        .child(crate::icons::file_kind(&ui.page().meta.kind, 19.))
         .child(ui.button(
             "knowledge-documents",
             &short(
@@ -382,7 +392,7 @@ pub fn render(
             .child(list)
             .child(ui.pager(docs.len(), 14));
     }
-    let mut tabs = row();
+    let mut tabs = row().gap(if width < 500. { 4. } else { 15. });
     for (i, (tab, cn, en)) in [
         (Section::Links, "双链", "Links"),
         (Section::Graph, "图谱", "Graph"),
@@ -394,10 +404,12 @@ pub fn render(
     .into_iter()
     .enumerate()
     {
-        tabs = tabs.child(ui.button(
+        tabs = tabs.child(controls::tab(
             &format!("knowledge-tab-{i}"),
             ui.l(cn, en),
             state.tab == tab,
+            theme,
+            ui.e.clone(),
             move |v, c| {
                 let s = &mut v.workbench.knowledge;
                 s.tab = tab;
@@ -415,7 +427,13 @@ pub fn render(
         Section::Views => data::views(&ui),
         Section::Board => board::render(&ui),
     };
-    top.child(tabs).child(body)
+    top.child(
+        column()
+            .gap(0.)
+            .child(tabs)
+            .child(div().h(1.).w_full().bg(theme.kit.border)),
+    )
+    .child(body)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

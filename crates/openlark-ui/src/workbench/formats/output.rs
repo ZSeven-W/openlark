@@ -66,7 +66,7 @@ pub(super) fn render(
 ) -> Div {
     let state = &v.workbench.formats;
     let tr = |cn, en| label(v, cn, en);
-    let mut root = v_flex().w_full().gap(10.);
+    let mut root = v_flex().w_full().min_w(0.).gap(16.);
     if let Some(report) = &state.report {
         let mut card = panel(t)
             .child(title(
@@ -95,7 +95,7 @@ pub(super) fn render(
                         e.clone(),
                         download,
                     ))
-                    .child(button(
+                    .child(link(
                         "formats-edit-selection",
                         tr("调整选择", "Change selection"),
                         false,
@@ -157,7 +157,7 @@ pub(super) fn render(
             e.clone(),
             move |v, _| v.workbench.formats.office = !office,
         ))
-        .child(button(
+        .child(link(
             "formats-reset-selection",
             tr("清空选择", "Clear selection"),
             false,
@@ -184,7 +184,9 @@ pub(super) fn render(
         ));
     }
     root=root.child(panel(t)
-        .child(title(tr("以目录结构导出当前版本","Export current versions in folders"),t))
+        .child(h_flex().items_center().gap(9.)
+            .child(crate::icons::folder_color(22.))
+            .child(div().flex_1().min_w(0.).child(title(tr("以目录结构导出当前版本","Export current versions in folders"),t))))
         .child(small(tr("选择文件夹将包含其子项。文档会带上当前引用的导入附件。","Folders include descendants. Linked imported assets travel with their notes."),t))
         .child(small(tr("独立云附件请从「云空间附件」下载，完整迁移请使用数据迁移。","Download independent cloud files in Attachments, or use migration for a full archive."),t))
         .child(input("formats-search",tr("按标题或路径筛选","Filter by title or folder"),t,e.clone(),win,v))
@@ -193,7 +195,10 @@ pub(super) fn render(
         return root.child(small(tr("没有匹配的项目", "No matching items"), t));
     }
     let start = state.offset.min((items.len() - 1) / PAGE * PAGE);
-    root = root.child(pages(v, t, e.clone(), items.len()));
+    let mut files = panel(t).p(8.).gap(2.);
+    if items.len() > PAGE {
+        files = files.child(pages(v, t, e.clone(), items.len()));
+    }
     for (i, (id, path, kind)) in items.into_iter().enumerate().skip(start).take(PAGE) {
         let selected = if let Some(id) = id {
             state.ids.contains(&id)
@@ -201,27 +206,38 @@ pub(super) fn render(
             state.attachments.contains(&path)
         };
         let display = path.clone();
-        let mut row = h_flex().w_full().gap(9.).items_center().child(button(
-            &format!("formats-export-{i}"),
-            if selected {
-                tr("已选择", "Selected")
-            } else {
-                tr("选择", "Select")
-            },
-            selected,
-            t,
-            e.clone(),
-            move |v, _| {
-                let state = &mut v.workbench.formats;
-                if let Some(id) = id {
-                    if !state.ids.remove(&id) {
-                        state.ids.insert(id);
+        let mut row = h_flex()
+            .w_full()
+            .min_w(0.)
+            .gap(10.)
+            .px(8.)
+            .py(7.)
+            .rounded(8.)
+            .items_center()
+            .when(selected, |d| d.bg(t.active_bg))
+            .hover(|d| d.bg(t.surface_subtle))
+            .child(crate::icons::file_kind(&kind, 20.))
+            .child(link(
+                &format!("formats-export-{i}"),
+                if selected {
+                    tr("已选择", "Selected")
+                } else {
+                    tr("选择", "Select")
+                },
+                selected,
+                t,
+                e.clone(),
+                move |v, _| {
+                    let state = &mut v.workbench.formats;
+                    if let Some(id) = id {
+                        if !state.ids.remove(&id) {
+                            state.ids.insert(id);
+                        }
+                    } else if !state.attachments.remove(&path) {
+                        state.attachments.insert(path.clone());
                     }
-                } else if !state.attachments.remove(&path) {
-                    state.attachments.insert(path.clone());
-                }
-            },
-        ));
+                },
+            ));
         row = row.child(
             v_flex()
                 .flex_1()
@@ -229,7 +245,7 @@ pub(super) fn render(
                 .child(title(display, t))
                 .child(small(kind, t)),
         );
-        root = root.child(row);
+        files = files.child(row);
     }
-    root
+    root.child(files)
 }

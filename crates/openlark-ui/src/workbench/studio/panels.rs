@@ -2,19 +2,20 @@ use super::{
     widgets::{col, row, Ui},
     *,
 };
+use crate::icons;
 
 impl Ui<'_> {
     pub fn panes(&self) -> Div {
         let wide = self.w >= 870.;
-        let gap = 14.;
+        let gap = 16.;
         let usable = self.w - 2. * gap;
         let left = if wide {
-            (usable * 0.235).max(214.)
+            (usable * 0.24).max(214.)
         } else {
             self.w
         };
         let right = if wide {
-            (usable * 0.33).max(272.)
+            (usable * 0.35).max(272.)
         } else {
             self.w
         };
@@ -22,22 +23,31 @@ impl Ui<'_> {
         let v = self.v;
         let count = selected(v).len();
         let tools = row()
-            .child(self.badge(&short(&book_label(v), 22), false))
-            .child(self.subtle(
-                &format!("{} · {count}", self.label("已选依据", "Selected")),
-                145.,
+            .gap(10.)
+            .child(icons::wiki(17., self.t.kit.text_secondary))
+            .child(controls::caption(
+                &short(&book_label(v), if wide { 24 } else { 10 }),
+                14.,
+                600,
+                self.t.kit.text_primary,
+            ))
+            .child(self.badge(
+                &format!("{count} {}", self.label("条依据", "selected")),
+                false,
             ))
             .child(div().flex_1())
             .child(self.choice(
                 "notebooks",
-                self.label("管理来源", "Manage sources"),
+                self.label("管理来源", "Sources"),
                 false,
                 |v, c| v.go_project("notebooks", c),
             ))
+            .child(div().w(1.).h(15.).bg(self.t.kit.border))
+            .child(icons::clock(15., self.t.kit.accent))
             .child(self.choice(
                 "history",
                 self.label("已保存成果", "Saved work"),
-                false,
+                true,
                 |v, _| {
                     v.workbench.studio.history = true;
                     v.workbench.studio.preview_page = 0;
@@ -49,12 +59,12 @@ impl Ui<'_> {
         } else {
             col()
         };
-        col().id("studio-root").gap(14.).child(tools).child(
+        col().id("studio-root").gap(16.).child(tools).child(
             items
                 .gap(gap)
-                .child(self.sources(left - 32.).w(left).flex_shrink_0())
-                .child(self.chat(center - 32.).w(center).flex_shrink_0())
-                .child(self.outcomes(right - 32.).w(right).flex_shrink_0()),
+                .child(self.sources(left - 36.).w(left).flex_shrink_0())
+                .child(self.chat(center - 36.).w(center).flex_shrink_0())
+                .child(self.outcomes(right - 36.).w(right).flex_shrink_0()),
         )
     }
 
@@ -73,7 +83,7 @@ impl Ui<'_> {
                 .child(self.choice("path",self.label("代码路径","Code graph"),false,|v,c|v.go_project("codegraph",c))));
         }
         panel = panel.child(self.subtle(
-            self.label("单独勾选可引用的段落。", "Select individual passages."),
+            self.label("选择本次研究使用的段落", "Choose passages for this draft"),
             w,
         ));
         let page = st.source_page.min((all.len() - 1) / PAGE);
@@ -93,12 +103,7 @@ impl Ui<'_> {
                 "team" => self.label("团队", "Team"),
                 _ => self.label("个人", "Private"),
             };
-            let label = format!(
-                "{}  [{}]  {}",
-                if include { "✓" } else { "＋" },
-                i + 1,
-                scope
-            );
+            let label = format!("[{}]  {scope}", i + 1);
             let display = studio::location(e);
             panel = panel.child(
                 col()
@@ -106,22 +111,33 @@ impl Ui<'_> {
                     .pt(5.)
                     .child(
                         row()
-                            .child(self.choice(
-                                &format!("toggle-{i}"),
-                                &label,
-                                include,
-                                move |v, _| {
-                                    let st = &mut v.workbench.studio;
-                                    if !st.omitted.remove(&key) {
-                                        st.omitted.insert(key.clone());
-                                    }
-                                    st.approved = None;
-                                },
-                            ))
+                            .gap(4.)
+                            .child(
+                                self.choice(
+                                    &format!("toggle-{i}"),
+                                    &label,
+                                    include,
+                                    move |v, _| {
+                                        let st = &mut v.workbench.studio;
+                                        if !st.omitted.remove(&key) {
+                                            st.omitted.insert(key.clone());
+                                        }
+                                        st.approved = None;
+                                    },
+                                )
+                                .gap(6.)
+                                .child(icons::todo_box(
+                                    include,
+                                    16.,
+                                    self.t.kit.accent,
+                                    self.t.kit.border_strong,
+                                )),
+                            )
+                            .child(div().flex_1())
                             .child(self.choice(
                                 &format!("source-{i}"),
                                 self.label("定位", "Open"),
-                                false,
+                                true,
                                 move |v, c| jump(v, &jump_to, c),
                             )),
                     )
@@ -130,7 +146,9 @@ impl Ui<'_> {
                         &format!("{} · {}", short(&display, 26), short(&e.revision, 10)),
                         w,
                     ))
-                    .child(div().w_full().h(1.).bg(self.t.border_subtle)),
+                    .when(!(i + 1).is_multiple_of(PAGE) && i + 1 < all.len(), |d| {
+                        d.child(self.line())
+                    }),
             );
         }
         if all.len() > PAGE {
@@ -144,38 +162,53 @@ impl Ui<'_> {
         let mut panel = self
             .card()
             .id("studio-chat")
-            .child(self.heading(2, self.label("对话", "Research")))
-            .child(controls::input(
-                QUERY,
-                self.label("提问或搜索关键词", "Question or keywords"),
-                self.t,
-                self.e.clone(),
-                self.win,
-                v,
-            ))
+            .child(self.heading(2, self.label("研究对话", "Research")))
             .child(
-                row()
+                col()
+                    .gap(7.)
+                    .rounded(10.)
+                    .p(9.)
+                    .border_1()
+                    .border_color(self.t.callout_border)
                     .child(
-                        self.button("ask", self.label("检索", "Search"), true, |v, _| {
-                            ask(v, false)
-                        }),
+                        controls::input(
+                            QUERY,
+                            self.label("提问或搜索关键词", "Question or keywords"),
+                            self.t,
+                            self.e.clone(),
+                            self.win,
+                            v,
+                        )
+                        .border_color(self.t.surface_card),
                     )
-                    .when(!selected(v).is_empty(), |d| {
-                        d.child(self.choice(
-                            "follow",
-                            self.label("只追问已选", "Follow up"),
-                            false,
-                            |v, _| ask(v, true),
-                        ))
-                    }),
-            )
-            .child(self.subtle(
-                self.label(
-                    "仅在本机提取原文，不发送给模型。",
-                    "Local extracts. No model request.",
-                ),
-                w,
-            ));
+                    .child(self.line())
+                    .child(
+                        row()
+                            .gap(6.)
+                            .child(icons::lock(true, 14., self.t.kit.text_secondary))
+                            .child(controls::caption(
+                                self.label("本机检索", "Local"),
+                                12.,
+                                500,
+                                self.t.kit.text_secondary,
+                            ))
+                            .child(div().flex_1())
+                            .when(!selected(v).is_empty(), |d| {
+                                d.child(self.choice(
+                                    "follow",
+                                    self.label("追问已选", "Follow up"),
+                                    false,
+                                    |v, _| ask(v, true),
+                                ))
+                            })
+                            .child(self.button(
+                                "ask",
+                                self.label("查找依据", "Search"),
+                                true,
+                                |v, _| ask(v, false),
+                            )),
+                    ),
+            );
         if v.workbench.evidence.is_empty() {
             let hint = if self.st.conversation.is_empty() {
                 self.label(
@@ -207,18 +240,28 @@ impl Ui<'_> {
                 }
                 let hit = e.clone();
                 panel = panel.child(
-                    self.inset()
-                        .child(self.body(&short(&e.snippet, 178), w - 22.))
+                    col()
+                        .gap(6.)
                         .child(
                             row()
-                                .child(self.choice(
-                                    &format!("cite-{i}"),
-                                    &format!("[{}] {}", i + 1, self.label("原文", "Source")),
-                                    true,
-                                    move |v, c| jump(v, &hit, c),
-                                ))
-                                .child(self.subtle(&short(&e.title, 28), w - 24.)),
-                        ),
+                                .child(
+                                    self.choice(
+                                        &format!("cite-{i}"),
+                                        &format!("[{}] {}", i + 1, self.label("原文", "Source")),
+                                        true,
+                                        move |v, c| jump(v, &hit, c),
+                                    )
+                                    .bg(self.t.active_bg),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(0.)
+                                        .child(self.subtle(&short(&e.title, 28), w - 108.)),
+                                ),
+                        )
+                        .child(self.body(&short(&e.snippet, 178), w))
+                        .when(i + 1 < v.workbench.evidence.len(), |d| d.child(self.line())),
                 );
             }
         }
@@ -264,7 +307,7 @@ impl Ui<'_> {
         let st = self.st;
         let v = self.v;
         let en = english(v);
-        let mut kinds = row();
+        let mut kinds = row().gap(4.);
         for (i, kind) in Kind::ALL.into_iter().enumerate() {
             kinds = kinds.child(self.choice(
                 &format!("kind-{i}"),
@@ -276,7 +319,7 @@ impl Ui<'_> {
                 },
             ));
         }
-        let mut audience = row();
+        let mut audience = row().gap(4.);
         for (i, a) in Audience::ALL.into_iter().enumerate() {
             audience = audience.child(self.choice(
                 &format!("audience-{i}"),
@@ -291,10 +334,9 @@ impl Ui<'_> {
         let mut panel = self
             .card()
             .id("studio-results")
-            .child(self.heading(3, self.label("成果", "Outputs")))
+            .child(self.heading(3, self.label("研究成果", "Outputs")))
             .child(kinds)
-            .child(self.subtle(self.label("受众", "Audience"), w))
-            .child(audience)
+            .child(col().gap(0.).child(audience).child(self.line()))
             .child(self.subtle(
                 match st.audience {
                     Audience::Research => self.label(
@@ -419,6 +461,9 @@ impl Ui<'_> {
             for finding in studio::compare(&d.parts, d.en).iter().take(4) {
                 panel = panel.child(
                     self.inset()
+                        .when(finding.class == studio::Comparison::Conflict, |d| {
+                            d.bg(self.t.status_rev_bg)
+                        })
                         .child(self.title(&finding.heading(d.en), w - 22.))
                         .child(self.subtle(&short(&finding.summary(&d.parts, d.en), 140), w - 22.)),
                 );

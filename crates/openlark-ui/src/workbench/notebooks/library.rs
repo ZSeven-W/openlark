@@ -1,4 +1,5 @@
 use super::*;
+use crate::icons;
 use nb::Edition;
 
 pub(super) fn save_batch(v: &mut View) {
@@ -114,8 +115,22 @@ impl Frame<'_> {
         }
         self.panel()
             .id("nb-create-panel")
-            .child(self.label(self.l("新建项目笔记本", "Create a project notebook")))
+            .gap(13.)
+            .child(
+                row()
+                    .child(icons::wiki(18., self.t.kit.accent))
+                    .child(self.label(self.l("新建项目笔记本", "Create a project notebook"))),
+            )
+            .child(surface::rule(self.t))
             .child(self.input("nb-title", self.l("笔记本名称", "Notebook name")))
+            .child(
+                row().child(
+                    text(self.l("研究成果的读者", "Audience"))
+                        .size(13.)
+                        .weight(600)
+                        .color(self.t.kit.text_secondary),
+                ),
+            )
             .child(choices)
             .child(self.note(self.l(
                 "范围限制研究成果可面向的受众。团队成员和外部访问仍需另行授权。",
@@ -146,7 +161,7 @@ impl Frame<'_> {
                         },
                     ))
                     .child(
-                        self.button("nb-cancel", self.l("取消", "Cancel"), false, |v, _| {
+                        self.link("nb-cancel", self.l("取消", "Cancel"), false, |v, _| {
                             v.workbench.notebooks.new_book = false
                         }),
                     ),
@@ -155,14 +170,16 @@ impl Frame<'_> {
 
     pub(super) fn sources(&self, b: Option<&Book>) -> Div {
         let Some(book) = b else {
-            return self.panel().child(self.label(self.l("整个工作区","Entire workspace")))
-             .child(self.note(self.l("默认检索当前工作区可用的文档。新建笔记本可限定来源、导入文件或固定版本。","Searches available documents in this workspace. Create a notebook to choose sources, import files or pin versions.")))
-             .child(row().child(self.button("nb-create-empty",self.l("新建笔记本","New notebook"),true,|v,_|v.workbench.notebooks.new_book=true)))
-             .child(self.picker(None));
+            return col().gap(15.).child(self.panel()
+                .child(row().child(surface::glyph(surface::STACK,self.t.kit.accent)).child(self.label(self.l("当前工作区","Current workspace")))
+                    .child(div().flex_1()).child(self.link("nb-create-empty",self.l("限定检索范围","Choose a subset"),true,|v,_|v.workbench.notebooks.new_book=true)))
+                .child(self.note(self.l("默认检索可用的工作区文档。创建笔记本后可手动勾选来源、导入资料和固定版本。","Search available workspace documents or create a notebook to select sources, import files and pin versions."))))
+                .child(self.picker(None));
         };
         let n = self.state();
-        let mut panel = col().child(
+        let mut panel = col().gap(13.).child(
             row()
+                .gap(9.)
                 .child(self.button(
                     "nb-pick",
                     self.l("工作区文档", "Workspace files"),
@@ -185,10 +202,11 @@ impl Frame<'_> {
                         n.offset = 0;
                     },
                 ))
-                .child(self.button(
+                .child(div().flex_1())
+                .child(self.link(
                     "nb-research",
-                    self.l("开始提问", "Ask a question"),
-                    false,
+                    self.l("开始提问  →", "Ask a question  →"),
+                    true,
                     |v, _| change_tab(v, Tab::Ask),
                 )),
         );
@@ -223,13 +241,29 @@ impl Frame<'_> {
             return panel;
         }
         if book.sources.is_empty() {
-            return panel.child(self.note(self.l(
-                "还没有来源。请选择文档或导入文件。",
-                "Select a workspace document or import a file.",
-            )));
+            return panel.child(
+                self.panel()
+                    .py(28.)
+                    .items_center()
+                    .child(icons::wiki(26., self.t.kit.accent))
+                    .child(self.label(self.l("还没有来源", "No sources yet")))
+                    .child(
+                        text(self.l(
+                            "选择工作区文档，或导入文件。",
+                            "Choose a document or import files.",
+                        ))
+                        .size(13.)
+                        .color(self.t.kit.text_secondary),
+                    ),
+            );
         }
         let mut folder = self
             .panel()
+            .child(
+                row()
+                    .child(icons::folder_color(17.))
+                    .child(self.label(self.l("排除目录", "Excluded folders"))),
+            )
             .child(self.input(
                 "nb-folder",
                 self.l(
@@ -237,7 +271,7 @@ impl Frame<'_> {
                     "Exclude folder, e.g. Design/Archived",
                 ),
             ))
-            .child(row().child(self.button(
+            .child(row().child(self.link(
                 "nb-exclude",
                 self.l("排除目录", "Exclude folder"),
                 false,
@@ -288,7 +322,8 @@ impl Frame<'_> {
                         n.offset = 0;
                     },
                 ))
-                .child(self.button(
+                .child(div().flex_1())
+                .child(self.link(
                     "nb-sync",
                     self.l("检查来源", "Check sources"),
                     false,
@@ -344,6 +379,12 @@ impl Frame<'_> {
         let mut d = self
             .panel()
             .id("nb-picker")
+            .child(
+                row()
+                    .child(icons::wiki(17., self.t.kit.accent))
+                    .child(self.label(self.l("工作区文档", "Workspace documents")))
+                    .child(self.badge(&docs.len().to_string())),
+            )
             .child(self.input("nb-filter", self.l("筛选文档路径", "Filter by path")));
         if let Some(book) = b {
             let ids = docs
@@ -387,17 +428,30 @@ impl Frame<'_> {
             d = d.child(self.pager(docs.len(), 12))
         }
         for &(id, ref path) in docs.iter().skip(self.state().offset).take(12) {
-            let mut line = row();
+            let t = self.t;
+            let mut line = row()
+                .py(5.)
+                .px(6.)
+                .rounded(7.)
+                .hover(move |s| s.bg(t.hover_bg))
+                .child(icons::doc_color(17.))
+                .child(
+                    text(short(path, ((self.w - 178.) / 14.).max(5.) as usize))
+                        .size(14.)
+                        .weight(500)
+                        .color(t.kit.text_primary),
+                )
+                .child(div().flex_1());
             if let Some(book) = b {
                 let added = book.sources.iter().any(|s| s.doc_id == id);
-                line = line.child(self.button(
+                line = line.child(self.link(
                     &format!("nb-doc-{id}"),
                     if added {
                         self.l("已添加", "Added")
                     } else {
                         self.l("＋ 添加", "Add")
                     },
-                    added,
+                    !added,
                     move |v, _| {
                         if added {
                             return;
@@ -410,9 +464,7 @@ impl Frame<'_> {
                     },
                 ))
             }
-            d = d.child(
-                line.child(self.label(&short(path, ((self.w - 144.) / 15.).max(9.) as usize))),
-            );
+            d = d.child(surface::rule(self.t)).child(line);
         }
         d
     }
@@ -447,7 +499,7 @@ impl Frame<'_> {
         if !status.revision.is_empty() && status.error.is_empty() {
             let k = key.clone();
             let rev = (!status.fixed).then(|| status.revision.clone());
-            buttons = buttons.child(self.button(
+            buttons = buttons.child(self.link(
                 &format!("nb-pin-{key}"),
                 if status.fixed {
                     self.l("取消固定", "Unpin")
@@ -465,7 +517,7 @@ impl Frame<'_> {
             ));
         }
         let k = key.clone();
-        buttons = buttons.child(self.button(
+        buttons = buttons.child(div().flex_1()).child(self.link(
             &format!("nb-details-{key}"),
             self.l("详情", "Details"),
             false,
@@ -481,6 +533,7 @@ impl Frame<'_> {
         ));
         let mut d = self.panel().child(
             row()
+                .child(icons::doc_color(18.))
                 .child(self.label(t))
                 .when(status.unchecked, |d| {
                     d.child(self.badge(self.l("版本有变化", "Version changed")))
@@ -508,6 +561,7 @@ impl Frame<'_> {
                     status.error.clone()
                 }
             )))
+            .child(surface::rule(self.t))
             .child(buttons);
         if status.needs_review() {
             d = d.child(self.repair(status, src));
@@ -666,7 +720,12 @@ impl Frame<'_> {
         let n = self.state();
         let mut panel = self
             .panel()
-            .child(self.label(self.l("添加外部资料", "Add sources")));
+            .child(
+                row()
+                    .child(icons::upload_tray(18., self.t.kit.accent))
+                    .child(self.label(self.l("添加外部资料", "Add sources"))),
+            )
+            .child(surface::rule(self.t));
         if !n.preview.is_empty() {
             let bytes = n.preview.iter().map(|item| item.data.len()).sum::<usize>();
             panel=panel.child(self.note(&format!("{} {} · {} KiB",n.preview.len(),self.l("个文件","files"),bytes.div_ceil(1024))))

@@ -79,9 +79,10 @@ fn stage(p: &Panel<'_>, s: Stage) -> &'static str {
 fn compose(p: &Panel<'_>) -> Div {
     let v = p.v;
     let receipt = v.workbench.value("experience-receipt");
-    let mut card = p
-        .card()
-        .child(p.title(p.tr("记录任务结果", "Task outcome")));
+    let mut card = p.card().gap(16.).child(p.lead(
+        crate::icons::edit(17., p.t.kit.accent),
+        p.tr("记录任务结果", "Task outcome"),
+    ));
     if !receipt.is_empty() {
         card = card
             .child(p.description(&format!(
@@ -107,35 +108,91 @@ fn compose(p: &Panel<'_>) -> Div {
         ));
     }
     card = card.child(options);
-    for (id, zh, en) in [
-        ("goal", "任务目标", "Task goal"),
-        (
-            "result",
-            "观察到的结果，先移除个人信息",
-            "Observed outcome, with personal data removed",
-        ),
-        ("base", "基线版本", "Baseline revision"),
-        ("version", "适用版本或提交", "Applicable version or commit"),
-        ("env", "运行环境与使用的引擎", "Environment and engine"),
-        (
-            "attempts",
-            "尝试、失败原因和反例",
-            "Attempts and failure reasons",
-        ),
-        ("diff", "变更摘要", "Change summary"),
-        (
-            "check",
-            "复验步骤与预期结果",
-            "Reproduction steps and expected outcome",
-        ),
-        (
-            "rollback",
-            "失效或回滚条件",
-            "Invalidation and rollback criteria",
-        ),
+    card = card.child(p.field(
+        "experience-goal",
+        p.tr("任务目标", "Goal"),
+        p.tr("要解决什么问题？", "What problem are you solving?"),
+    ));
+    for [(left, lzh, len, lhzh, lhen), (right, rzh, ren, rhzh, rhen)] in [
+        [
+            (
+                "result",
+                "观察结果",
+                "Outcome",
+                "仅填写脱敏后的结果",
+                "Describe a sanitized outcome",
+            ),
+            (
+                "env",
+                "环境",
+                "Environment",
+                "运行环境和引擎",
+                "Runtime and engine",
+            ),
+        ],
+        [
+            (
+                "base",
+                "对照基线",
+                "Baseline",
+                "原始版本或提交",
+                "Original revision",
+            ),
+            (
+                "version",
+                "适用版本",
+                "Applies to",
+                "目标版本或提交",
+                "Target revision",
+            ),
+        ],
+        [
+            (
+                "attempts",
+                "尝试记录",
+                "Attempts",
+                "试过的方法、反例和失败原因",
+                "Approaches and counterexamples",
+            ),
+            (
+                "diff",
+                "变更",
+                "Change",
+                "只写与结果相关的改动",
+                "Relevant changes",
+            ),
+        ],
+        [
+            (
+                "check",
+                "复验方法",
+                "Verification",
+                "验证步骤和期望结果",
+                "Steps and expected results",
+            ),
+            (
+                "rollback",
+                "失效条件",
+                "Rollback",
+                "什么情况下必须撤回？",
+                "When should this be withdrawn?",
+            ),
+        ],
     ] {
-        card = card.child(p.input(&format!("experience-{id}"), p.tr(zh, en)));
+        card = card.child(p.pair(
+            p.field(
+                &format!("experience-{left}"),
+                p.tr(lzh, len),
+                p.tr(lhzh, lhen),
+            ),
+            p.field(
+                &format!("experience-{right}"),
+                p.tr(rzh, ren),
+                p.tr(rhzh, rhen),
+            ),
+        ));
     }
+    card = card.child(div().w_full().h(1.).bg(p.t.border_subtle));
     let refs = v
         .workbench
         .evidence
@@ -363,7 +420,7 @@ pub fn render(
         p.tr("代码补丁", "Code patches"),
     ];
     for (index, label) in labels.into_iter().enumerate() {
-        nav = nav.child(p.button(
+        nav = nav.child(p.tab(
             &format!("evo-tab-{index}"),
             label,
             v.workbench.evolution.tab == index,
@@ -381,5 +438,12 @@ pub fn render(
         3 => changes::experiments(&p, &ledger),
         _ => exchange::render(&p, &ledger),
     };
-    p.stack().child(nav).child(content)
+    p.stack()
+        .child(
+            v_flex()
+                .w_full()
+                .child(nav)
+                .child(div().w_full().h(1.).bg(t.kit.border)),
+        )
+        .child(content)
 }

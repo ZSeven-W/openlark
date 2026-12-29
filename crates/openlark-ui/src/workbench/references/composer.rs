@@ -168,7 +168,13 @@ fn picker(v: &View, t: OpenLarkTheme, e: &Handle, source: &Source, kind: bool) -
                 })
             })
         };
-        items = items.child(chip);
+        items = items.child(
+            h_flex()
+                .items_center()
+                .gap(6.)
+                .child(crate::icons::file_kind(&d.kind, 16.))
+                .child(chip),
+        );
     }
     if pages > 1 {
         let suffix = if kind { "src" } else { "dst" };
@@ -300,7 +306,7 @@ fn sheet(v: &View, t: OpenLarkTheme, e: &Handle, win: &Window, source: &Source, 
     let mut tabs = row();
     for item in &wb.sheets {
         let id = item.id;
-        tabs = tabs.child(button(
+        tabs = tabs.child(link(
             &format!("ref-sheet-{id}"),
             &compact(&item.title, 16),
             id == tab,
@@ -321,6 +327,7 @@ fn sheet(v: &View, t: OpenLarkTheme, e: &Handle, win: &Window, source: &Source, 
         ));
     }
     let cols = if w < 520. { 2 } else { 4 };
+    let cell_width = ((w - 44. - (cols - 1) as f32 * 7.) / cols as f32).max(78.);
     let pages = sheet.rows.max(1).div_ceil(3);
     let hpages = sheet.cols.max(1).div_ceil(cols);
     let page = v.workbench.references.grid_page.min(pages - 1);
@@ -350,16 +357,20 @@ fn sheet(v: &View, t: OpenLarkTheme, e: &Handle, win: &Window, source: &Source, 
             let label = format!(
                 "{} · {}",
                 a.a1(),
-                compact(value, if w < 520. { 4 } else { 11 })
+                compact(value, ((cell_width - 68.) / 13.).clamp(2., 18.) as usize)
             );
-            strip = strip.child(drag(
-                t,
-                e.clone(),
-                &format!("ref-cell-{r}-{c}"),
-                &label,
-                Source::Cells { doc, tab, range: a },
-                range.top == r && range.left == c,
-            ));
+            strip = strip.child(
+                drag(
+                    t,
+                    e.clone(),
+                    &format!("ref-cell-{r}-{c}"),
+                    &label,
+                    Source::Cells { doc, tab, range: a },
+                    range.top == r && range.left == c,
+                )
+                .w(cell_width)
+                .overflow_hidden(),
+            );
         }
         body = body.child(strip);
     }
@@ -577,7 +588,7 @@ fn confirm(
         kind_title(l, st.display)
     );
     let mut body = panel(t)
-        .child(heading(l.text("确认插入", "Before inserting"), t))
+        .child(step(t, "03", l.text("确认插入", "Before inserting")))
         .child(hint(&title, t, w))
         .child(hint(&r.summary(), t, w))
         .child(inspection::preview(v, t, e, w, &r));
@@ -628,7 +639,14 @@ fn confirm(
             Err(err) => failure(v, err),
         },
     );
-    body.child(hint(warning, t, w)).child(row().child(action))
+    body.child(
+        div()
+            .p(10.)
+            .rounded(8.)
+            .bg(t.status_rev_bg)
+            .child(hint(warning, t, w - 20.)),
+    )
+    .child(row().child(action))
 }
 
 pub(super) fn compose(v: &View, t: OpenLarkTheme, e: Handle, w: f32, win: &Window) -> Div {
@@ -646,8 +664,7 @@ pub(super) fn compose(v: &View, t: OpenLarkTheme, e: Handle, w: f32, win: &Windo
                 .find_map(|d| initial(ws, d.id))
         });
     let Some(mut source) = selected else {
-        return panel(t).child(heading(l.text("还没有可引用的数据","No source data yet"),t))
-        .child(hint(l.text("先创建一张电子表格或多维表格，再把数据引用到文档、白板和演示稿。仅支持自己管理的工作区。","Create a sheet or base, then link data in your documents, boards or decks. Only owner-managed workspaces are supported."),t,w));
+        return empty(t,l.text("还没有可引用的数据","No source data yet"),l.text("先创建一张电子表格或多维表格，再把数据引用到文档、白板和演示稿。仅支持自己管理的工作区。","Create a sheet or base, then link data in your documents, boards or decks. Only owner-managed workspaces are supported."),w,false);
     };
     let mut body = v_flex().w_full().gap(12.).child(input(
         QUERY,
@@ -660,8 +677,9 @@ pub(super) fn compose(v: &View, t: OpenLarkTheme, e: Handle, w: f32, win: &Windo
         win,
         v,
     ));
+    let source_w = if w >= 965. { (w - 16.) * 0.57 } else { w };
     let mut src = panel(t)
-        .child(heading(l.text("01  选择数据来源", "01  Select source"), t))
+        .child(step(t, "01", l.text("选择数据来源", "Select source")))
         .child(picker(v, t, &e, &source, true));
     if let Source::Cells { range, .. } = &mut source {
         let value = v.workbench.value(AREA);
@@ -681,9 +699,9 @@ pub(super) fn compose(v: &View, t: OpenLarkTheme, e: Handle, w: f32, win: &Windo
                 ));
             }
         }
-        src = src.child(sheet(v, t, &e, win, &source, w));
+        src = src.child(sheet(v, t, &e, win, &source, source_w));
     } else {
-        src = src.child(base(v, t, &e, &source, w));
+        src = src.child(base(v, t, &e, &source, source_w));
     }
     let reading = refs::table(ws, &source);
     let title = source_name(ws, l, &source);
@@ -711,22 +729,20 @@ pub(super) fn compose(v: &View, t: OpenLarkTheme, e: Handle, w: f32, win: &Windo
             w,
         ));
     }
-    if let Some(impact) = inspection::downstream(v, t, &e, w, &source) {
+    if let Some(impact) = inspection::downstream(v, t, &e, source_w, &source) {
         src = src.child(impact);
     }
-    body = body.child(src.child(hint(&title, t, w)));
+    src = src.child(hint(&title, t, source_w));
     let mut dest = panel(t)
-        .child(heading(
-            l.text(
-                "02  拖入目标或点选文件",
-                "02  Drop on a destination or click a file",
-            ),
+        .child(step(
             t,
+            "02",
+            l.text("选择或拖入目标文件", "Choose destination"),
         ))
         .child(picker(v, t, &e, &source, false))
         .child(slide_picker(v, t, &e));
     if st.target.is_some() {
-        let mut kinds = row();
+        let mut kinds = row().child(hint(l.text("显示为", "Display"), t, w));
         for d in [Display::Value, Display::Table, Display::Chart] {
             kinds = kinds.child(button(
                 &format!("ref-kind-{d:?}"),
@@ -737,7 +753,7 @@ pub(super) fn compose(v: &View, t: OpenLarkTheme, e: Handle, w: f32, win: &Windo
                 move |v, _| v.workbench.references.display = d,
             ))
         }
-        let mut modes = row();
+        let mut modes = row().child(hint(l.text("更新方式", "Updates"), t, w));
         for m in [Mode::Review, Mode::Follow, Mode::Frozen] {
             modes = modes.child(button(
                 &format!("ref-mode-{m:?}"),
@@ -757,7 +773,18 @@ pub(super) fn compose(v: &View, t: OpenLarkTheme, e: Handle, w: f32, win: &Windo
             v,
         ));
     }
-    body = body.child(dest);
+    body = if w >= 965. {
+        body.child(
+            h_flex()
+                .items_start()
+                .w_full()
+                .gap(16.)
+                .child(src.w(source_w).flex_shrink_0())
+                .child(dest.w(w - 16. - source_w).flex_shrink_0()),
+        )
+    } else {
+        body.child(src).child(dest)
+    };
     if let (Some(dst), Ok(read)) = (&st.target, reading) {
         body = body.child(confirm(v, t, &e, w, source, read, dst.clone()))
     }

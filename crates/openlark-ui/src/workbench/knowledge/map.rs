@@ -1,14 +1,15 @@
 //! Deterministic, bounded neighborhood. Text rows below remain available to
 //! keyboard users and expose every relation, including nodes outside the map.
 use super::*;
+use crate::workbench::codegraph::graph_ink::{self as paint, Glyph, Tile};
 use jian_ui::{LayoutId, Length, Painter, Style};
-use jian_widgets::TextLayout;
 use openlark_core::knowledge::graph::Edge;
 use std::rc::Rc;
 
 struct Node {
     id: u64,
     label: String,
+    detail: String,
     ink: Color,
     point: Point2D,
 }
@@ -16,6 +17,7 @@ struct Diagram {
     nodes: Rc<Vec<Node>>,
     paths: Vec<(usize, usize, Color)>,
     height: f32,
+    width: f32,
     theme: OpenLarkTheme,
 }
 fn center(node: &Node, bounds: Rect) -> Point2D {
@@ -23,7 +25,7 @@ fn center(node: &Node, bounds: Rect) -> Point2D {
 }
 
 pub(super) fn render(ui: &Frame<'_>, edges: &[&Edge]) -> Div {
-    let wide = ui.width > 440.;
+    let wide = ui.width > 476.;
     let cap = if wide { 10 } else { 6 };
     let mut ids = vec![(ui.id, ui.theme.kit.accent)];
     for e in edges {
@@ -35,33 +37,54 @@ pub(super) fn render(ui: &Frame<'_>, edges: &[&Edge]) -> Div {
         }
     }
     let n = ids.len() - 1;
-    let height = if n > 6 { 300. } else { 218. };
+    let width = ((ui.width - 40.) * if wide { 0.258 } else { 0.415 }).clamp(60., 224.);
+    let height = if wide {
+        (n.div_ceil(2) as f32 * 72. + 32.).max(190.)
+    } else {
+        88. + n.div_ceil(2) as f32 * 72.
+    };
     let left = n.div_ceil(2);
     let nodes = Rc::new(
         ids.into_iter()
             .enumerate()
             .map(|(i, (id, ink))| {
-                let point = if i == 0 {
+                let point = if n == 1 && wide {
+                    Point2D::new(if i == 0 { 0.3 } else { 0.7 }, 0.5)
+                } else if !wide {
+                    if i == 0 {
+                        Point2D::new(0.5, 40. / height)
+                    } else {
+                        Point2D::new(
+                            if i.is_multiple_of(2) { 0.745 } else { 0.255 },
+                            (116. + ((i - 1) / 2) as f32 * 72.) / height,
+                        )
+                    }
+                } else if i == 0 {
                     Point2D::new(0.5, 0.5)
                 } else {
                     let (x, row, count) = if i <= left {
-                        (0.18, i - 1, left)
+                        (0.17, i - 1, left)
                     } else {
-                        (0.82, i - 1 - left, n - left)
+                        (0.83, i - 1 - left, n - left)
                     };
                     Point2D::new(x, (row as f32 + 0.5) / count as f32)
                 };
                 let title = &ui.index.pages[&id].meta.title;
-                let clipped = if wide {
-                    ((ui.width - 80.) / 55.).clamp(5., 14.) as usize
+                let degree = edges
+                    .iter()
+                    .filter(|edge| edge.from == id || edge.to == id)
+                    .count();
+                let kind = if i == 0 {
+                    ui.l("当前笔记", "Current note")
                 } else {
-                    3
+                    ui.l("关联", "Links")
                 };
                 Node {
                     id,
                     ink,
                     point,
-                    label: short(title, clipped),
+                    label: short(title, 85),
+                    detail: format!("{kind}  ·  {degree}"),
                 }
             })
             .collect::<Vec<_>>(),
@@ -70,7 +93,9 @@ pub(super) fn render(ui: &Frame<'_>, edges: &[&Edge]) -> Div {
     for e in edges {
         let pos = |id: u64| nodes.iter().position(|n| n.id == id);
         if let (Some(a), Some(b)) = (pos(e.from), pos(e.to)) {
-            paths.push((a, b, network::relation(ui, e.kind).1));
+            if a != b && !paths.iter().any(|&(x, y, _)| x == a && y == b) {
+                paths.push((a, b, network::relation(ui, e.kind).1));
+            }
         }
     }
     let targets = nodes.clone();
@@ -79,9 +104,11 @@ pub(super) fn render(ui: &Frame<'_>, edges: &[&Edge]) -> Div {
         .id("knowledge-diagram")
         .w_full()
         .h(height)
-        .rounded(10.)
+        .rounded(12.)
+        .border_1()
+        .border_color(ui.theme.kit.border)
         .overflow_hidden()
-        .bg(ui.theme.canvas_bg)
+        .bg(ui.theme.surface_subtle)
         .cursor_pointer()
         .on_click(move |e, win, app| {
             let Some(bounds) = win.element_bounds(&"knowledge-diagram".into()) else {
@@ -90,7 +117,7 @@ pub(super) fn render(ui: &Frame<'_>, edges: &[&Edge]) -> Div {
             let point = e.position;
             if let Some(found) = targets.iter().find(|n| {
                 let d = (center(n, bounds) - point).abs();
-                d.x < bounds.size.x * 0.145 && d.y < 23.
+                d.x <= width / 2. && d.y <= 26.
             }) {
                 entity.update(app, |v, c| select(v, found.id, c));
             }
@@ -99,6 +126,7 @@ pub(super) fn render(ui: &Frame<'_>, edges: &[&Edge]) -> Div {
             nodes,
             paths,
             height,
+            width,
             theme: ui.theme,
         })
 }
@@ -142,43 +170,31 @@ impl Element for Diagram {
         _: &mut App,
         painter: &mut dyn Painter,
     ) {
+        paint::grid(painter, bounds, self.theme);
         for &(i, j, color) in &self.paths {
-            let a = center(&self.nodes[i], bounds);
-            let b = center(&self.nodes[j], bounds);
-            let mid = (a + b) / 2.;
-            let dir = (b - a).normalize_or_zero();
-            let n = Point2D::new(-dir.y, dir.x);
-            painter.stroke_polyline(&[a, b], color.with_alpha(0.56), 1.5);
-            painter.stroke_polyline(
-                &[mid - dir * 5. + n * 3., mid, mid - dir * 5. - n * 3.],
+            paint::wire(
+                painter,
+                center(&self.nodes[i], bounds),
+                center(&self.nodes[j], bounds),
+                self.width / 2.,
                 color,
-                1.5,
+                false,
             );
         }
-        for (i, node) in self.nodes.iter().enumerate() {
-            let c = center(node, bounds);
-            let ink = if i == 0 {
-                Color::WHITE
-            } else {
-                self.theme.kit.text_primary
-            };
-            let label = &node.label;
-            let w = painter.measure_text_family_styled(label, 12., "sans-serif", 550, false);
-            let rect = Rect::xywh(c.x - w / 2. - 10., c.y - 15., w + 20., 30.);
-            painter.fill_round_rect(rect, 8., self.theme.kit.surface);
-            painter.fill_round_rect(
-                rect,
-                8.,
-                if i == 0 {
-                    node.ink
-                } else {
-                    node.ink.with_alpha(0.15)
+        for (i, n) in self.nodes.iter().enumerate() {
+            paint::tile(
+                painter,
+                self.theme,
+                center(n, bounds),
+                self.width,
+                Tile {
+                    title: &n.label,
+                    detail: &n.detail,
+                    ink: n.ink,
+                    selected: i == 0,
+                    glyph: Glyph::Note,
                 },
             );
-            let layout =
-                TextLayout::single_run(label, "sans-serif", 12., ink.to_jian(), Point2D::ZERO)
-                    .with_font_weight(550);
-            painter.draw_text(&layout, Point2D::new(c.x - w / 2., c.y - 8.));
         }
     }
 }

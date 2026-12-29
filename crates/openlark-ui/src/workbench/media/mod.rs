@@ -436,6 +436,72 @@ impl Ui<'_> {
             action,
         )
     }
+    fn link(
+        &self,
+        id: &str,
+        label: &str,
+        selected: bool,
+        action: impl Fn(&mut View, &mut Context<View>) + 'static,
+    ) -> Div {
+        controls::link(
+            &format!("lesson-{id}"),
+            label,
+            selected,
+            self.t,
+            self.e.clone(),
+            action,
+        )
+    }
+    fn option(
+        &self,
+        id: &str,
+        label: &str,
+        selected: bool,
+        action: impl Fn(&mut View, &mut Context<View>) + 'static,
+    ) -> Div {
+        self.link(id, label, selected, action)
+            .px(10.)
+            .rounded(8.)
+            .when(selected, |d| d.bg(self.t.active_bg))
+    }
+    fn line(&self) -> Div {
+        div().w_full().h(1.).flex_shrink_0().bg(self.t.kit.border)
+    }
+    fn section(&self, icon: crate::icons::SvgIcon, title: &str) -> Div {
+        self.row()
+            .gap(10.)
+            .child(
+                h_flex()
+                    .w(30.)
+                    .h(30.)
+                    .items_center()
+                    .justify_center()
+                    .rounded(8.)
+                    .bg(self.t.active_bg)
+                    .child(icon),
+            )
+            .child(controls::caption(title, 15., 650, self.t.kit.text_primary))
+    }
+    fn subview(&self, w: f32) -> Ui<'_> {
+        Ui {
+            v: self.v,
+            t: self.t,
+            e: self.e.clone(),
+            w,
+            win: self.win,
+        }
+    }
+    fn columns(&self) -> (Div, Ui<'_>, Ui<'_>) {
+        let wide = self.w >= 820.;
+        let left = if wide { (self.w - 16.) * 0.54 } else { self.w };
+        let right = if wide { self.w - 16. - left } else { self.w };
+        let panels = if wide {
+            h_flex().items_start().w_full().min_w(0.).flex_shrink_0()
+        } else {
+            self.col()
+        };
+        (panels.gap(16.), self.subview(left), self.subview(right))
+    }
     fn row(&self) -> Div {
         h_flex()
             .w_full()
@@ -452,16 +518,24 @@ impl Ui<'_> {
         self.col()
             .rounded(12.)
             .border_1()
-            .border_color(self.t.border_subtle)
-            .bg(self.t.kit.surface)
-            .p(15.)
+            .border_color(self.t.kit.border)
+            .bg(self.t.surface_card)
+            .gap(14.)
+            .p(18.)
     }
     fn label(&self, text: &str, size: f32, ink: Color, weight: u16) -> Div {
-        let chars = ((self.w - 64.).max(90.) / (size * 0.64)) as usize;
+        // The wrapping helper counts a CJK glyph as two units. Give dense
+        // Chinese paragraphs their full line width before wrapping punctuation.
+        let units = if text.chars().take(80).filter(|ch| !ch.is_ascii()).count() >= 8 {
+            0.54
+        } else {
+            0.64
+        };
+        let chars = ((self.w - 64.).max(90.) / (size * units)) as usize;
         crate::text_wrap::wrapped_text(text, chars, size, ink, weight)
     }
     fn small(&self, text: &str) -> Div {
-        self.label(text, 12., self.t.kit.text_secondary, 400)
+        self.label(text, 13., self.t.kit.text_secondary, 450)
     }
     fn title(&self, text: &str) -> Div {
         self.label(text, 16., self.t.kit.text_primary, 650)
@@ -481,52 +555,117 @@ pub fn render(
     _cx: &mut Context<View>,
 ) -> Div {
     let ui = Ui { v, t, e, w, win };
-    let mut root = ui.col();
-    let search = ui
-        .row()
-        .child(ui.btn(
-            "search",
-            ui.tr("生成讲稿", "Build lesson"),
-            true,
-            |v, _| search(v),
+    use crate::icons;
+    let k = t.kit;
+    let scope = notebooks::list(&v.snapshot, v.active_workspace_id)
+        .into_iter()
+        .find(|(id, _)| id == &v.workbench.notebook)
+        .map(|(_, label)| label)
+        .unwrap_or_else(|| ui.tr("当前工作区", "Workspace").into());
+    let field = ui
+        .field(
+            "hub-query",
+            ui.tr("输入学习主题或关键词", "Topic or keywords"),
+        )
+        .border_color(t.surface_card);
+    let mut command = ui.row().gap(9.);
+    if w >= 760. {
+        command = command
+            .child(icons::search(18., k.text_secondary))
+            .child(div().min_w(0.).flex_1().child(field))
+            .child(div().w(1.).h(18.).bg(k.border));
+    } else {
+        command = command.child(field);
+    }
+    command = command
+        .child(icons::wiki(16., k.text_secondary))
+        .child(ui.link(
+            "source",
+            &compact(&scope, if w >= 950. { 18 } else { 10 }),
+            false,
+            |v, c| v.go_project("notebooks", c),
         ))
-        .child(ui.btn(
+        .child(ui.link(
             "use",
             ui.tr("使用已选依据", "Use selection"),
-            false,
+            true,
             |v, _| {
                 if let Err(msg) = ensure_lesson(v) {
                     v.workbench.status = msg
                 }
             },
         ))
-        .child(
-            ui.btn("source", ui.tr("选择来源", "Sources"), false, |v, c| {
-                v.go_project("notebooks", c)
-            }),
-        );
-    let scope = notebooks::list(&v.snapshot, v.active_workspace_id)
-        .into_iter()
-        .find(|(id, _)| id == &v.workbench.notebook)
-        .map(|(_, label)| label)
-        .unwrap_or_else(|| ui.tr("当前工作区", "Workspace").into());
-    root = root.child(
+        .child(ui.btn(
+            "search",
+            ui.tr("生成讲稿", "Build lesson"),
+            true,
+            |v, _| search(v),
+        ));
+    let root = ui.col().gap(16.).child(
         ui.card()
-            .child(ui.title(&format!("{}  ·  {}", ui.tr("讲解与学习", "Lessons"), scope)))
-            .child(ui.field(
-                "hub-query",
-                ui.tr("输入要学习的主题或关键词", "Enter a topic or keyword"),
-            ))
-            .child(search),
+            .px(16.)
+            .py(10.)
+            .border_color(t.callout_border)
+            .child(command),
     );
     let Some(l) = current(v) else {
-        return root.child(ui.card().bg(t.surface_subtle)
-            .child(ui.title(if v.workbench.media.lesson.is_some(){
-                ui.tr("资料已变化，请重新检索","Sources changed. Run a new search.")
+        let mut start=ui.card().p(22.).gap(16.)
+            .child(ui.section(icons::play(17.,k.accent),if v.workbench.media.lesson.is_some(){
+                ui.tr("资料已变化，请重新检索","Sources changed. Search again.")
             }else{ui.tr("从原文开始一节课","Start a lesson from your sources")}))
-            .child(ui.small(ui.tr("用笔记本中的原文创建分镜、对谈、练习和可编辑演示稿。仅在你确认后播放或导出。","Use your notebook excerpts for illustrated chapters, conversations, quizzes and slides. Review before playback or export."))));
+            .child(ui.small(ui.tr("输入主题或从笔记本选取资料。核对讲稿后，再播放或导出。","Search a topic or choose notebook sources. Review the script before playback or export.")))
+            .child(ui.line());
+        let wide = w >= 790.;
+        let part = if wide { (w - 80.) / 3. } else { w - 48. };
+        let mut ideas = if wide {
+            h_flex().w_full().items_start().gap(16.)
+        } else {
+            ui.col()
+        };
+        for (icon, label, desc) in [
+            (
+                icons::comment(20., k.accent),
+                ui.tr("讲解与对谈", "Narration"),
+                ui.tr(
+                    "短讲、双人对谈和批判性讨论，逐句核对原文。",
+                    "Briefs, dialogues and critiques with sources.",
+                ),
+            ),
+            (
+                icons::image_cover(20., t.memory_accent),
+                ui.tr("编辑分镜", "Storyboards"),
+                ui.tr(
+                    "逐章修改标题和旁白，另存为演示稿。",
+                    "Edit any chapter and save as a presentation.",
+                ),
+            ),
+            (
+                icons::network(20., t.status_done_fg),
+                ui.tr("脑图与练习", "Guided practice"),
+                ui.tr(
+                    "沿着概念关联答题，回看错题和修订记录。",
+                    "Follow connections and review missed questions.",
+                ),
+            ),
+        ] {
+            ideas = ideas.child(
+                ui.col()
+                    .w(part)
+                    .flex_shrink_0()
+                    .gap(9.)
+                    .child(ui.row().child(icon).child(controls::caption(
+                        label,
+                        15.,
+                        600,
+                        k.text_primary,
+                    )))
+                    .child(ui.subview(part + 60.).small(desc)),
+            );
+        }
+        start = start.child(ideas);
+        return root.child(start);
     };
-    let mut tabs = ui.row();
+    let mut tabs = ui.row().gap(if w < 520. { 3. } else { 16. });
     for (id, label, tab) in [
         ("script", ui.tr("讲稿与播放", "Script"), Tab::Script),
         ("story", ui.tr("分镜", "Storyboard"), Tab::Story),
@@ -534,11 +673,14 @@ pub fn render(
         ("study", ui.tr("闪卡与练习", "Study"), Tab::Study),
         ("export", ui.tr("导出", "Export"), Tab::Export),
     ] {
-        tabs = tabs.child(
-            ui.btn(id, label, v.workbench.media.tab == tab, move |v, _| {
-                switch(v, tab)
-            }),
-        )
+        tabs = tabs.child(controls::tab(
+            &format!("lesson-{id}"),
+            label,
+            v.workbench.media.tab == tab,
+            t,
+            ui.e.clone(),
+            move |v, _| switch(v, tab),
+        ))
     }
     let body = match v.workbench.media.tab {
         Tab::Script => ui.script(l),
@@ -547,5 +689,6 @@ pub fn render(
         Tab::Study => ui.study(l),
         Tab::Export => ui.export_panel(l),
     };
-    root.child(tabs).child(body)
+    root.child(ui.col().gap(0.).child(tabs).child(ui.line()))
+        .child(body)
 }

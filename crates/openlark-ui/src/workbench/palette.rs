@@ -1,5 +1,5 @@
 use super::{controls::*, *};
-use crate::text_wrap::wrapped_text;
+use crate::{icons, text_wrap::wrapped_text};
 use openlark_core::{discovery, project};
 
 fn preview(
@@ -13,10 +13,12 @@ fn preview(
     let mut panel = v_flex()
         .flex_1()
         .min_w(0.)
-        .p(14.)
-        .gap(8.)
-        .bg(t.surface_subtle)
-        .rounded(10.);
+        .p(16.)
+        .gap(12.)
+        .bg(t.surface_card)
+        .border_1()
+        .border_color(t.kit.border)
+        .rounded(12.);
     if !s
         .docs
         .iter()
@@ -46,7 +48,7 @@ fn preview(
                     .overflow_hidden()
                     .child(text(title).size(14.).weight(600).color(t.kit.text_primary)),
             )
-            .child(button(
+            .child(link(
                 &format!("source-open-{id}"),
                 v.admin_extras.locale.text("打开", "Open"),
                 false,
@@ -81,12 +83,12 @@ pub(super) fn render(
     let tr = |a: &'static str, b: &'static str| l.text(a, b);
     let needle = v.workbench.value("project-search").trim();
     let value = needle.to_lowercase();
-    let mut actions = h_flex().w_full().flex_wrap().gap(6.);
+    let mut actions = h_flex().w_full().flex_wrap().gap(10.).items_center();
     for &(key, zh, en) in SECTIONS.iter().skip(1) {
         if !value.is_empty()
             && (zh.contains(&value) || en.to_lowercase().contains(&value) || key.contains(&value))
         {
-            actions = actions.child(button(
+            actions = actions.child(link(
                 &format!("jump-{key}"),
                 tr(zh, en),
                 false,
@@ -96,52 +98,86 @@ pub(super) fn render(
             ));
         }
     }
-    let mut col = v_flex()
+    let search_box = v_flex()
         .gap(12.)
+        .p(16.)
         .w_full()
-        .child(input(
-            "project-search",
-            tr(
-                "搜索命令、文件、标题或正文…",
-                "Find a command, file, heading or text…",
-            ),
-            t,
-            e.clone(),
-            win,
-            v,
-        ))
+        .min_w(0.)
+        .bg(t.surface_card)
+        .border_1()
+        .border_color(t.callout_border)
+        .rounded(12.)
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(10.)
+                .child(icons::search(20., k.text_secondary))
+                .child(div().flex_1().min_w(0.).child(input(
+                    "project-search",
+                    tr(
+                        "搜索命令、文件、标题或正文…",
+                        "Find a command, file, heading or text…",
+                    ),
+                    t,
+                    e.clone(),
+                    win,
+                    v,
+                ))),
+        )
         .when(value.is_empty(), |d| {
             d.child(
                 h_flex()
+                    .w_full()
+                    .items_center()
                     .flex_wrap()
-                    .gap(8.)
-                    .child(button(
-                        "shortcut-daily",
-                        tr("打开今日日记", "Today’s note"),
-                        true,
-                        t,
-                        e.clone(),
-                        |v, c| {
-                            v.workbench.set("journal-date", project::today());
-                            super::vault::journal(v, c, true);
-                        },
-                    ))
-                    .child(button(
-                        "shortcut-import",
-                        tr("导入文件夹或 ZIP", "Import folder or ZIP"),
-                        false,
-                        t,
-                        e.clone(),
-                        |v, c| v.go_project("formats", c),
-                    ))
-                    .child(button(
-                        "shortcut-review",
-                        tr("审阅跨文件更新", "Review linked changes"),
-                        false,
-                        t,
-                        e.clone(),
-                        |v, c| v.go_project("references", c),
-                    ))
+                    .gap(10.)
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(2.)
+                            .child(icons::edit(16., k.accent))
+                            .child(link(
+                                "shortcut-daily",
+                                tr("打开今日日记", "Today’s note"),
+                                true,
+                                t,
+                                e.clone(),
+                                |v, c| {
+                                    v.workbench.set("journal-date", project::today());
+                                    super::vault::journal(v, c, true);
+                                },
+                            )),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(2.)
+                            .child(icons::upload_tray(16., k.text_secondary))
+                            .child(link(
+                                "shortcut-import",
+                                tr("导入文件夹或 ZIP", "Import folder or ZIP"),
+                                false,
+                                t,
+                                e.clone(),
+                                |v, c| v.go_project("formats", c),
+                            )),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(2.)
+                            .child(icons::link(16., k.text_secondary))
+                            .child(link(
+                                "shortcut-review",
+                                tr("审阅跨文件更新", "Review linked changes"),
+                                false,
+                                t,
+                                e.clone(),
+                                |v, c| v.go_project("references", c),
+                            )),
+                    )
+                    .child(div().flex_1().min_w(0.))
                     .child(
                         text(tr(
                             "⌘ / Ctrl + Shift + J　快速收集",
@@ -153,12 +189,13 @@ pub(super) fn render(
             )
         })
         .when(!value.is_empty(), |d| d.child(actions));
+    let mut col = v_flex().w_full().min_w(0.).gap(16.).child(search_box);
     let saved = format!("layout/{}", v.active_workspace_id);
     let slots = &v.workbench.pair;
     let mut options = h_flex().gap(6.).items_center().flex_wrap();
     if slots.iter().any(|x| *x != 0) {
         let key = saved.clone();
-        options = options.child(button(
+        options = options.child(link(
             "layout-save",
             tr("保存分屏布局", "Save split layout"),
             false,
@@ -176,7 +213,7 @@ pub(super) fn render(
                 v.project_changed(c);
             },
         ));
-        options = options.child(button(
+        options = options.child(link(
             "layout-close",
             tr("收起", "Hide"),
             false,
@@ -191,7 +228,7 @@ pub(super) fn render(
         .get(&saved)
         .and_then(|s| serde_json::from_value::<[u64; 2]>(s.clone()).ok())
     {
-        options = options.child(button(
+        options = options.child(link(
             "layout-restore",
             tr("恢复布局", "Restore layout"),
             false,
@@ -200,7 +237,9 @@ pub(super) fn render(
             move |v, _| v.workbench.pair = pair,
         ));
     }
-    col = col.child(options);
+    if *slots != [0, 0] || v.snapshot.projects.contains_key(&saved) {
+        col = col.child(options);
+    }
     if *slots != [0, 0] {
         let each = if w > 580. { w / 2. - 36. } else { w - 36. };
         col = col.child(
@@ -254,6 +293,33 @@ pub(super) fn render(
             )
         }));
     }
+    let mut results = v_flex()
+        .w_full()
+        .min_w(0.)
+        .bg(t.surface_card)
+        .border_1()
+        .border_color(k.border)
+        .rounded(12.)
+        .overflow_hidden()
+        .child(
+            h_flex()
+                .px(16.)
+                .h(48.)
+                .items_center()
+                .gap(9.)
+                .child(icons::list_view(17., k.text_secondary))
+                .child(
+                    text(if needle.is_empty() {
+                        tr("工作区文件", "Workspace files")
+                    } else {
+                        tr("搜索结果", "Results")
+                    })
+                    .size(15.)
+                    .weight(650)
+                    .color(k.text_primary),
+                ),
+        );
+    let mut displayed = 0;
     for (index, (id, locator, snippet)) in entries.into_iter().enumerate() {
         let Some(d) = v
             .snapshot
@@ -270,18 +336,18 @@ pub(super) fn render(
         let click = e.clone();
         let mut row = h_flex()
             .items_center()
-            .gap(5.)
+            .gap(10.)
             .w_full()
             .flex_wrap()
-            .p(9.)
-            .rounded(9.)
-            .border_1()
-            .border_color(k.border)
-            .child(crate::icons::file_kind(&d.kind, 19.))
+            .px(16.)
+            .py(11.)
+            .hover(|s| s.bg(t.surface_subtle))
+            .child(crate::icons::file_kind(&d.kind, 22.))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w(112.)
+                    .gap(3.)
                     .overflow_hidden()
                     .cursor_pointer()
                     .child(text(path).size(14.).weight(600).color(k.text_primary))
@@ -307,7 +373,7 @@ pub(super) fn render(
             );
         if d.kind == "doc" {
             for (slot, label) in [(0, tr("左栏", "Left")), (1, tr("右栏", "Right"))] {
-                row = row.child(button(
+                row = row.child(link(
                     &format!("layout-{index}-{slot}"),
                     label,
                     slots[slot] == id,
@@ -323,7 +389,7 @@ pub(super) fn render(
                 ));
             }
         }
-        row = row.child(button(
+        row = row.child(link(
             &format!("pin-{index}"),
             if d.pinned {
                 tr("取消置顶", "Unpin")
@@ -340,7 +406,28 @@ pub(super) fn render(
                 }
             },
         ));
-        col = col.child(row);
+        results = results
+            .child(div().w_full().h(1.).bg(t.border_subtle))
+            .child(row);
+        displayed += 1;
     }
-    col
+    if displayed == 0 {
+        results = results.child(
+            v_flex()
+                .items_center()
+                .py(34.)
+                .gap(10.)
+                .child(icons::inbox(32., k.text_muted))
+                .child(
+                    text(if needle.is_empty() {
+                        tr("还没有文档", "No documents yet")
+                    } else {
+                        tr("没有匹配的项目", "No matching items")
+                    })
+                    .size(14.)
+                    .color(k.text_secondary),
+                ),
+        );
+    }
+    col.child(results)
 }

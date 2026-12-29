@@ -1,6 +1,6 @@
 //! One import/export panel shared by the Web and desktop hosts.
 use super::{
-    controls::{button, input},
+    controls::{button, input, link, tab},
     OpenLarkAppView, OpenLarkTheme,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -42,14 +42,14 @@ fn small(value: impl Into<String>, t: OpenLarkTheme) -> Div {
     div()
         .w_full()
         .overflow_hidden()
-        .child(text(value.into()).size(12.).color(t.kit.text_secondary))
+        .child(text(value.into()).size(12.5).color(t.kit.text_secondary))
 }
 
 fn title(value: impl Into<String>, t: OpenLarkTheme) -> Div {
     div().w_full().overflow_hidden().child(
         text(value.into())
-            .size(13.5)
-            .weight(620)
+            .size(15.)
+            .weight(650)
             .color(t.kit.text_primary),
     )
 }
@@ -57,16 +57,23 @@ fn title(value: impl Into<String>, t: OpenLarkTheme) -> Div {
 fn panel(t: OpenLarkTheme) -> Div {
     v_flex()
         .w_full()
-        .p(13.)
-        .gap(8.)
-        .rounded(10.)
-        .bg(t.kit.surface)
+        .min_w(0.)
+        .flex_shrink_0()
+        .p(16.)
+        .gap(12.)
+        .rounded(12.)
+        .bg(t.surface_card)
         .border_1()
         .border_color(t.kit.border)
 }
 
 fn bar() -> Div {
-    h_flex().w_full().flex_wrap().items_center().gap(7.)
+    h_flex()
+        .w_full()
+        .min_w(0.)
+        .flex_wrap()
+        .items_center()
+        .gap(9.)
 }
 
 fn bytes(size: u64) -> String {
@@ -230,36 +237,41 @@ pub fn render(
 ) -> Div {
     let tr = |cn, en| label(v, cn, en);
     let up = &v.workbench.formats;
-    let mut root = v_flex().w_full().gap(12.).child(
-        bar()
-            .child(button(
-                "formats-import",
-                tr("导入资料", "Import"),
-                !up.export,
-                t,
-                e.clone(),
-                |v, _| {
-                    let state = &mut v.workbench.formats;
-                    state.export = false;
-                    state.report = None;
-                    state.offset = 0;
-                    v.workbench.status.clear();
-                },
-            ))
-            .child(button(
-                "formats-export",
-                tr("导出所选内容", "Export selected"),
-                up.export,
-                t,
-                e.clone(),
-                |v, _| {
-                    let state = &mut v.workbench.formats;
-                    state.export = true;
-                    state.offset = 0;
-                    state.undo = false;
-                    v.workbench.status.clear();
-                },
-            )),
+    let tabs = bar()
+        .gap(12.)
+        .child(tab(
+            "formats-import",
+            tr("导入资料", "Import"),
+            !up.export,
+            t,
+            e.clone(),
+            |v, _| {
+                let state = &mut v.workbench.formats;
+                state.export = false;
+                state.report = None;
+                state.offset = 0;
+                v.workbench.status.clear();
+            },
+        ))
+        .child(tab(
+            "formats-export",
+            tr("导出所选内容", "Export selected"),
+            up.export,
+            t,
+            e.clone(),
+            |v, _| {
+                let state = &mut v.workbench.formats;
+                state.export = true;
+                state.offset = 0;
+                state.undo = false;
+                v.workbench.status.clear();
+            },
+        ));
+    let mut root = v_flex().w_full().gap(16.).child(
+        v_flex()
+            .w_full()
+            .child(tabs)
+            .child(div().w_full().h(1.).bg(t.kit.border)),
     );
     if up.export {
         return root.child(output::render(v, t, e, width, window));
@@ -276,14 +288,14 @@ pub fn render(
                 .child(
                     div().w_full().h(5.).rounded(3.).bg(t.sidebar_bg).child(
                         div()
-                            .w((width - 30.).max(0.) * progress)
+                            .w((width - 34.).max(0.) * progress)
                             .h(5.)
                             .rounded(3.)
                             .bg(t.kit.accent),
                     ),
                 )
                 .child(small(path, t))
-                .child(bar().child(button(
+                .child(bar().child(link(
                     "formats-stop",
                     tr("取消预检", "Cancel"),
                     false,
@@ -296,7 +308,7 @@ pub fn render(
                 ))),
         );
     }
-    let mut controls = bar();
+    let mut controls = bar().justify_center();
     if v.workbench.busy {
         controls = controls.child(small(tr("正在处理文件…", "Working on files…"), t));
     } else {
@@ -316,7 +328,7 @@ pub fn render(
             ));
         }
         if up.plan.is_some() {
-            controls = controls.child(button(
+            controls = controls.child(link(
                 "formats-clear",
                 tr("清除预览", "Clear preview"),
                 false,
@@ -329,27 +341,76 @@ pub fn render(
             ));
         }
     }
+    let compact = width < 610.;
+    let hero_height = if up.plan.is_some() { 16. } else { 28. };
+    let mut dropzone = panel(t)
+        .py(hero_height)
+        .items_center()
+        .border_color(t.callout_border)
+        .child(
+            h_flex()
+                .w(52.)
+                .h(52.)
+                .items_center()
+                .justify_center()
+                .rounded(16.)
+                .bg(t.active_bg)
+                .child(crate::icons::upload_tray(26., t.kit.accent)),
+        );
+    let headline = tr(
+        "拖入目录，整理为可编辑的文档、表格与演示稿",
+        "Drop a folder to create editable documents, sheets and presentations",
+    );
+    for line in
+        crate::text_wrap::wrap_text_lines(headline, ((width - 52.) / 10.5).max(13.) as usize)
+    {
+        dropzone = dropzone.child(
+            text(line)
+                .size(if compact { 15. } else { 18. })
+                .weight(650)
+                .color(t.kit.text_primary),
+        );
+    }
+    for line in crate::text_wrap::wrap_text_lines(
+        tr(
+            "先在本机预览。确认后才加入当前空间，隐藏目录不导入。",
+            "Review locally before adding files. Hidden directories are excluded.",
+        ),
+        ((width - 50.) / 8.).max(12.) as usize,
+    ) {
+        dropzone = dropzone.child(text(line).size(13.).color(t.kit.text_secondary));
+    }
+    let mut supported = bar().justify_center();
+    for (kind, caption) in [
+        ("doc", "Markdown"),
+        ("sheet", "CSV / TSV"),
+        ("doc", "DOCX"),
+        ("sheet", "XLSX"),
+        ("slides", "PPTX"),
+        ("base", "Bases"),
+        ("board", "Canvas"),
+        ("folder", "ZIP"),
+    ] {
+        supported = supported.child(
+            h_flex()
+                .items_center()
+                .gap(5.)
+                .px(6.)
+                .py(4.)
+                .child(crate::icons::file_kind(kind, 15.))
+                .child(
+                    text(caption)
+                        .size(12.)
+                        .weight(500)
+                        .color(t.kit.text_secondary),
+                ),
+        );
+    }
     root = root.child(
-        panel(t)
-            .child(title(
-                tr(
-                    "拖入目录，整理为可编辑的文档、表格与演示稿",
-                    "Drop a folder to create editable documents, sheets and presentations",
-                ),
-                t,
-            ))
-            .child(small(
-                tr(
-                    "先在本机预览。确认后才加入当前空间，隐藏目录不导入。",
-                    "Review locally before adding files. Hidden directories are excluded.",
-                ),
-                t,
-            ))
+        dropzone
             .child(controls)
-            .child(small(
-                "Markdown · CSV / TSV · DOCX · XLSX · PPTX · Bases · Canvas · ZIP",
-                t,
-            )),
+            .child(div().w_full().h(1.).bg(t.border_subtle))
+            .child(supported),
     );
     if let Some(receipt) = formats::last_receipt(&v.snapshot) {
         if up.undo {
@@ -372,7 +433,7 @@ pub fn render(
                                 e.clone(),
                                 undo,
                             ))
-                            .child(button(
+                            .child(link(
                                 "formats-cancel",
                                 tr("取消", "Cancel"),
                                 false,
@@ -383,7 +444,7 @@ pub fn render(
                     ),
             );
         } else {
-            root = root.child(bar().child(button(
+            root = root.child(bar().child(link(
                 "formats-undo",
                 &format!(
                     "{} · {}",
@@ -407,7 +468,7 @@ fn pages(v: &OpenLarkAppView, t: OpenLarkTheme, e: Entity<OpenLarkAppView>, len:
     let start = v.workbench.formats.offset;
     let mut pager = bar();
     if start >= PAGE {
-        pager = pager.child(button(
+        pager = pager.child(link(
             "formats-prev",
             label(v, "上一页", "Previous"),
             false,
@@ -424,7 +485,7 @@ fn pages(v: &OpenLarkAppView, t: OpenLarkTheme, e: Entity<OpenLarkAppView>, len:
         );
     }
     if start + PAGE < len {
-        pager = pager.child(button(
+        pager = pager.child(link(
             "formats-next",
             label(v, "下一页", "Next"),
             false,
