@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::collab_hub::markdown_to_doc_and_ops;
-use crate::routes::{client_ip_public, record_audit_public, require_auth_public};
+use crate::routes::{client_ip_public, record_audit_public, InstanceAdmin};
 use crate::security::sha256_hex;
 use crate::state::AppState;
 
@@ -625,10 +625,7 @@ pub async fn run_collab_gc(state: &AppState, force: bool) -> JobRunReport {
 // Admin HTTP Routes for Jobs, Retention, Automations & Collab GC
 // ===========================================================================
 
-pub async fn get_jobs_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = require_auth_public(&state, &headers, "GET").await {
-        return r;
-    }
+pub async fn get_jobs_status(State(state): State<AppState>, _admin: InstanceAdmin) -> Response {
     let recent_runs: Vec<JobRunReport> = state
         .db
         .with_conn(|conn| {
@@ -685,14 +682,11 @@ pub async fn get_jobs_status(State(state): State<AppState>, headers: HeaderMap) 
 
 pub async fn trigger_job(
     State(state): State<AppState>,
+    ctx: InstanceAdmin,
     headers: HeaderMap,
     AxumPath(job): AxumPath<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let ctx = match require_auth_public(&state, &headers, "POST").await {
-        Ok(c) => c,
-        Err(r) => return r,
-    };
     let force = query
         .get("force")
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
@@ -729,31 +723,22 @@ pub async fn trigger_job(
     Json(report).into_response()
 }
 
-pub async fn get_retention_config(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = require_auth_public(&state, &headers, "GET").await {
-        return r;
-    }
+pub async fn get_retention_config(State(state): State<AppState>, _admin: InstanceAdmin) -> Response {
     Json(load_retention_policy(&state)).into_response()
 }
 
 pub async fn put_retention_config(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    _admin: InstanceAdmin,
     Json(cfg): Json<RetentionPolicyConfig>,
 ) -> Response {
-    if let Err(r) = require_auth_public(&state, &headers, "PUT").await {
-        return r;
-    }
     if let Ok(s) = serde_json::to_string(&cfg) {
         let _ = state.db.set_iam_config("retention", &s);
     }
     Json(cfg).into_response()
 }
 
-pub async fn list_automation_logs(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = require_auth_public(&state, &headers, "GET").await {
-        return r;
-    }
+pub async fn list_automation_logs(State(state): State<AppState>, _admin: InstanceAdmin) -> Response {
     let logs: Vec<Value> = state
         .db
         .with_conn(|conn| {
@@ -784,10 +769,7 @@ pub async fn list_automation_logs(State(state): State<AppState>, headers: Header
     Json(json!({ "logs": logs })).into_response()
 }
 
-pub async fn get_collab_gc_stats(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = require_auth_public(&state, &headers, "GET").await {
-        return r;
-    }
+pub async fn get_collab_gc_stats(State(state): State<AppState>, _admin: InstanceAdmin) -> Response {
     let hub = state.collab_hub.hub_metrics_snapshot().await;
     let rooms = state.collab_hub.all_doc_room_gc_stats().await;
     Json(json!({

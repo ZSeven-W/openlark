@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::extract::State;
-use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Utc};
@@ -22,6 +21,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::db::Db;
+use crate::routes::InstanceAdmin;
 use crate::state::AppState;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -805,11 +805,8 @@ pub fn parse_pg_host_port(url: &str) -> Option<String> {
 
 pub async fn get_cluster_status(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    _admin: InstanceAdmin,
 ) -> Response {
-    if let Err(r) = crate::routes::require_auth_public(&state, &headers, "GET").await {
-        return r;
-    }
     let s3_status = state.blob_store.status_json().await;
     let pg_status = state.cluster_bus.postgres_status_json().await;
     let hub_metrics = state.collab_hub.hub_metrics_snapshot().await;

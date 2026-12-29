@@ -1,3 +1,6 @@
+#[path = "enterprise_parity/admin_access.rs"]
+mod admin_access;
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -56,6 +59,21 @@ async fn register_user(client: &reqwest::Client, base: &str, email: &str, pw: &s
         .unwrap()
 }
 
+async fn owner_session(state: &AppState) -> String {
+    let mut store = state.inner.write().await;
+    let uid = store.snapshot.user.id;
+    assert_eq!(state.db.user_by_id(uid).unwrap().unwrap().role, "owner");
+    store.create_session(uid)
+}
+
+fn grant_admin(state: &AppState, uid: u64) {
+    let changed = state.db.with_conn(|conn| {
+        conn.execute("UPDATE users SET role = 'admin' WHERE id = ?1", [uid as i64])
+            .map_err(|e| e.to_string())
+    }).unwrap();
+    assert_eq!(changed, 1);
+}
+
 fn ws_req(url: &str, bearer: &str) -> tokio_tungstenite::tungstenite::http::Request<()> {
     let mut req = url.into_client_request().unwrap();
     req.headers_mut().insert(
@@ -96,10 +114,11 @@ fn build_png_with_text_chunk(key: &str, value: &str) -> Vec<u8> {
 #[tokio::test]
 async fn enterprise_oidc_and_saml_sp_flows() {
     let state = AppState::new_with_persistence(None, false);
-    let (base, _) = spawn_server(state).await;
+    let (base, _) = spawn_server(state.clone()).await;
     let client = reqwest::Client::builder().cookie_store(true).build().unwrap();
 
     let admin = register_user(&client, &base, "admin@corp.test", "AdminPass123!", "Admin").await;
+    grant_admin(&state, admin.user.id);
     let admin_tok = admin.token.clone().unwrap();
 
     // --- OIDC Config ---
@@ -311,10 +330,11 @@ async fn enterprise_oidc_and_saml_sp_flows() {
 #[tokio::test]
 async fn enterprise_scim_v2_users_and_groups_crud() {
     let state = AppState::new_with_persistence(None, false);
-    let (base, _) = spawn_server(state).await;
+    let (base, _) = spawn_server(state.clone()).await;
     let client = reqwest::Client::new();
 
     let admin = register_user(&client, &base, "scimadmin@corp.test", "AdminPass123!", "Admin").await;
+    grant_admin(&state, admin.user.id);
     let admin_tok = admin.token.unwrap();
 
     // Unauthenticated SCIM call must return 401 with SCIM Error schema
@@ -645,10 +665,11 @@ async fn enterprise_webauthn_passkeys_lifecycle() {
 #[tokio::test]
 async fn enterprise_directory_sync_and_smtp_password_reset() {
     let state = AppState::new_with_persistence(None, false);
-    let (base, _) = spawn_server(state).await;
+    let (base, _) = spawn_server(state.clone()).await;
     let client = reqwest::Client::new();
 
     let admin = register_user(&client, &base, "diradmin@corp.test", "AdminPass123!", "DirAdmin").await;
+    grant_admin(&state, admin.user.id);
     let admin_tok = admin.token.unwrap();
 
     // --- Directory Sync ---
@@ -807,6 +828,21 @@ async fn enterprise_directory_sync_and_smtp_password_reset() {
         .await
         .unwrap();
     assert_eq!(outbox["outbox"][0]["status"], "sent");
+    assert!(outbox["outbox"][0].get("body").is_none());
+    assert!(outbox["outbox"][0].get("error").is_none());
+    assert!(!outbox.to_string().contains(&reset_tok));
+    let stored = state.db.with_conn(|conn| {
+        conn.query_row(
+            "SELECT body = '' AND error IS NULL FROM smtp_outbox WHERE to_email = ?1",
+            ["resetme@corp.test"],
+            |r| r.get::<_, bool>(0),
+        ).map_err(|e| e.to_string())
+    }).unwrap();
+    assert!(stored);
+    let captured = captured_tokens.lock().await;
+    assert!(captured[0]["body"].as_str().unwrap().contains(&reset_tok));
+    assert!(captured[0]["resetUrl"].as_str().unwrap().ends_with(&reset_tok));
+    drop(captured);
 
     // Complete password reset
     let reset_json: Value = client
@@ -987,10 +1023,12 @@ async fn enterprise_s3_sigv4_mock_roundtrip_and_cluster_status() {
 
     // Cluster status HTTP endpoint
     let state = AppState::new_memory();
+    let owner = owner_session(&state).await;
     let (base, _) = spawn_server(state).await;
     let client = reqwest::Client::new();
     let status: Value = client
         .get(format!("{base}/api/admin/cluster/status"))
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -1011,12 +1049,14 @@ async fn enterprise_s3_sigv4_mock_roundtrip_and_cluster_status() {
 #[tokio::test]
 async fn enterprise_background_jobs_snapshots_retention_and_automations() {
     let state = AppState::new_memory();
+    let owner = owner_session(&state).await;
     let (base, _) = spawn_server(state.clone()).await;
     let client = reqwest::Client::new();
 
     // 1. Auto Snapshots: first run snapshots docs/sheets/bases; second run skips unchanged hashes!
     let snap1: Value = client
         .post(format!("{base}/api/admin/jobs/run/auto_snapshots"))
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -1029,6 +1069,7 @@ async fn enterprise_background_jobs_snapshots_retention_and_automations() {
 
     let snap2: Value = client
         .post(format!("{base}/api/admin/jobs/run/auto_snapshots"))
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -1047,6 +1088,7 @@ async fn enterprise_background_jobs_snapshots_retention_and_automations() {
         .unwrap();
     let snap3: Value = client
         .post(format!("{base}/api/admin/jobs/run/auto_snapshots"))
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -1058,6 +1100,7 @@ async fn enterprise_background_jobs_snapshots_retention_and_automations() {
     // 2. Data Retention Sweeper
     let _ = client
         .put(format!("{base}/api/admin/retention/config"))
+        .bearer_auth(&owner)
         .json(&json!({ "trashRetentionDays": 7, "auditLogRetentionDays": 30 }))
         .send()
         .await
@@ -1099,6 +1142,7 @@ async fn enterprise_background_jobs_snapshots_retention_and_automations() {
 
     let sweep: Value = client
         .post(format!("{base}/api/admin/jobs/run/retention_sweeper"))
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -1135,6 +1179,7 @@ async fn enterprise_background_jobs_snapshots_retention_and_automations() {
 
     let auto_run: Value = client
         .post(format!("{base}/api/admin/jobs/run/base_automations"))
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -1146,6 +1191,7 @@ async fn enterprise_background_jobs_snapshots_retention_and_automations() {
 
     let auto_logs: Value = client
         .get(format!("{base}/api/admin/automations/logs"))
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -1157,6 +1203,7 @@ async fn enterprise_background_jobs_snapshots_retention_and_automations() {
     // Jobs status endpoint aggregates all runs
     let jobs_status: Value = client
         .get(format!("{base}/api/admin/jobs/status"))
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -1407,9 +1454,10 @@ async fn enterprise_collab_hub_compaction_is_lossless() {
     })
     .unwrap();
     sink_b.send(Message::Binary(ack_frame.into())).await.unwrap();
+    let owner = owner_session(&state).await;
     let gc_job: Value = client
         .post(format!("{http_base}/api/admin/jobs/run/collab_gc?force=true"))
-        .bearer_auth(&tok_a)
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -1437,7 +1485,7 @@ async fn enterprise_collab_hub_compaction_is_lossless() {
     // The GC admin endpoint reports it.
     let gc_stats: Value = client
         .get(format!("{http_base}/api/admin/collab/gc-stats"))
-        .bearer_auth(&tok_a)
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()

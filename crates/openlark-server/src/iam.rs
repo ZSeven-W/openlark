@@ -4,7 +4,7 @@
 //! - SCIM 2.0 (`/scim/v2/*` with Bearer auth, ServiceProviderConfig, Schemas, Users & Groups CRUD + PATCH + filter)
 //! - WebAuthn / Passkeys (register/login begin+finish, SQLite credential storage, monotonic sign_count)
 //! - Directory Sync (LDAP v3 / WeCom / DingTalk config, dry-run/mockable + real adapter hooks, SQLite run history)
-//! - SMTP Password Reset (config, hashed single-use expiring tokens, SMTP/webhook/log outbox, session revocation)
+//! - SMTP Password Reset (config, hashed single-use expiring tokens, SMTP/webhook delivery, metadata-only outbox, session revocation)
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -31,7 +31,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use uuid::Uuid;
 
-use crate::routes::{client_ip_public, record_audit_public, require_auth_public, user_agent_public};
+use crate::routes::{client_ip_public, record_audit_public, require_auth_public, user_agent_public, InstanceAdmin};
 use crate::security::{
     constant_time_eq, hash_password, new_session_token, random_bytes, seal_secret, sha256_hex,
     unseal_secret, DEFAULT_PBKDF2_ITERATIONS,
@@ -290,10 +290,7 @@ fn load_oidc_config(state: &AppState) -> OidcConfig {
     cfg
 }
 
-pub async fn get_oidc_config(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = require_auth_public(&state, &headers, "GET").await {
-        return r;
-    }
+pub async fn get_oidc_config(State(state): State<AppState>, _admin: InstanceAdmin) -> Response {
     let cfg = load_oidc_config(&state);
     Json(json!({
         "enabled": cfg.enabled,
@@ -316,13 +313,10 @@ pub async fn get_oidc_config(State(state): State<AppState>, headers: HeaderMap) 
 
 pub async fn put_oidc_config(
     State(state): State<AppState>,
+    ctx: InstanceAdmin,
     headers: HeaderMap,
     Json(mut req): Json<OidcConfig>,
 ) -> Response {
-    let ctx = match require_auth_public(&state, &headers, "PUT").await {
-        Ok(c) => c,
-        Err(r) => return r,
-    };
     let existing = load_oidc_config(&state);
     if req.client_secret.trim().is_empty() {
         req.client_secret_enc = existing.client_secret_enc;
@@ -352,7 +346,7 @@ pub async fn put_oidc_config(
         &client_ip_public(&headers),
     )
     .await;
-    get_oidc_config(State(state), headers).await
+    get_oidc_config(State(state), ctx).await
 }
 
 pub async fn oidc_authorize(
@@ -793,23 +787,17 @@ fn xml_escape(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-pub async fn get_saml_config(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = require_auth_public(&state, &headers, "GET").await {
-        return r;
-    }
+pub async fn get_saml_config(State(state): State<AppState>, _admin: InstanceAdmin) -> Response {
     let cfg = load_saml_config(&state);
     Json(cfg).into_response()
 }
 
 pub async fn put_saml_config(
     State(state): State<AppState>,
+    ctx: InstanceAdmin,
     headers: HeaderMap,
     Json(cfg): Json<SamlConfig>,
 ) -> Response {
-    let ctx = match require_auth_public(&state, &headers, "PUT").await {
-        Ok(c) => c,
-        Err(r) => return r,
-    };
     let json_str = match serde_json::to_string(&cfg) {
         Ok(s) => s,
         Err(e) => return err_json(StatusCode::BAD_REQUEST, e.to_string()),
@@ -1115,10 +1103,7 @@ fn load_scim_config(state: &AppState) -> ScimConfig {
         })
 }
 
-pub async fn get_scim_config(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = require_auth_public(&state, &headers, "GET").await {
-        return r;
-    }
+pub async fn get_scim_config(State(state): State<AppState>, _admin: InstanceAdmin) -> Response {
     let cfg = load_scim_config(&state);
     let env_configured = std::env::var("OPENLARK_SCIM_TOKEN")
         .ok()
@@ -1135,13 +1120,10 @@ pub async fn get_scim_config(State(state): State<AppState>, headers: HeaderMap) 
 
 pub async fn put_scim_config(
     State(state): State<AppState>,
+    ctx: InstanceAdmin,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let ctx = match require_auth_public(&state, &headers, "PUT").await {
-        Ok(c) => c,
-        Err(r) => return r,
-    };
     let mut cfg = load_scim_config(&state);
     if let Some(en) = body.get("enabled").and_then(Value::as_bool) {
         cfg.enabled = en;
@@ -2842,10 +2824,7 @@ fn load_directory_config(state: &AppState) -> DirectorySyncConfig {
     cfg
 }
 
-pub async fn get_directory_config(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = require_auth_public(&state, &headers, "GET").await {
-        return r;
-    }
+pub async fn get_directory_config(State(state): State<AppState>, _admin: InstanceAdmin) -> Response {
     let cfg = load_directory_config(&state);
     Json(json!({
         "enabled": cfg.enabled,
@@ -2869,13 +2848,10 @@ pub async fn get_directory_config(State(state): State<AppState>, headers: Header
 
 pub async fn put_directory_config(
     State(state): State<AppState>,
+    ctx: InstanceAdmin,
     headers: HeaderMap,
     Json(mut req): Json<DirectorySyncConfig>,
 ) -> Response {
-    let ctx = match require_auth_public(&state, &headers, "PUT").await {
-        Ok(c) => c,
-        Err(r) => return r,
-    };
     let existing = load_directory_config(&state);
     if req.bind_password.trim().is_empty() {
         req.bind_password_enc = existing.bind_password_enc;
@@ -2907,7 +2883,7 @@ pub async fn put_directory_config(
         &client_ip_public(&headers),
     )
     .await;
-    get_directory_config(State(state), headers).await
+    get_directory_config(State(state), ctx).await
 }
 
 /// Real connector adapter hooks for LDAP v3 / WeCom / DingTalk.
@@ -3103,13 +3079,10 @@ pub struct DirectorySyncRequest {
 
 pub async fn trigger_directory_sync(
     State(state): State<AppState>,
+    ctx: InstanceAdmin,
     headers: HeaderMap,
     body: Option<Json<DirectorySyncRequest>>,
 ) -> Response {
-    let ctx = match require_auth_public(&state, &headers, "POST").await {
-        Ok(c) => c,
-        Err(r) => return r,
-    };
     let req = body.map(|Json(v)| v).unwrap_or_default();
     let cfg = load_directory_config(&state);
     let provider = req
@@ -3357,10 +3330,7 @@ pub async fn trigger_directory_sync(
     .into_response()
 }
 
-pub async fn list_directory_runs(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = require_auth_public(&state, &headers, "GET").await {
-        return r;
-    }
+pub async fn list_directory_runs(State(state): State<AppState>, _admin: InstanceAdmin) -> Response {
     let runs: Vec<DirectorySyncRun> = match state.db.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
@@ -3481,10 +3451,7 @@ fn load_smtp_config(state: &AppState) -> SmtpConfig {
     cfg
 }
 
-pub async fn get_smtp_config(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = require_auth_public(&state, &headers, "GET").await {
-        return r;
-    }
+pub async fn get_smtp_config(State(state): State<AppState>, _admin: InstanceAdmin) -> Response {
     let cfg = load_smtp_config(&state);
     Json(json!({
         "enabled": cfg.enabled,
@@ -3504,13 +3471,10 @@ pub async fn get_smtp_config(State(state): State<AppState>, headers: HeaderMap) 
 
 pub async fn put_smtp_config(
     State(state): State<AppState>,
+    ctx: InstanceAdmin,
     headers: HeaderMap,
     Json(mut req): Json<SmtpConfig>,
 ) -> Response {
-    let ctx = match require_auth_public(&state, &headers, "PUT").await {
-        Ok(c) => c,
-        Err(r) => return r,
-    };
     let existing = load_smtp_config(&state);
     if req.password.trim().is_empty() {
         req.password_enc = existing.password_enc;
@@ -3536,18 +3500,15 @@ pub async fn put_smtp_config(
         &client_ip_public(&headers),
     )
     .await;
-    get_smtp_config(State(state), headers).await
+    get_smtp_config(State(state), ctx).await
 }
 
-pub async fn list_smtp_outbox(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = require_auth_public(&state, &headers, "GET").await {
-        return r;
-    }
+pub async fn list_smtp_outbox(State(state): State<AppState>, _admin: InstanceAdmin) -> Response {
     let items: Vec<Value> = state
         .db
         .with_conn(|conn| {
             let mut stmt = conn
-                .prepare("SELECT id, to_email, subject, body, transport, status, error, created_at FROM smtp_outbox ORDER BY id DESC LIMIT 50")
+                .prepare("SELECT id, to_email, subject, transport, status, created_at FROM smtp_outbox ORDER BY id DESC LIMIT 50")
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |r| {
@@ -3555,11 +3516,9 @@ pub async fn list_smtp_outbox(State(state): State<AppState>, headers: HeaderMap)
                         "id": r.get::<_, i64>(0)?,
                         "toEmail": r.get::<_, String>(1)?,
                         "subject": r.get::<_, String>(2)?,
-                        "body": r.get::<_, String>(3)?,
-                        "transport": r.get::<_, String>(4)?,
-                        "status": r.get::<_, String>(5)?,
-                        "error": r.get::<_, Option<String>>(6)?,
-                        "createdAt": r.get::<_, String>(7)?,
+                        "transport": r.get::<_, String>(3)?,
+                        "status": r.get::<_, String>(4)?,
+                        "createdAt": r.get::<_, String>(5)?,
                     }))
                 })
                 .map_err(|e| e.to_string())?;
@@ -3620,6 +3579,73 @@ async fn send_smtp_tcp(
     Ok(())
 }
 
+const RESET_SUBJECT: &str = "Reset your OpenLark password";
+
+/// Only the configured delivery service receives the reset credential.
+/// With no transport there is no usable reset link and no token to issue.
+async fn deliver_password_reset(
+    state: &AppState,
+    cfg: &SmtpConfig,
+    user: &User,
+) -> (&'static str, &'static str) {
+    let webhook = !cfg.webhook_url.trim().is_empty();
+    if !cfg.enabled || (!webhook && cfg.host.trim().is_empty()) {
+        return ("log_outbox", "disabled");
+    }
+    let transport = if webhook { "webhook" } else { "smtp" };
+    let raw_token = format!("ol_rst_{}", hex::encode(random_bytes::<24>()));
+    let token_hash = sha256_hex(raw_token.as_bytes());
+    let ttl_minutes = cfg.reset_ttl_minutes.clamp(5, 1440);
+    let now = Utc::now();
+    let expires_at = now.timestamp() + ttl_minutes * 60;
+    let stored = state.db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO password_reset_tokens (token_hash, user_id, email, expires_at, used, created_at)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+            params![token_hash, user.id as i64, user.email, expires_at, now.to_rfc3339()],
+        )
+        .map_err(|e| e.to_string())
+    });
+    if !matches!(stored, Ok(1)) {
+        return (transport, "failed");
+    }
+
+    let reset_url = format!(
+        "{}/reset-password?token={}",
+        cfg.app_base_url.trim_end_matches('/'),
+        urlencoding::encode(&raw_token)
+    );
+    let mail_body = format!(
+        "Hello {},\n\nUse this single-use password reset token (expires in {} minutes):\nToken: {}\nLink: {}\n",
+        user.name, ttl_minutes, raw_token, reset_url
+    );
+    let sent = if webhook {
+        state
+            .http_client
+            .post(&cfg.webhook_url)
+            .json(&json!({
+                "to": user.email,
+                "subject": RESET_SUBJECT,
+                "body": mail_body,
+                "token": raw_token,
+                "resetUrl": reset_url,
+            }))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success())
+    } else {
+        send_smtp_tcp(cfg, &user.email, RESET_SUBJECT, &mail_body).await.is_ok()
+    };
+    if !sent {
+        let _ = state.db.with_conn(|conn| {
+            conn.execute("DELETE FROM password_reset_tokens WHERE token_hash = ?1", [&token_hash])
+                .map_err(|e| e.to_string())
+        });
+        return (transport, "failed");
+    }
+    (transport, "sent")
+}
+
 pub async fn password_forgot(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -3650,80 +3676,15 @@ pub async fn password_forgot(
 
     let cfg = load_smtp_config(&state);
     if let Ok(Some(rec)) = state.db.user_by_email(&email) {
-        let raw_token = format!("ol_rst_{}", hex::encode(random_bytes::<24>()));
-        let token_hash = sha256_hex(raw_token.as_bytes());
-        let ttl_secs = cfg.reset_ttl_minutes.clamp(5, 1440) * 60;
-        let now = Utc::now();
-        let expires_at = now.timestamp() + ttl_secs;
-        let created_at = now.to_rfc3339();
+        let (transport, status) = deliver_password_reset(&state, &cfg, &rec.user).await;
 
+        // Only delivery metadata belongs here. Even SMTP error strings can echo
+        // message content, and a webhook error can contain its secret URL.
         let _ = state.db.with_conn(|conn| {
             conn.execute(
-                "INSERT INTO password_reset_tokens (token_hash, user_id, email, expires_at, used, created_at)
-                 VALUES (?1, ?2, ?3, ?4, 0, ?5)",
-                params![token_hash, rec.user.id as i64, email, expires_at, created_at],
-            )
-            .map_err(|e| e.to_string())?;
-            Ok(())
-        });
-
-        let reset_url = format!(
-            "{}/reset-password?token={}",
-            cfg.app_base_url.trim_end_matches('/'),
-            urlencoding::encode(&raw_token)
-        );
-        let subject = "Reset your OpenLark password";
-        let mail_body = format!(
-            "Hello {},\n\nUse this single-use password reset token (expires in {} minutes):\nToken: {}\nLink: {}\n",
-            rec.user.name, cfg.reset_ttl_minutes, raw_token, reset_url
-        );
-
-        let (transport, status, err_opt) = if cfg.enabled && !cfg.webhook_url.trim().is_empty() {
-            match state
-                .http_client
-                .post(&cfg.webhook_url)
-                .json(&json!({
-                    "to": email,
-                    "subject": subject,
-                    "body": mail_body,
-                    "token": raw_token,
-                    "resetUrl": reset_url,
-                }))
-                .send()
-                .await
-            {
-                Ok(r) if r.status().is_success() => ("webhook", "sent", None),
-                Ok(r) => (
-                    "webhook",
-                    "failed",
-                    Some(format!("webhook HTTP {}", r.status())),
-                ),
-                Err(e) => ("webhook", "failed", Some(e.to_string())),
-            }
-        } else if cfg.enabled && !cfg.host.trim().is_empty() {
-            match send_smtp_tcp(&cfg, &email, subject, &mail_body).await {
-                Ok(()) => ("smtp", "sent", None),
-                Err(e) => ("smtp", "queued_fallback", Some(e)),
-            }
-        } else {
-            ("log_outbox", "logged", None)
-        };
-
-        let outbox_id = state.db.alloc_id().unwrap_or(1);
-        let _ = state.db.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO smtp_outbox (id, to_email, subject, body, transport, status, error, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    outbox_id as i64,
-                    email,
-                    subject,
-                    mail_body,
-                    transport,
-                    status,
-                    err_opt,
-                    created_at
-                ],
+                "INSERT INTO smtp_outbox (to_email, subject, body, transport, status, created_at)
+                 VALUES (?1, ?2, '', ?3, ?4, ?5)",
+                params![email, RESET_SUBJECT, transport, status, Utc::now().to_rfc3339()],
             )
             .map_err(|e| e.to_string())?;
             Ok(())

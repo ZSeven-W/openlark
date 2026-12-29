@@ -242,7 +242,7 @@ impl Db {
     }
 
     fn init_pragmas_and_schema(&self) -> Result<(), String> {
-        let guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
+        let mut guard = self.conn.lock().map_err(|_| "db mutex poisoned".to_string())?;
         guard
             .execute_batch(
                 r#"
@@ -833,6 +833,26 @@ impl Db {
                 "#,
             )
             .map_err(|e| format!("init schema failed: {e}"))?;
+        let tx = guard.transaction().map_err(|e| e.to_string())?;
+        Self::remove_legacy_reset_mail(&tx)?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    // Upgrade old databases and backups before making them available. Only
+    // invalidate outstanding links when a legacy mail record was actually
+    // scrubbed, so a normal restart preserves newly issued links.
+    fn remove_legacy_reset_mail(conn: &Connection) -> Result<(), String> {
+        let scrubbed = conn.execute(
+            "UPDATE smtp_outbox SET body = '', error = NULL
+             WHERE (body <> '' OR error IS NOT NULL) AND
+                   (subject = 'Reset your OpenLark password' OR instr(body, 'ol_rst_') > 0
+                    OR instr(error, 'ol_rst_') > 0)",
+            [],
+        ).map_err(|e| format!("redact legacy reset mail: {e}"))?;
+        if scrubbed > 0 {
+            conn.execute("UPDATE password_reset_tokens SET used = 1 WHERE used = 0", [])
+                .map_err(|e| format!("retire legacy reset links: {e}"))?;
+        }
         Ok(())
     }
 
@@ -1071,7 +1091,8 @@ impl Db {
         )
         .map_err(|e| e.to_string())?;
 
-        // Seed additional org members as user rows if missing
+        // Workspace roles stay in members_json. A directory entry must never
+        // grant an instance-wide role, even when imported from a snapshot.
         for m in &snap.org_members {
             let initials: String = m.name.chars().take(1).collect();
             let exists: Option<i64> = tx
@@ -1085,7 +1106,7 @@ impl Db {
             if exists.is_none() {
                 tx.execute(
                     "INSERT OR IGNORE INTO users (id, email, name, title, department, initials, password_hash, role, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'member', ?8)",
                     params![
                         m.id as i64,
                         m.email,
@@ -1094,7 +1115,6 @@ impl Db {
                         m.department,
                         initials,
                         pw,
-                        m.role,
                         snap.user.created_at
                     ],
                 )
@@ -3916,6 +3936,7 @@ impl Db {
                 }
             }
 
+            Self::remove_legacy_reset_mail(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         }
 

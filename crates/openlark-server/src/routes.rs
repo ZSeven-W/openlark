@@ -402,6 +402,31 @@ pub fn build_router(state: AppState) -> Router {
 pub(crate) struct AuthContext {
     pub(crate) user: User,
     pub(crate) session_hash: Option<String>,
+    can_admin: bool,
+}
+
+/// Extract before JSON, query or body parameters on instance-wide operations.
+/// Workspace ownership, legacy sessions and anonymous demo users are not authority
+/// to administer the server. Check the live user record on every request.
+pub struct InstanceAdmin {
+    pub(crate) user: User,
+}
+
+impl axum::extract::FromRequestParts<AppState> for InstanceAdmin {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &AppState,
+    ) -> Result<Self, Response> {
+        let Some(ctx) = verified_credential(state, &parts.headers, parts.method.as_str())? else {
+            return Err(err_resp(StatusCode::UNAUTHORIZED, "unauthorized"));
+        };
+        if !ctx.can_admin {
+            return Err(err_resp(StatusCode::FORBIDDEN, "admin role required"));
+        }
+        Ok(Self { user: ctx.user })
+    }
 }
 
 #[allow(clippy::result_large_err)]
@@ -499,45 +524,50 @@ fn pat_allows_method(scopes: &[String], method: &str) -> bool {
 }
 
 #[allow(clippy::result_large_err)]
+fn verified_credential(
+    state: &AppState,
+    headers: &HeaderMap,
+    method: &str,
+) -> Result<Option<AuthContext>, Response> {
+    let Some((token, bearer)) = extract_token(headers) else {
+        return Ok(None);
+    };
+    let hash = sha256_hex(token.as_bytes());
+    let (uid, session_hash, admin_scope) = if bearer && token.starts_with("ol_pat_") {
+        let Some((uid, scopes)) = state.db.verify_pat(&hash).ok().flatten() else {
+            return Err(err_resp(StatusCode::UNAUTHORIZED, "invalid_pat"));
+        };
+        if !pat_allows_method(&scopes, method) {
+            return Err(err_resp(StatusCode::FORBIDDEN, "insufficient_scope"));
+        }
+        (uid, None, scopes.iter().any(|scope| scope == "admin"))
+    } else {
+        let Some(uid) = state.db.session_user_id(&hash).ok().flatten() else {
+            return Ok(None);
+        };
+        (uid, Some(hash), true)
+    };
+
+    let Some(rec) = state.db.user_by_id(uid).ok().flatten() else {
+        return Err(err_resp(StatusCode::UNAUTHORIZED, "unauthorized"));
+    };
+    Ok(Some(AuthContext {
+        can_admin: admin_scope && matches!(rec.role.as_str(), "owner" | "admin"),
+        user: rec.user,
+        session_hash,
+    }))
+}
+
+#[allow(clippy::result_large_err)]
 async fn require_auth(
     state: &AppState,
     headers: &HeaderMap,
     method: &str,
 ) -> Result<AuthContext, Response> {
-    if let Some((tok, is_bearer)) = extract_token(headers) {
-        let hash = sha256_hex(tok.as_bytes());
-        if is_bearer && tok.starts_with("ol_pat_") {
-            if let Ok(Some((uid, scopes))) = state.db.verify_pat(&hash) {
-                if !pat_allows_method(&scopes, method) {
-                    return Err((
-                        StatusCode::FORBIDDEN,
-                        Json(json!({ "error": "insufficient_scope" })),
-                    )
-                        .into_response());
-                }
-                if let Ok(Some(rec)) = state.db.user_by_id(uid) {
-                    return Ok(AuthContext {
-                        user: rec.user,
-                        session_hash: None,
-                    });
-                }
-            }
-            return Err((
-                StatusCode::UNAUTHORIZED,
-                Json(json!({ "error": "invalid_pat" })),
-            )
-                .into_response());
-        }
-
-        if let Ok(Some(uid)) = state.db.session_user_id(&hash) {
-            if let Ok(Some(rec)) = state.db.user_by_id(uid) {
-                return Ok(AuthContext {
-                    user: rec.user,
-                    session_hash: Some(hash),
-                });
-            }
-        }
-
+    if let Some(ctx) = verified_credential(state, headers, method)? {
+        return Ok(ctx);
+    }
+    if let Some((tok, _)) = extract_token(headers) {
         // Legacy in-memory session map fallback
         let legacy_uid = {
             let g = state.inner.read().await;
@@ -547,7 +577,8 @@ async fn require_auth(
             if let Ok(Some(rec)) = state.db.user_by_id(uid) {
                 return Ok(AuthContext {
                     user: rec.user,
-                    session_hash: Some(hash),
+                    session_hash: Some(sha256_hex(tok.as_bytes())),
+                    can_admin: false,
                 });
             }
         }
@@ -558,6 +589,7 @@ async fn require_auth(
         return Ok(AuthContext {
             user: g.snapshot.user.clone(),
             session_hash: None,
+            can_admin: false,
         });
     }
     Err((
@@ -1085,6 +1117,10 @@ async fn create_pat(
     } else {
         req.scopes
     };
+    // A limited PAT or a demo session must not mint a higher-privilege PAT.
+    if scopes.iter().any(|scope| scope == "admin") && !ctx.can_admin {
+        return err_resp(StatusCode::FORBIDDEN, "admin role required");
+    }
     let expires_at = req.expires_in_days.map(|days| {
         (chrono::Utc::now() + chrono::Duration::days(days as i64)).to_rfc3339()
     });
@@ -6430,13 +6466,10 @@ async fn mcp_endpoint(
 
 async fn http_export_backup(
     State(state): State<AppState>,
+    ctx: InstanceAdmin,
     headers: HeaderMap,
     body: Option<Json<Value>>,
 ) -> Response {
-    let ctx = match require_auth(&state, &headers, "POST").await {
-        Ok(c) => c,
-        Err(r) => return r,
-    };
     if let Some(Json(v)) = body {
         if let Some(out_path) = v.get("outPath").and_then(Value::as_str) {
             match export_backup(&state, Path::new(out_path)) {
@@ -6481,12 +6514,9 @@ async fn http_export_backup(
 
 async fn http_restore_backup(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    _admin: InstanceAdmin,
     body: Bytes,
 ) -> Response {
-    if let Err(r) = require_auth(&state, &headers, "POST").await {
-        return r;
-    }
     if let Ok(v) = serde_json::from_slice::<Value>(&body) {
         if let Some(path_str) = v.get("archivePath").and_then(Value::as_str) {
             return match restore_backup(&state, Path::new(path_str)) {
