@@ -121,6 +121,42 @@ fn review(p: &Panel<'_>, state: &q::History) -> Div {
                 .child(actions),
         )
     }
+    if !live.is_empty() && live.len() == v.workbench.evidence.len() {
+        let mut controls = p.row();
+        for (supported, label) in [
+            (true, p.tr("原文支持结论", "Supported by evidence")),
+            (false, p.tr("依据不足", "Insufficient evidence")),
+        ] {
+            controls = controls.child(p.button(
+                &format!("support-{supported}"),
+                label,
+                false,
+                move |v, c| {
+                    let wb = &v.workbench;
+                    let result = q::check_support(
+                        &mut v.snapshot,
+                        v.active_workspace_id,
+                        &wb.notebook,
+                        wb.value("hub-query"),
+                        &wb.evidence,
+                        supported,
+                    )
+                    .map(|_| {
+                        v.admin_extras
+                            .locale
+                            .text("已记录结论复核结果", "Conclusion reviewed")
+                            .to_string()
+                    });
+                    complete(v, c, result)
+                },
+            ));
+        }
+        body = body.child(
+            p.card()
+                .child(p.title(p.tr("复核本次回答", "Review this answer")))
+                .child(controls),
+        );
+    }
     if live.is_empty() {
         body = body.child(
             p.card()
@@ -338,6 +374,19 @@ fn history(p: &Panel<'_>, state: &q::History) -> Div {
     let ledger = evolution::read(&p.v.snapshot, ws);
     let book = &p.v.workbench.notebook;
     let current = notebooks::current_refs(&p.v.snapshot, ws, book);
+    let reviewed = state
+        .events
+        .iter()
+        .filter(|e| &e.notebook == book)
+        .filter_map(|e| e.supported)
+        .collect::<Vec<_>>();
+    if !reviewed.is_empty() {
+        stack = stack.child(p.title(&format!(
+            "{} · {}",
+            p.tr("人工核对后有依据的回答", "Human-reviewed support rate"),
+            ratio(reviewed.iter().filter(|v| **v).count(), reviewed.len())
+        )));
+    }
     let mut seen = std::collections::BTreeSet::new();
     let stale = state
         .events

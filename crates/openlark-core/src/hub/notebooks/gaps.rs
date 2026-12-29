@@ -94,8 +94,9 @@ pub fn assign(
             .take(140)
             .collect::<String>()
     );
+    let task_title = format!("@{name} {title}");
     let mut body = format!(
-        "- [ ] {title}\n\n负责人 · @{name}\n\n来源范围 · {name_of_book}\n\n原问题 · {}\n\n待补充 · {question}\n",
+        "- [ ] {task_title}\n\n来源范围 · {name_of_book}\n\n原问题 · {}\n\n待补充 · {question}\n",
         answer.question
     );
     for h in &answer.hits {
@@ -117,7 +118,7 @@ pub fn assign(
         .filter_map(Gap::board)
         .find(|id| scope.contains(&trial, *id) && trial.bases.iter().any(|b| b.doc_id == *id));
     let input = Assignment {
-        title,
+        title: task_title,
         owner: name.into(),
         due: due.trim().to_string(),
         board,

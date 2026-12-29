@@ -43,6 +43,12 @@ OpenLark 是一套可自托管的开源协同办公套件：自研二进制 CRDT
 | 断网继续编辑 | 桌面端已打开的云工作区在断网时仍能编辑。写入失败时尝试将草稿加密保存在本机，重连后重试。同一份文档被两端改动时保留冲突副本。首次登录需要联网。 |
 | 自选 AI | 知识库默认在客户端检索。手动启用模型后，问题和相关资料片段会发送到你指定的服务。支持 Chat Completions、Responses 和 Anthropic Messages。 |
 
+### 0.6.0 预览 · 知识中枢
+
+在 Web 或桌面版打开「知识中枢」。把评审纪要与发布规范放进项目笔记本，查找冲突的验收门槛，核对原文，再由代码图谱找到相关测试。研究工作室可将这些证据整理成简报、讲稿和练习。参见 [60 项验收清单与当前限制](docs/knowledge-hub-acceptance.md)。
+
+命令行可用 `openlark hub --help` 查看[本机资料问答](docs/cli-notebooks.md)、[代码图谱](docs/cli-code-graph.md)和[研究工具](docs/cli-study.md)。`openlark mcp --hub-root ./review` 只读你明确选定的资料目录。请先确认目录内容允许交给该客户端。连接团队知识时，用 [`openlark mcp --agent` 或 HTTP](docs/agent-recall.md)，为每个 Agent 单独授权。候选经验需人工复核。[补丁验证与回滚](docs/hub-experiment.md)在隔离环境演练。
+
 ### 0.5.4 工作台
 
 从 Web 或桌面首页打开[工作台](docs/workbench.md)。可以带入 Markdown 文件夹和 Office 资料，把笔记属性变成视图，从原始单元格关联到报告、白板与演示稿，在交付前逐项审阅。

@@ -5,6 +5,7 @@ use crate::{project, WorkspaceSnapshot};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod conflicts;
 mod gaps;
 mod ingest;
 pub use gaps::{assign, assign_gap, Gap};

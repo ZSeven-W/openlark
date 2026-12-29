@@ -279,8 +279,8 @@ impl Ui<'_> {
                 self.tr("个函数未发现测试引用", "functions without a test reference")
             )))
             .child(self.caption(self.tr(
-                "仅统计静态引用，未运行测试。缺少引用的路径需要人工核对。",
-                "Static references only. Review gaps against actual runtime coverage.",
+                "静态引用不代表已执行。可导入本机 LCOV 核对记录。",
+                "Static links do not prove execution. Import local LCOV to inspect observed counts.",
             )));
         for item in rows.iter().skip(page * 10).take(10) {
             let n = &self.graph.nodes[item.id];
@@ -297,9 +297,13 @@ impl Ui<'_> {
                     self.theme.active_bg,
                 ))
                 .child(self.pick(item.id, &format!("cg-impact-item-{}", item.id)));
-            if !item.test_link && n.kind == Kind::Function {
+            if n.kind == Kind::Function {
                 bar = bar.child(self.badge(
-                    self.tr("缺少测试引用", "Check coverage"),
+                    if item.test_link {
+                        self.tr("静态测试引用", "Static test link")
+                    } else {
+                        self.tr("无测试引用", "No test link")
+                    },
                     self.theme.peer_3,
                     self.theme.surface_subtle,
                 ));
@@ -317,9 +321,52 @@ impl Ui<'_> {
                     },
                 ));
             }
+            if n.kind == Kind::Function {
+                let status = match self.graph.coverage_hits(item.id) {
+                    Some(0) => self.tr("未覆盖 · 0 次", "Uncovered · 0").to_string(),
+                    Some(hits) => format!("{} · {hits}", self.tr("观测到覆盖", "Covered")),
+                    None => self.tr("覆盖未知", "Unknown coverage").to_string(),
+                };
+                bar = bar.child(self.badge(
+                    &status,
+                    self.theme.kit.text_primary,
+                    self.theme.surface_subtle,
+                ));
+            }
             panel = panel.child(bar);
         }
-        panel.child(self.pager(rows.len(), page, 10, false))
+        let note=match self.graph.coverage_verified(){
+            Some(true)=>self.tr("LCOV · 文件版本已匹配","LCOV · versions matched"),
+            Some(false)=>self.tr("LCOV · 已手动关联当前版本，报告版本未完全核验","LCOV · manually bound, version not fully verified"),
+            None=>self.tr("只选择本次版本生成的报告。无 VER 的记录由你确认版本。仅匹配相对路径和函数声明行。","Select this revision’s report. You confirm records without VER. Match relative paths and declaration lines only."),
+        };
+        let mut actions = row().child(self.button(
+            "cg-lcov",
+            self.tr("关联当前版本 LCOV", "Link LCOV to this revision"),
+            false,
+            |v, _| {
+                if v.workbench.request("codegraph", "lcov-open", Value::Null) {
+                    let s = &mut v.workbench.codegraph;
+                    s.coverage_request = Some(s.graph.binding().to_owned());
+                }
+            },
+        ));
+        if self.graph.coverage_verified().is_some() {
+            actions = actions.child(self.button(
+                "cg-lcov-clear",
+                self.tr("移除报告", "Clear report"),
+                false,
+                |v, _| {
+                    v.workbench.codegraph.coverage_request = None;
+                    v.workbench.codegraph.graph.clear_coverage();
+                    v.workbench.status.clear();
+                },
+            ));
+        }
+        panel
+            .child(self.pager(rows.len(), page, 10, false))
+            .child(self.caption(note))
+            .child(actions)
     }
 
     pub(super) fn boundary(&self) -> Div {

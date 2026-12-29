@@ -26,6 +26,51 @@
 
 每次请求都要从安全凭据管理器中读取一份授权并设置 `Authorization: Bearer <独立凭据>`、`Content-Type: application/json`。请求体建议控制在 64 KiB 以内。不要附加查询参数、Cookie、Origin、浏览器抓取头或内部身份票据。托管接口拒绝来自浏览器会话的 Agent 调用。登录用户的操作继续在工作台完成。自托管用户可用本人登录会话访问 `POST /api/agents/manage`，托管用户通过带身份验证的 `POST /api/cloud/snapshot` 管理授权。
 
+## 使用 OpenLark CLI
+
+安装包含知识中枢的 `openlark` 命令行工具。通过可信的进程环境或密钥管理器设置以下两个变量。凭据不要写进命令行、源码、MCP 配置文件或共享终端日志。
+
+| 变量 | 内容 |
+| --- | --- |
+| `OPENLARK_SERVER` | 自己确认过的服务源地址，如 `https://ol.example.org`。也可使用末尾带 `/api` 的地址 |
+| `OPENLARK_AGENT_TOKEN` | 在「Agent 召回」里单独签发的凭据。只授权当前接收方和所需笔记本 |
+
+客户端使用直连，关闭自动代理、跳转与请求重放。仅回环地址允许 HTTP，例如 `http://127.0.0.1:8080`。远程连接必须使用 HTTPS。通用客户端的 `OPENLARK_TOKEN`、SSO 会话和个人访问令牌均不能替代这份授权。
+
+以下示例使用名为 `project-local` 的接收方。请替换为授权时填写的值。命令输出为 JSON，可能包含已批准的证据原文。不要在共享日志中保存输出。
+
+```sh
+openlark hub recall --task '项目星河' --model project-local --branch main \
+  --file src/release.rs --max-bytes 4096 --max-tokens 2048 --limit 5
+openlark hub graph --task '项目星河' --model project-local --doc 42 --doc 67
+openlark hub experience --task '项目星河' --model project-local
+openlark hub read --preview '替换为本次预览 ID'
+openlark hub receipts
+openlark hub propose --receipt '替换为自己的回执 ID' \
+  --goal '核对交付条件' --summary '依次检查当前版本的验收记录' --result '已验证回滚路径'
+```
+
+- `recall` 和远端 `graph` 可重复传入 `--doc` 来缩小文档范围。`experience` 读取已验证的经验，可能引用多份资料，需要所有者单独授权，不接收 `--doc`。
+- 三种查询都支持重复传入 `--file` 及指定 `--branch` 调整排序，`--limit` 为 1–12。只会发送相对路径，不会读取对应的本机文件。任务描述及参数保留在本机命令历史的可能性取决于终端配置，请勿填写秘密或原文。
+- 收到 `pending` 后，请资料所有者在 Web 或桌面版确认。等待批准后用同一份凭据执行 `read`，保留返回的 `receipt.id` 用于提交经验。CLI 没有批准、签发授权或管理其他客户端的能力。
+
+### 在只支持 stdio 的 MCP 客户端使用
+
+让宿主启动以下进程，并通过它的安全环境变量设置传入同一组服务地址与凭据。
+
+```json
+{
+  "mcpServers": {
+    "openlark-knowledge": {
+      "command": "openlark",
+      "args": ["mcp", "--agent"]
+    }
+  }
+}
+```
+
+`openlark mcp --agent` 用标准输入输出传递逐行 JSON-RPC，仅连接所配置服务的 `/api/mcp`，不监听端口。不能同时开启 `--hub-root` 或 HTTP 服务模式。该进程不提供本机文件、通用办公或管理员工具。每行最多 64 KiB。关闭客户端进程或在 OpenLark 中撤销授权即可停止后续访问。
+
 ### MCP 初始化
 
 配置客户端的 HTTP 地址为 `https://ol.example.org/api/mcp`，将凭据配置在客户端的安全请求头设置中。客户端需能处理 JSON 响应，无需 GET 长连接。以下消息各发起一次 POST，请勿作为批量数组发送。

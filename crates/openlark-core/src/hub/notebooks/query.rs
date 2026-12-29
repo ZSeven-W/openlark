@@ -1,7 +1,8 @@
+use super::conflicts::conflicts;
 use super::*;
 use crate::knowledge::links;
 use sources::Docs;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 #[derive(Clone, Debug, Default)]
 pub struct Answer {
@@ -464,34 +465,6 @@ fn lookup(
     }
     out
 }
-fn conflicts(hits: &[Evidence]) -> Vec<Conflict> {
-    let mut values: BTreeMap<String, (usize, String)> = BTreeMap::new();
-    let mut reports = vec![];
-    for (i, h) in hits.iter().enumerate() {
-        if let Some((lhs, rhs)) = h.snippet.split_once([':', '：', '=']) {
-            let key = lhs.trim_matches([' ', '-', '*', '#']).to_lowercase();
-            let val = normalized(rhs);
-            if key.is_empty() || val.is_empty() || key.chars().count() > 64 {
-                continue;
-            }
-            if let Some((other, other_val)) = values.get(&key) {
-                if &val != other_val
-                    && (hits[*other].title != h.title || hits[*other].doc_id != h.doc_id)
-                {
-                    reports.push(Conflict {
-                        key,
-                        left: *other,
-                        right: i,
-                    });
-                }
-            } else {
-                values.insert(key, (i, val));
-            }
-        }
-    }
-    reports
-}
-
 /// Resolve a stable source/locator pair against the currently selected,
 /// live source. Callers must still review any changed draft before applying it.
 pub fn latest(s: &WorkspaceSnapshot, w: u64, id: &str, key: &str) -> Option<Evidence> {

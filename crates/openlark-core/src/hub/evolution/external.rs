@@ -165,6 +165,44 @@ pub fn import(s: &mut WorkspaceSnapshot, w: u64, task: &str, raw: &str) -> Outco
         Ok(())
     })
 }
+/// A receipt is not a command. The owner must explicitly confirm the failure
+/// for the matching task before an imported report affects a project lesson.
+pub fn confirm_failure(
+    s: &mut WorkspaceSnapshot,
+    w: u64,
+    task: &str,
+    approval: &str,
+) -> Outcome<()> {
+    change(s, w, |ledger| {
+        let receipt = ledger
+            .receipts
+            .iter()
+            .rev()
+            .find(|r| r.task == task)
+            .ok_or("Missing receipt")?;
+        if !matches!(receipt.decision.as_str(), "rejected" | "reverted")
+            || receipt.approval != approval
+        {
+            return Err("Confirm the latest failure receipt".into());
+        }
+        let lesson = ledger
+            .lessons
+            .iter_mut()
+            .find(|l| l.receipt == task && l.stage != Stage::Retired)
+            .ok_or("No active lesson with this task ID")?;
+        let msg = format!(
+            "{} · {} · {} · {}",
+            now(),
+            task,
+            receipt.decision,
+            receipt.reason
+        );
+        lesson.stage = Stage::Retired;
+        lesson.history.push(msg.clone());
+        ledger.notices.push(msg);
+        Ok(())
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +230,27 @@ mod tests {
         raw["approval"] = digest("review").into();
         import(&mut s, 1, &p.task, &raw.to_string()).unwrap();
         assert!(import(&mut s, 1, &p.task, &first.to_string()).is_err());
+        raw["decision"] = "reverted".into();
+        raw["reason"] = "probe_failed".into();
+        raw["percent"] = 0.into();
+        import(&mut s, 1, &p.task, &raw.to_string()).unwrap();
+        propose(
+            &mut s,
+            1,
+            Lesson {
+                receipt: p.task.clone(),
+                goal: "Draft".into(),
+                result: "Check".into(),
+                ..Default::default()
+            },
+            &[],
+        )
+        .unwrap();
+        assert!(confirm_failure(&mut s, 1, &p.task, "wrong").is_err());
+        assert_eq!(read(&s, 1).lessons[0].stage, Stage::Candidate);
+        confirm_failure(&mut s, 1, &p.task, &digest("review")).unwrap();
+        assert_eq!(read(&s, 1).lessons[0].stage, Stage::Retired);
+        assert_eq!(read(&s, 1).notices.len(), 1);
         raw["task"] = "exp-2".into();
         assert!(p.validate(&raw.to_string()).is_err());
     }

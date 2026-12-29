@@ -77,6 +77,10 @@ test("manual events use only an explicit local JSON picker and blob download",as
     assert.equal(await handle("events-open"),fixture);
     assert.equal(picker.accept,".json");
     assert.ok(!picker.webkitdirectory);
+    const lcov="SF:src/app.rs\nDA:1,2\nend_of_record\n";
+    picker.files=[file("lcov.info",lcov)];
+    assert.equal(await handle("lcov-open"),lcov);
+    assert.equal(picker.accept,".info,.lcov");
     picker.files=[{size:512*1024+1,arrayBuffer:()=>assert.fail("oversized file was read")}];
     await assert.rejects(handle("events-open"),/512/);
     picker.showPicker=()=>picker.oncancel();

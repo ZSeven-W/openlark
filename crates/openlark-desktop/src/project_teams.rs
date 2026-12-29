@@ -272,6 +272,8 @@ mod tests {
                 text: "Test".into(),
                 comments: Vec::new(),
                 revision: 7,
+                review: String::new(),
+                draft: None,
                 role: openlark_core::hub::teams::Role::Read,
                 expires: 180,
                 offline_until: 0,

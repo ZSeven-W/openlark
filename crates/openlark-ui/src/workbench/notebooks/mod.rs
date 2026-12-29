@@ -360,7 +360,7 @@ pub fn finish(v: &mut View, op: &str, result: Outcome<Value>, cx: &mut Ctx) {
                 v.workbench.notebooks.answer = None;
                 v.workbench.status = tr(v, "已添加识别文本。", "Recognition complete.").into();
             }
-            "save" => {}
+            "save" | "play" => {}
             _ => return Err("Unsupported action".into()),
         }
         Ok(())

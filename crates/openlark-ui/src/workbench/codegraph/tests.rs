@@ -117,3 +117,35 @@ fn manual_events_stay_in_local_jobs_and_restore_without_cloud_state() {
         assert_eq!(v.snapshot, snapshot);
     });
 }
+
+#[test]
+fn local_coverage_is_cleared_on_scope_change_and_never_persisted() {
+    let mut cx = TestAppContext::new(1280., 2000.);
+    let snapshot = hosted::workspace(None, "QA".into(), "2026-02-01".into());
+    let v = View::spawn_initial(&mut cx.app, None, Some(snapshot.clone()));
+    cx.mount_root_view(&v);
+    v.update(&mut cx.app, |v, c| {
+        v.go_project("codegraph", c);
+        let batch = json!({"repo":"local","branch":"trial","commit":"folder","working":true,
+            "files":[{"path":"src/api.rs","body":"fn run() {}"}]});
+        finish(v, "folder", Ok(batch), c);
+        c.notify();
+    });
+    click(&mut cx, "cg-mode-2");
+    click(&mut cx, "cg-lcov");
+    v.update(&mut cx.app, |v, c| {
+        let job = v.workbench.take().unwrap();
+        assert_eq!(job.op, "lcov-open");
+        assert!(job.data.is_null());
+        v.finish_project(
+            job.id,
+            Ok(json!("SF:src/api.rs\nDA:1,5\nend_of_record\n")),
+            c,
+        );
+        let s = &v.workbench.codegraph;
+        assert_eq!(s.graph.coverage_hits(s.selected), Some(5));
+        apply_scope(v);
+        assert_eq!(v.workbench.codegraph.graph.coverage_verified(), None);
+        assert_eq!(v.snapshot, snapshot);
+    });
+}

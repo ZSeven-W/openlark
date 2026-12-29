@@ -23,6 +23,9 @@ pub struct Event {
     pub bytes: usize,
     pub refs: Vec<Revision>,
     pub accepted: bool,
+    /// Human review is separate from a successful locator lookup or a helpful vote.
+    #[serde(default)]
+    pub supported: Option<bool>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Rating {
@@ -76,12 +79,43 @@ pub fn record(
             bytes: hits.iter().map(|e| e.snippet.len()).sum(),
             refs: hits.iter().take(12).map(revision).collect(),
             accepted: false,
+            supported: None,
         },
     );
     h.events.truncate(128);
     let _ = save(s, w, KEY, &h);
     let _ = super::evolution::observe(s, w, book, question, hits);
 }
+pub fn check_support(
+    s: &mut WorkspaceSnapshot,
+    w: u64,
+    book: &str,
+    question: &str,
+    hits: &[Evidence],
+    supported: bool,
+) -> Result<(), String> {
+    if hits.is_empty()
+        || hits.len() > 12
+        || hits
+            .iter()
+            .any(|e| !super::notebooks::verify(s, w, book, e))
+    {
+        return Err("Recheck the current evidence before reviewing".into());
+    }
+    let mut h = try_load::<History>(s, w, KEY)?;
+    let fingerprint = digest(question.trim());
+    let refs = hits.iter().map(revision).collect::<Vec<_>>();
+    let event = h
+        .events
+        .iter_mut()
+        .find(|event| {
+            event.notebook == book && event.question_hash == fingerprint && event.refs == refs
+        })
+        .ok_or("No matching question and source revisions")?;
+    event.supported = Some(supported);
+    save(s, w, KEY, &h)
+}
+
 pub fn report(s: &mut WorkspaceSnapshot, w: u64, r: benchmark::Report) -> Result<(), String> {
     let mut h = try_load::<History>(s, w, KEY)?;
     h.report = Some(r);
@@ -203,6 +237,21 @@ pub fn impact(s: &WorkspaceSnapshot, w: u64, e: &Evidence) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn verifies_the_question_and_revisions_before_recording_human_support() {
+        let mut s = crate::hosted::workspace(None, "Reviewer".into(), crate::project::today());
+        crate::project::add_note(&mut s, None, "Review", "Redwood uses staged deployment");
+        let hits = super::super::notebooks::recall(&s, 1, "", "Redwood", 4);
+        assert!(!hits.is_empty());
+        record(&mut s, 1, "", "Redwood", &hits, 15);
+        assert!(check_support(&mut s, 1, "", "Elm", &hits, true).is_err());
+        check_support(&mut s, 1, "", "Redwood", &hits, false).unwrap();
+        let event = &history(&s, 1).events[0];
+        assert!(!event.accepted);
+        assert_eq!(event.supported, Some(false));
+        s.doc_contents[0].revision += 1;
+        assert!(check_support(&mut s, 1, "", "Redwood", &hits, true).is_err());
+    }
     #[test]
     fn removes_only_the_reported_revision_and_never_records_the_prompt() {
         let mut s = crate::hosted::workspace(None, "User".into(), crate::project::today());

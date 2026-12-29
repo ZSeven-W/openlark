@@ -111,3 +111,29 @@ fn grouped_feedback_and_protected_fields() {
     )
     .is_err());
 }
+
+#[test]
+fn dependency_change_requires_reverification_for_that_revision_only() {
+    let (mut s, e) = sample();
+    let item = Lesson {
+        goal: "Release".into(),
+        revision: "v2".into(),
+        result: "ok".into(),
+        check: "check".into(),
+        ..Default::default()
+    };
+    let id = propose(&mut s, 1, item, &[e]).unwrap();
+    for stage in [Stage::Reviewed, Stage::Verified, Stage::Enabled] {
+        advance(&mut s, 1, &id, stage, "checked").unwrap();
+    }
+    assert!(invalidate_revision(&mut s, 1, "", "other", "changed").is_err());
+    assert!(invalidate_revision(&mut s, 1, "other", "v2", "changed").is_err());
+    assert_eq!(recall(&s, 1, "", "Release").len(), 1);
+    assert_eq!(
+        invalidate_revision(&mut s, 1, "", "v2", "dependency changed").unwrap(),
+        1
+    );
+    assert!(recall(&s, 1, "", "Release").is_empty());
+    assert!(advance(&mut s, 1, &id, Stage::Enabled, "skip verification").is_err());
+    assert!(read(&s, 1).lessons[0].verified_by.is_none());
+}

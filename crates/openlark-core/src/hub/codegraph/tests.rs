@@ -296,3 +296,35 @@ fn annotations_roundtrip_is_atomic_and_bound_to_visible_revision() {
         assert!(other.import_events(&file).is_none());
     }
 }
+
+#[test]
+fn runtime_coverage_is_separate_scoped_and_atomic() {
+    let body = "fn gate() {}\nfn publish() {}\nfn pending() {}\n#[test]\nfn test_gate(){gate();}";
+    let mut g = graph(&[("src/mod.rs", body)]);
+    let (gate, publish, pending) = (find(&g, "gate"), find(&g, "publish"), find(&g, "pending"));
+    let report = "SF:src/mod.rs\nFN:1,gate\nFNDA:0,gate\nDA:1,4\nDA:2,1\nend_of_record\n";
+    assert!(g.impact(gate)[0].test_link);
+    assert_eq!(g.coverage_hits(gate), None);
+    assert!(g.import_lcov(report, false).is_err());
+    assert_eq!(g.import_lcov(report, true), Ok(2));
+    assert_eq!(g.coverage_verified(), Some(false));
+    assert_eq!(g.coverage_hits(gate), Some(0));
+    assert_eq!(g.coverage_hits(publish), Some(1));
+    assert_eq!(g.coverage_hits(pending), None);
+    let bound = report.replace("FN:1", &format!("VER:sha256:{}\nFN:1", digest(body)));
+    assert_eq!(g.import_lcov(&bound, false), Ok(2));
+    for bad in [
+        report.replace("src/", "../"),
+        report.replace("src/", "/home/user/"),
+        report.replace("DA:2", "DA:99"),
+        report.replace("gate", "other"),
+        bound.replace("sha256:", "bad"),
+        format!("{report}SF:src/mod.rs\n"),
+    ] {
+        assert!(g.import_lcov(&bad, true).is_err());
+        assert_eq!(g.coverage_verified(), Some(true));
+        assert_eq!(g.coverage_hits(gate), Some(0));
+    }
+    g.clear_coverage();
+    assert_eq!(g.coverage_hits(gate), None);
+}

@@ -264,7 +264,7 @@ pub fn propose(
         || !item
             .receipt
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
     {
         return Err("Invalid receipt".into());
     }
@@ -380,6 +380,42 @@ pub fn advance(
         item.history
             .push(format!("{} · {step:?} · {}", now(), scrub(reason)));
         Ok(())
+    })
+}
+
+/// Invalidate lessons scoped to one dependency version only. The owner
+/// must repeat the review and verification steps even if a version returns.
+pub fn invalidate_revision(
+    s: &mut WorkspaceSnapshot,
+    w: u64,
+    book: &str,
+    version: &str,
+    reason: &str,
+) -> Outcome<usize> {
+    if version.trim().is_empty() || reason.trim().is_empty() {
+        return Err("Enter the previous dependency version and reason".into());
+    }
+    change(s, w, |ledger| {
+        let mut n = 0;
+        let entry = format!("{} · {} · {}", now(), scrub(version), scrub(reason));
+        for item in ledger.lessons.iter_mut().filter(|l| {
+            l.notebook == book
+                && l.revision == version.trim()
+                && matches!(l.stage, Stage::Verified | Stage::Enabled)
+        }) {
+            item.stage = Stage::Reviewed;
+            item.verified_by = None;
+            item.history.push(entry.clone());
+            n += 1;
+        }
+        if n == 0 {
+            return Err("No matching enabled or verified lessons".into());
+        }
+        ledger.notices.push(entry);
+        if ledger.notices.len() > MAX {
+            ledger.notices.drain(..ledger.notices.len() - MAX);
+        }
+        Ok(n)
     })
 }
 

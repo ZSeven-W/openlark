@@ -35,7 +35,7 @@ async fn membership_requires_a_real_account_and_revocation_survives_legacy_paths
         .create_user("other@example.test", "Same name", "!")
         .unwrap()
         .0;
-    let (host, member, stranger, workspace, folder, doc, private) = {
+    let (host, member, stranger, workspace, folder, doc, private, sheet) = {
         let mut store = state.inner.write().await;
         let uid = store.snapshot.user.id;
         let folder = add_item(&mut store.snapshot, None, "Team project", "folder");
@@ -46,6 +46,13 @@ async fn membership_requires_a_real_account_and_revocation_survives_legacy_paths
             "Team-only phrase",
         );
         let private = add_note(&mut store.snapshot, None, "Not shared", "Private string");
+        let sheet = add_item(&mut store.snapshot, Some(folder), "Table", "sheet");
+        store.snapshot.sheets.push(openlark_core::SheetWorkbook {
+            doc_id: sheet,
+            title: "Internal metadata".into(),
+            revision: 1,
+            sheets: vec![],
+        });
         let wid = store.snapshot.workspaces[0].id;
         (
             store.create_session(uid),
@@ -55,6 +62,7 @@ async fn membership_requires_a_real_account_and_revocation_survives_legacy_paths
             folder,
             doc,
             private,
+            sheet,
         )
     };
     state.persist().await;
@@ -89,6 +97,21 @@ async fn membership_requires_a_real_account_and_revocation_survives_legacy_paths
     )
     .unwrap();
     assert!(visible.contains(&doc) && !visible.contains(&private));
+    assert!(!visible.contains(&sheet));
+    let shared = send(
+        &client,
+        &base,
+        &member,
+        json!({"op":"read","id":id,"generation":2,"doc":sheet}),
+        ok,
+    )
+    .await;
+    assert!(!shared.to_string().contains("Internal metadata"));
+    let mut review = json!({"op":"comment","id":id,"generation":2,"doc":sheet,
+        "review":shared["preview"]["review"],"revision":1,"body":"Check the totals"});
+    let posted = send(&client, &base, &member, review.clone(), ok).await;
+    assert_eq!(posted["preview"]["comments"][0]["body"], "Check the totals");
+    send(&client, &base, &stranger, review.clone(), denied).await;
     let read = json!({"op":"read","id":id,"generation":2,"doc":doc});
     let result = send(&client, &base, &member, read.clone(), ok).await;
     assert_eq!(result["preview"]["text"], "Team-only phrase");
@@ -135,6 +158,8 @@ async fn membership_requires_a_real_account_and_revocation_survives_legacy_paths
         denied,
     )
     .await;
+    review["generation"] = json!(3);
+    send(&client, &base, &member, review, denied).await;
     assert!(allowed_docs(
         &state,
         guest.id,

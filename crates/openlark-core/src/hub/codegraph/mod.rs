@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 mod analysis;
+mod coverage;
 mod graph;
 mod recall;
 pub use graph::{Edge, Graph, Impact, Kind, Node, Relation};

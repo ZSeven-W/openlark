@@ -138,7 +138,10 @@ fn action(v: &mut View, op: &str, mut payload: Value) {
     payload["op"] = json!(op);
     if let Some(p) = &st.preview {
         payload["doc"] = json!(p.doc);
-        if matches!(op, "edit" | "comment" | "draft") {
+        if matches!(op, "comment" | "propose") && !p.review.is_empty() {
+            payload["review"] = json!(p.review);
+        }
+        if matches!(op, "edit" | "comment" | "draft" | "propose") {
             payload["revision"] = json!(p.revision)
         }
     }
@@ -265,8 +268,14 @@ fn update(v: &mut View, op: &str, job: &Value, out: &Value) -> Result<&'static s
     if op == "resume" {
         clear_selection(v)
     }
-    v.workbench
-        .set(BODY, out["draft"].as_str().unwrap_or(&doc.text));
+    v.workbench.set(
+        BODY,
+        doc.draft
+            .as_ref()
+            .map(|d| d.text.as_str())
+            .or_else(|| out["draft"].as_str())
+            .unwrap_or(&doc.text),
+    );
     v.workbench.set(COMMENT, "");
     v.workbench.set(QUERY, "");
     let st = &mut v.workbench.teams;
@@ -280,6 +289,11 @@ fn update(v: &mut View, op: &str, job: &Value, out: &Value) -> Result<&'static s
     st.preview = Some(doc);
     v.workbench.scroll = 0.;
     Ok(match op {
+        "propose" => tr(
+            v,
+            "审阅稿已回交，原件未修改",
+            "Review draft returned. Original unchanged.",
+        ),
         "comment" => tr(v, "评论已保存", "Comment saved"),
         "edit" => tr(v, "服务器已保存新版本", "New revision saved"),
         _ => "",

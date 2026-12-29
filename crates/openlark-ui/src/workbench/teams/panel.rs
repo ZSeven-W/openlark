@@ -391,6 +391,28 @@ impl Panel<'_> {
                 request(v, json!({"op":op,"id":id,"generation":generation}))
             }))
         }
+        if owner && m.accepted {
+            let key = format!("show-returned-{}", m.id);
+            if self.state().confirmation.as_deref() == Some(&key) {
+                let copies = m.returned(&m.owner, &self.v.snapshot, now());
+                if copies.is_empty() {
+                    card = card.child(self.detail(self.tr(
+                        "暂无已同步的审阅稿，请同步工作区后重试。",
+                        "No synced review drafts. Sync this workspace and try again.",
+                    )));
+                }
+                for p in copies {
+                    card = card.child(self.returned(m, &p));
+                }
+            } else {
+                actions = actions.child(self.button(
+                    &key.clone(),
+                    self.tr("查看回交稿", "Returned drafts"),
+                    false,
+                    move |v| v.workbench.teams.confirmation = Some(key.clone()),
+                ));
+            }
+        }
         let id = m.id.clone();
         let label = if self.state().confirmation.as_ref() == Some(&id) {
             self.tr("确认移除", "Confirm removal")
@@ -411,6 +433,74 @@ impl Panel<'_> {
                 }
             })),
         )
+    }
+
+    fn returned(&self, m: &Membership, p: &Preview) -> Div {
+        let Some(copy) = p.draft.as_ref() else {
+            return self.column();
+        };
+        let mut card = self
+            .card()
+            .child(self.heading(&format!(
+                "{} · v{} · {}",
+                p.title, copy.version, copy.author
+            )))
+            .child(self.detail(&copy.text));
+        for c in &p.comments {
+            card = card.child(self.detail(&format!("{} · {}", c.author_name, c.body)));
+        }
+        let key = p.review.clone();
+        let id = m.id.clone();
+        let generation = m.generation;
+        let title = self.tr("审阅稿", "Review draft");
+        card.child(controls::button(
+            &format!("team-import-{id}-{key}"),
+            self.tr("另存为我的文档", "Save as my document"),
+            true,
+            self.t,
+            self.e.clone(),
+            move |v, c| {
+                let Some(list) = v.workbench.teams.list.as_ref() else {
+                    return;
+                };
+                let Some(current) = list.memberships.iter().find(|r| {
+                    r.id == id && r.generation == generation && r.workspace == v.active_workspace_id
+                }) else {
+                    return;
+                };
+                let Some(proposal) = current
+                    .returned(&list.account, &v.snapshot, now())
+                    .into_iter()
+                    .find(|a| a.review == key)
+                    .and_then(|a| a.draft)
+                else {
+                    v.workbench.status = tr(
+                        v,
+                        "审阅稿已变更，请重新核对",
+                        "Draft changed. Review it again.",
+                    )
+                    .into();
+                    return;
+                };
+                let name = format!("{title} · v{}", proposal.version);
+                let new_doc =
+                    openlark_core::project::add_note(&mut v.snapshot, None, &name, &proposal.text);
+                if let Some(meta) = v.snapshot.docs.last_mut() {
+                    meta.workspace_id = v.active_workspace_id;
+                    if let Some(space) = v
+                        .snapshot
+                        .workspaces
+                        .iter()
+                        .find(|ws| ws.id == meta.workspace_id)
+                    {
+                        meta.location.clone_from(&space.name);
+                    }
+                }
+                v.project_changed(c);
+                v.close_project(c);
+                v.open_doc(new_doc, c);
+            },
+        ))
     }
 
     fn back(&self) -> Div {
@@ -477,6 +567,28 @@ impl Panel<'_> {
                 doc.revision,
                 date(doc.expires)
             )));
+        if let Some(copy) = &doc.draft {
+            d=d.child(self.detail(self.tr(
+                "已核对工作室公开版 · 下方是原文。修订与评论仅限当前共享文件夹，修订另存，不改动原件。",
+                "Verified Studio text below. A separate review draft and its comments stay in this shared folder.",
+            )));
+            if copy.version > 0 {
+                d = d.child(self.heading(&format!(
+                    "{} · v{} · {}",
+                    self.tr("审阅稿", "Review draft"),
+                    copy.version,
+                    copy.author
+                )));
+                if !copy.writable {
+                    d = d.child(self.detail(&copy.text));
+                }
+            }
+        } else if !doc.review.is_empty() {
+            d = d.child(self.detail(self.tr(
+                "结构摘要 · 同一共享文件夹的审阅者可讨论当前版本，原文件保持不变。",
+                "Structure only. Reviewers in this shared folder discuss this revision without changing the source.",
+            )));
+        }
         if st.offline {
             d = d.child(self.detail(self.tr(
                 "仅限本机。联网后请重新打开草稿以复核权限和文档版本。",
@@ -529,6 +641,54 @@ impl Panel<'_> {
                 .child(self.detail(stale));
         }
         let mut actions = self.row().child(self.back());
+        if doc.draft.as_ref().is_some_and(|c| c.writable) && !st.offline {
+            d = d
+                .child(self.heading(self.tr("修订审阅稿", "Edit review draft")))
+                .child(self.detail(self.tr(
+                    "纯文本，最多 32 KB。回交后进入下一轮讨论。",
+                    "Plain text up to 32 KB. A new draft starts a new discussion.",
+                )))
+                .child(controls::field(
+                    BODY,
+                    "",
+                    self.t,
+                    self.e.clone(),
+                    self.win,
+                    self.v,
+                    Some(((self.w - 56.).max(176.), 7)),
+                ));
+            actions = actions.child(self.button(
+                "propose",
+                self.tr("回交独立审阅稿", "Return review draft"),
+                true,
+                |v| {
+                    let body = v.workbench.value(BODY);
+                    if body.trim().is_empty()
+                        || body.len() > 32768
+                        || !openlark_core::hub::studio::safe_display(body)
+                    {
+                        v.workbench.status = tr(
+                            v,
+                            "请移除链接、附件或受限标记，仅提交纯文本",
+                            "Remove links and restricted markers. Submit plain text only.",
+                        )
+                        .into();
+                        return;
+                    }
+                    if v.workbench
+                        .teams
+                        .preview
+                        .as_ref()
+                        .and_then(|p| p.draft.as_ref())
+                        .is_some_and(|d| d.text.trim() == body.trim())
+                    {
+                        v.workbench.status = tr(v, "请先修改审阅稿", "Edit the draft first").into();
+                        return;
+                    }
+                    action(v, "propose", json!({"body":body}))
+                },
+            ));
+        }
         if doc.role.can_edit() {
             d = d.child(controls::field(
                 BODY,

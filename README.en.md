@@ -40,6 +40,12 @@ Start with [the hosted app in mainland China](https://ol.zseven.cn) or [the inte
 - **Connection interrupted?** Keep editing an already open desktop workspace. Failed saves try to keep an encrypted recovery draft. Sync resumes on reconnect. Competing document edits are preserved as separate copies. Initial sign-in requires a connection.
 - **Choose your AI provider.** Search runs on the client by default. Only enable a provider if you want your questions and matching excerpts sent to that endpoint. Chat Completions, Responses and Anthropic Messages are supported.
 
+### Knowledge hub preview for 0.6.0
+
+Open the knowledge hub on Web or desktop. Compare conflicting requirements in a notebook, follow the evidence to a test in the code graph, and turn the findings into a brief, script or quiz. See the [acceptance checklist and current limits](docs/knowledge-hub-acceptance.md).
+
+Run `openlark hub --help` for [notebooks](docs/cli-notebooks.md), [code graphs](docs/cli-code-graph.md) and [research](docs/cli-study.md). Use `openlark mcp --hub-root ./review` for read-only access to a directory you have cleared for that client. For a shared service, give each client [a separate grant via HTTP or `openlark mcp --agent`](docs/agent-recall.md). Proposed lessons need human review. [Patch trials](docs/hub-experiment.md) run in isolation.
+
 ### New in 0.5.4
 
 Open Workbench from the web or desktop home screen. Import a folder or archive, connect notes and live spreadsheet values, review changes across files, and publish a fixed client edition. The desktop app can prepare offline projects and scheduled encrypted backups. Import a verified self-hosted archive into an empty cloud workspace after checking account ownership and available storage. See the [Workbench guide](docs/workbench.md) and [migration steps](deploy/cloud-migration.md) for details and format limits.

@@ -256,7 +256,7 @@ fn followup_task_links_the_question_and_syncs_back_to_its_source() {
         .find(|d| d.doc_id == gap.doc)
         .unwrap()
         .markdown
-        .starts_with("- [x] "));
+        .starts_with("- [x] @Jin "));
     assert!(gap.current(&s, 1).unwrap().row.done);
 }
 
@@ -274,4 +274,35 @@ fn sentences_retain_their_source_locator_and_report_version_drift() {
     s.doc_contents[0].markdown = "预算待核对".into();
     assert!(inspect(&s, 1, lib.get(&key).unwrap())[0].needs_review());
     assert!(!verify(&s, 1, &key, hit));
+}
+
+#[test]
+fn policy_differences_preserve_each_source_and_disappear_after_exclusion() {
+    let (mut s, key) = fixture();
+    add_files(
+        &mut s,
+        1,
+        &key,
+        &[
+            file("plan.md", "访客可以下载报表。"),
+            file("review.md", "访客不得下载报表。"),
+        ],
+    )
+    .unwrap();
+    let answer = ask(&s, 1, &key, "访客下载报表", 8);
+    assert_eq!(answer.conflicts.len(), 1);
+    let c = &answer.conflicts[0];
+    for i in [c.left, c.right] {
+        let e = &answer.hits[i];
+        let (edition, slot) = paragraph(&s, 1, &key, e).unwrap();
+        assert_eq!(edition.path, e.title);
+        assert_eq!(edition.rows[slot].text, e.snippet);
+    }
+    assert_ne!(answer.hits[c.left].title, answer.hits[c.right].title);
+    let mut lib = Library::read(&s, 1);
+    lib.get_mut(&key).unwrap().sources[0].included = false;
+    lib.write(&mut s, 1).unwrap();
+    let narrower = ask(&s, 1, &key, "访客下载报表", 8);
+    assert_eq!(narrower.hits.len(), 1);
+    assert!(narrower.conflicts.is_empty());
 }

@@ -1,5 +1,24 @@
 use super::*;
 
+fn playback(edition: &nb::Edition, ix: usize) -> Option<(u64, u64)> {
+    if edition.kind != "transcript" || edition.file.is_empty() {
+        return None;
+    }
+    let cue = edition
+        .rows
+        .get(ix)?
+        .locator
+        .split('@')
+        .next()?
+        .strip_prefix("time:")?;
+    let mut fields = cue.split(':');
+    let start = fields.next()?.parse::<u64>().ok()?;
+    let end = fields.next()?.parse::<u64>().ok()?;
+    fields.next()?.parse::<usize>().ok()?;
+    (fields.next().is_none() && start < end && end <= 3_600_000_000)
+        .then(|| (start, end.min(start + 60_000)))
+}
+
 fn loc(e: &Evidence) -> String {
     let raw = e.locator.split('@').next().unwrap_or_default();
     let mut pieces = raw.split(':');
@@ -161,6 +180,7 @@ impl Frame<'_> {
         for ix in [c.left, c.right] {
             let h = &answer.hits[ix];
             let (author, date) = &answer.owners[ix];
+            let source = h.clone();
             sides = sides.child(
                 col()
                     .when(self.w >= 700., |d| d.flex_1())
@@ -189,13 +209,19 @@ impl Frame<'_> {
                         12.,
                         self.t.kit.text_secondary,
                         420,
-                    )),
+                    ))
+                    .child(row().child(self.button(
+                        &format!("nb-conflict-{}-{}-{ix}", c.left, c.right),
+                        self.l("核对原文", "Inspect source"),
+                        false,
+                        move |v, c| jump(v, &source, c),
+                    ))),
             );
         }
         self.panel()
             .child(self.label(&format!(
                 "{} · {}",
-                self.l("来源口径不一致", "Sources disagree"),
+                self.l("来源差异待核对", "Check possible disagreement"),
                 c.key
             )))
             .child(sides)
@@ -462,6 +488,38 @@ impl Frame<'_> {
         if !edition.file.is_empty() {
             nav = nav.child(self.download(&edition))
         }
+        if let Some((start, end)) = playback(&edition, ix) {
+            let citation = ev.clone();
+            nav = nav.child(self.button(
+                "nb-read-play",
+                self.l("播放这一段", "Play excerpt"),
+                true,
+                move |v, _| {
+                    let w = v.active_workspace_id;
+                    let Some((fresh, _)) =
+                        nb::paragraph(&v.snapshot, w, &v.workbench.notebook, &citation)
+                    else {
+                        return invalid(v);
+                    };
+                    if playback(&fresh, ix) != Some((start, end)) {
+                        return invalid(v);
+                    }
+                    let Some(data) = nb::source_data(&v.snapshot, w, &fresh) else {
+                        return invalid(v);
+                    };
+                    let ext = fresh
+                        .path
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let close = tr(v, "关闭", "Close");
+                    let payload =
+                        json!({"start":start,"end":end,"data":data,"ext":ext,"close":close});
+                    request(v, "play", payload, "", "");
+                },
+            ));
+        }
         if ix > 0 {
             nav = nav.child(self.button("nb-read-prev", "←", false, move |v, _| {
                 v.workbench.notebooks.reading = ix - 1
@@ -548,5 +606,37 @@ impl Frame<'_> {
             )));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_indexed_media_with_valid_timestamps_offers_playback() {
+        let mut source = nb::Edition {
+            kind: "transcript".into(),
+            file: "stored".into(),
+            rows: vec![nb::Row {
+                locator: "time:1200:98000:2@30".into(),
+                text: "excerpt".into(),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(playback(&source, 0), Some((1200, 61200)));
+        assert_eq!(playback(&source, 1), None);
+        source.kind = "captions".into();
+        assert_eq!(playback(&source, 0), None);
+        source.kind = "transcript".into();
+        for loc in [
+            "page:1:3",
+            "time:3:1:0",
+            "time:0:2",
+            "time:18446744073709551615:1:2",
+        ] {
+            source.rows[0].locator = loc.into();
+            assert_eq!(playback(&source, 0), None);
+        }
     }
 }

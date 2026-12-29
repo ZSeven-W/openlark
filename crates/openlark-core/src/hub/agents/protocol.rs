@@ -102,27 +102,27 @@ pub fn tools() -> Vec<Value> {
             "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}
         })
     };
+    // A lesson can cite several documents. A document-only grant must not
+    // expose other sources by requesting it with a narrowed ID list.
+    let search = |name: &str, description: &str, document_filter: bool| {
+        let mut fields = json!({
+            "task":{"type":"string","minLength":1,"maxLength":1024},
+            "model":{"type":"string","minLength":1,"maxLength":128},
+            "branch":{"type":"string","maxLength":160},
+            "files":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"maxItems":24},
+            "maxBytes":{"type":"integer","minimum":1},"maxTokens":{"type":"integer","minimum":1},
+            "limit":{"type":"integer","minimum":1,"maximum":12}
+        });
+        if document_filter {
+            fields["docs"] =
+                json!({"type":"array","items":{"type":"integer","minimum":0},"maxItems":64});
+        }
+        descriptor(name, description, fields, json!(["task", "model"]))
+    };
     vec![
-        descriptor("knowledge_recall","Request scoped evidence. A pending review returns no source text. Pass the configured model name exactly.",json!({
-            "task":{"type":"string","maxLength":1024},"model":{"type":"string","maxLength":128},
-            "branch":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"maxItems":24},
-            "docs":{"type":"array","items":{"type":"integer"},"maxItems":64},
-            "maxBytes":{"type":"integer","minimum":1},"maxTokens":{"type":"integer","minimum":1},
-            "limit":{"type":"integer","minimum":1,"maximum":12}
-        }),json!(["task","model"])),
-        descriptor("knowledge_graph","Query bounded relationships within permission-filtered notebook evidence. Review policy still applies.",json!({
-            "task":{"type":"string","maxLength":1024},"model":{"type":"string","maxLength":128},
-            "branch":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"maxItems":24},
-            "docs":{"type":"array","items":{"type":"integer"},"maxItems":64},
-            "maxBytes":{"type":"integer","minimum":1},"maxTokens":{"type":"integer","minimum":1},
-            "limit":{"type":"integer","minimum":1,"maximum":12}
-        }),json!(["task","model"])),
-        descriptor("knowledge_experience","Retrieve verified, current project lessons only when explicitly granted. Source IDs remain attached to each lesson.",json!({
-            "task":{"type":"string","maxLength":1024},"model":{"type":"string","maxLength":128},
-            "branch":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"maxItems":24},
-            "maxBytes":{"type":"integer","minimum":1},"maxTokens":{"type":"integer","minimum":1},
-            "limit":{"type":"integer","minimum":1,"maximum":12}
-        }),json!(["task","model"])),
+        search("knowledge_recall","Request scoped evidence. A pending review returns no source text. Pass the configured model name exactly.",true),
+        search("knowledge_graph","Query bounded relationships within permission-filtered notebook evidence. Review policy still applies.",true),
+        search("knowledge_experience","Retrieve verified, current project lessons only when explicitly granted. Source IDs remain attached to each lesson.",false),
         descriptor("knowledge_read","Redeem an approved evidence preview once, after revalidating its sources.",json!({"preview":{"type":"string"}}),json!(["preview"])),
         descriptor("knowledge_receipts","Read your grant's evidence receipts, without message text or credentials.",json!({}),json!([])),
         descriptor("knowledge_propose","Submit a plain-text candidate for human review using your own receipt. This does not execute or publish anything.",json!({

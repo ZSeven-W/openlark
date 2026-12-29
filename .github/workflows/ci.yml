@@ -37,7 +37,15 @@ jobs:
         run: cargo test -p openlark-collab -p openlark-ooxml -p openlark-wasm -p openlark-server -p openlark-cli
 
       - name: Rehearse isolated patch approval, canary and rollback
-        run: python3 -I -B scripts/test-hub-experiment.py
+        run: |
+          python3 -I -B scripts/test-hub-experiment.py
+          python3 -I -B scripts/test-hub-rollout.py
+
+      - name: Verify CLI, MCP stdio and HTTP against an isolated service
+        run: |
+          cargo build --locked -p openlark-server -p openlark-cli --bins
+          python3 -I -B scripts/demo-hub-local.py --cli target/debug/openlark
+          python3 -I -B scripts/demo-agent-recall.py --bin target/debug/openlark-server --cli target/debug/openlark
 
       - name: Verify hosted browser and device authentication
         run: cargo test --locked -p openlark-server --features web-store --bin openlark-web-store

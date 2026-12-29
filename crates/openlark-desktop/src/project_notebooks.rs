@@ -50,6 +50,7 @@ pub fn handle(op: &str, data: Value) -> Result<Value, String> {
             Ok(Value::Null)
         }
         "capture" | "recognize" => request(op, &data),
+        "play" => play(&data),
         _ => Err("Unknown notebook action".into()),
     }
 }
@@ -112,5 +113,87 @@ fn request(op: &str, data: &Value) -> Result<Value, String> {
         Ok(
             json!({"text":parsed["text"].take(),"pages":parsed["pages"].take(),"segments":parsed["segments"].take()}),
         )
+    }
+}
+
+// Only fixed demuxers are allowed. No playlists, arbitrary paths, shell or
+// network protocols. The private clip is removed once the local player exits.
+fn clip(data: &Value) -> Result<(&'static str, u64, u64, Vec<u8>), String> {
+    let format = match data["ext"].as_str().unwrap_or_default() {
+        "wav" => "wav",
+        "mp3" => "mp3",
+        "opus" | "ogg" => "ogg",
+        "m4a" | "mov" | "mp4" => "mov",
+        "webm" => "matroska",
+        _ => return Err("Unsupported media type".into()),
+    };
+    let start = data["start"].as_u64().ok_or("Missing cue")?;
+    let end = data["end"].as_u64().ok_or("Missing cue")?;
+    if start >= end || end > 3_600_000_000 || end - start > 60_000 {
+        return Err("Invalid clip length".into());
+    }
+    let raw = data["data"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 27_962_028)
+        .ok_or("Invalid clip")?;
+    let bytes = STANDARD.decode(raw).map_err(|_| "Invalid media")?;
+    if bytes.len() > 20 * 1024 * 1024 {
+        return Err("Media too large".into());
+    }
+    Ok((format, start, end - start, bytes))
+}
+
+fn play(data: &Value) -> Result<Value, String> {
+    use std::process::{Command, Stdio};
+    let (format, start, duration, bytes) = clip(data)?;
+    let dir = tempfile::tempdir().map_err(|_| "Cannot create private media folder")?;
+    let input = dir.path().join("excerpt");
+    std::fs::write(&input, bytes).map_err(|_| "Cannot prepare local media")?;
+    let status = Command::new("ffplay")
+        .env_remove("FFREPORT")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-autoexit",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            format,
+            "-ss",
+        ])
+        .arg(format!("{start}ms"))
+        .arg("-t")
+        .arg(format!("{duration}ms"))
+        .arg("-i")
+        .arg(input)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|_| "本机播放需要 ffplay · Install ffplay to play local clips")?;
+    if !status.success() {
+        return Err("无法播放本机片段 · Unable to play local media".into());
+    }
+    Ok(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn clip_only_allows_bounded_local_formats() {
+        let mut data = json!({"ext":"wav","start":1200,"end":2500,"data":"YWJj"});
+        let (format, start, duration, _) = clip(&data).unwrap();
+        assert_eq!((format, start, duration), ("wav", 1200, 1300));
+        for ext in ["m3u8", "concat", "https", "../outside.wav", ""] {
+            data["ext"] = json!(ext);
+            assert!(clip(&data).is_err());
+        }
+        data["ext"] = json!("wav");
+        for end in [0, 1200, 61201, u64::MAX] {
+            data["end"] = json!(end);
+            assert!(clip(&data).is_err());
+        }
     }
 }

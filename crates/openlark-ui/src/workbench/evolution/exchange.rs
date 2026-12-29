@@ -130,6 +130,51 @@ pub(super) fn render(p: &Panel<'_>, l: &domain::Ledger) -> Div {
                 .child(stats(p, p.tr("基线", "Baseline"), &r.baseline))
                 .child(stats(p, p.tr("候选", "Candidate"), &r.candidate_metrics));
         }
+        if let Some(r) = l
+            .receipts
+            .iter()
+            .rev()
+            .find(|r| r.task == task)
+            .filter(|r| matches!(r.decision.as_str(), "reverted" | "rejected"))
+        {
+            if let Some(lesson) = l
+                .lessons
+                .iter()
+                .find(|entry| entry.receipt == task && entry.stage != domain::Stage::Retired)
+            {
+                let claim = r.approval.clone();
+                let name = task.clone();
+                card = card
+                    .child(p.description(&format!(
+                        "{} · {}",
+                        p.tr("受影响的经验", "Affected experience"),
+                        short(&lesson.goal, 80)
+                    )))
+                    .child(p.row().child(p.button(
+                        &format!("confirm-failure-{i}"),
+                        p.tr(
+                            "确认失败并停用关联经验",
+                            "Confirm failure and retire lesson",
+                        ),
+                        false,
+                        move |v, c| {
+                            let outcome = api::confirm_failure(
+                                &mut v.snapshot,
+                                v.active_workspace_id,
+                                &name,
+                                &claim,
+                            )
+                            .map(|_| {
+                                v.admin_extras
+                                    .locale
+                                    .text("关联经验已停用", "Lesson retired")
+                                    .to_string()
+                            });
+                            complete(v, c, outcome)
+                        },
+                    )));
+            }
+        }
         card = card.child(p.row().child(p.button(
             &format!("experiment-receipt-{i}"),
             p.tr("导入回执", "Import receipt"),

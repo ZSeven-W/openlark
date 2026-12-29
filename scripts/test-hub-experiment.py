@@ -81,7 +81,7 @@ class Experiment(unittest.TestCase):
             return
         self.assertEqual(proc.returncode, 0, proc.stderr.decode())
         result = json.loads(proc.stdout)
-        if action != "route":
+        if action not in ("route", "prepare"):
             self.assertEqual(result, json.loads((self.out / "receipt.json").read_bytes()))
             self.assertEqual(result["schema"], "openlark.experiment.receipt.v1")
             self.assertEqual(result["patchSha256"], digest(self.patch))
@@ -98,6 +98,115 @@ class Experiment(unittest.TestCase):
                         "--task", task or self.task, "--target", self.head,
                         "--patch-sha256", patch_hash or digest(self.patch),
                         "--plan-sha256", plan_hash or digest(self.plan), succeeds=succeeds)
+
+    def prepare(self, replacement, name="handoff.json", succeeds=True, target=None):
+        return self.cli("prepare", "--repo", self.repo, "--replacement", replacement,
+                        "--file", name, "--target", target or self.head, "--task", self.task,
+                        succeeds=succeeds)
+
+    def test_prepare_bindings_review_and_independent_evaluation(self):
+        replacement = self.root / "replacement.json"
+        write(replacement, {"normal": "new", "unseen": "new", "smoke": "ok"})
+        original = digest(self.file)
+        # Neither staged nor uncommitted edits may leak into the review.
+        self.file.write_text("Private synthetic note")
+        self.git("add", "handoff.json")
+        index = self.git("write-tree")
+        proposal = self.prepare(replacement)
+        draft = self.out
+        self.assertEqual(self.git("write-tree"), index)
+        self.assertEqual(self.file.read_text(), "Private synthetic note")
+        self.assertEqual({p.name for p in draft.iterdir()},
+                         {"candidate.diff", "openlark-proposal.json", "plan.draft.json", "review.json"})
+        self.assertEqual(draft.stat().st_mode & 0o077, 0)
+        self.patch = draft / "candidate.diff"
+        self.proposal = draft / "openlark-proposal.json"
+        self.plan = draft / "plan.draft.json"
+        self.assertEqual(proposal, json.loads(self.proposal.read_bytes()))
+        self.assertEqual(proposal["patchSha256"], digest(self.patch))
+        self.assertNotIn("approval", proposal)
+        self.assertNotIn("Private synthetic", self.patch.read_text())
+        self.assertIn("--- a/handoff.json", self.patch.read_text())
+        review = json.loads((draft / "review.json").read_bytes())
+        self.assertEqual(review["baseline"]["sha256"], original)
+        self.assertEqual(review["candidate"]["sha256"], digest(replacement))
+        self.assertEqual(review["difference"]["addedLines"], 2)
+        self.assertEqual(review["difference"]["removedLines"], 2)
+        for field in ("risks", "comparison", "expectation", "stop", "rollback", "requiredAccess"):
+            self.assertTrue(review[field])
+        self.out = self.root / "verification"
+        self.evaluate(succeeds=False)
+        plan = json.loads(self.plan.read_bytes())
+        self.assertEqual(plan["training"], self.suite["training"])
+        self.assertTrue(plan.pop("draft"))
+        self.plan = self.root / "audited.json"
+        write(self.plan, plan)
+        self.evaluate(succeeds=False)
+        plan.update(holdout=self.suite["holdout"], monitor=self.suite["monitor"])
+        write(self.plan, plan)
+        result = self.evaluate()
+        self.assertEqual(result["decision"], "tested")
+        self.assertEqual(digest(self.out / "candidate/handoff.json"), digest(replacement))
+        self.assertEqual(digest(self.out / "baseline/handoff.json"), original)
+        self.assertEqual(self.cli("route", "--bucket", 0)["directory"], "baseline")
+
+    def test_prepare_document_is_inert_and_does_not_run_external_diff(self):
+        marker = self.root / "not-run"
+        driver = self.root / "fake-driver"
+        driver.write_text("#!/bin/sh\ntouch '" + str(marker) + "'\n")
+        driver.chmod(0o700)
+        self.git("config", "diff.external", str(driver))
+        replacement = self.root / "replacement.md"
+        replacement.write_text("touch '" + str(marker) + "'\nAdditional docs")
+        self.prepare(replacement, "ticket.md")
+        self.assertFalse(marker.exists())
+        draft = json.loads((self.out / "plan.draft.json").read_bytes())
+        self.assertEqual(draft["training"][0]["kind"], "contains")
+        self.assertFalse(draft["holdout"][0]["text"])
+        self.assertNotIn("touch", (self.out / "review.json").read_text())
+        self.prepare(replacement, "ticket.md", succeeds=False)
+
+    def test_prepare_refuses_unapproved_targets_symlinks_and_unsafe_input(self):
+        replacement = self.root / "replacement"
+        write(replacement, {"updated": True})
+        for name in ("../source/handoff.json", ".git/config", "run.py", "missing.txt"):
+            self.prepare(replacement, name, succeeds=False)
+        self.prepare(replacement, target="0" * 40, succeeds=False)
+        self.prepare(self.file, succeeds=False)
+        link = self.root / "link"
+        link.symlink_to(replacement)
+        self.prepare(link, succeeds=False)
+        for data in (b"", b"\x00", b"\xff", b'{"x":"old","x":"new"}'):
+            replacement.write_bytes(data)
+            self.prepare(replacement, succeeds=False)
+        self.assertFalse(self.out.exists())
+
+    def test_prepare_requires_one_nonexecutable_target(self):
+        candidate = self.root / "candidate"
+        candidate.write_text("approved heading\n")
+        args = ["--repo", self.repo, "--replacement", candidate, "--file", "ticket.md",
+                "--task", self.task, "--target", self.head]
+        self.cli("prepare", *args, "--file", "ticket.md", succeeds=False)
+        self.cli("prepare", *args, "--replacement", candidate, succeeds=False)
+        (self.repo / "alias.md").symlink_to("ticket.md")
+        self.git("add", "alias.md")
+        self.git("update-index", "--chmod=+x", "ticket.md")
+        self.git("commit", "-m", "executable and symlink fixtures")
+        self.head = self.git("rev-parse", "HEAD").decode().strip()
+        for name in ("ticket.md", "alias.md"):
+            self.prepare(candidate, name, succeeds=False)
+        self.assertFalse(self.out.exists())
+
+    def test_prepare_nested_json_suggests_a_scalar_never_a_holdout_answer(self):
+        candidate = self.root / "review.json"
+        write(candidate, {"normal": [{"seats": 13}], "unseen": "unapproved", "smoke": "ok"})
+        self.prepare(candidate)
+        plan = json.loads((self.out / "plan.draft.json").read_bytes())
+        self.assertEqual(plan["training"][0]["path"], ["normal", 0, "seats"])
+        self.assertEqual(plan["training"][0]["equals"], 13)
+        self.assertNotIn("unapproved", str(plan))
+        self.assertFalse(plan["holdout"][0]["text"])
+        self.assertFalse(plan["monitor"][0]["text"])
 
     def test_trial_promotion_and_manual_rollback(self):
         original = self.git("status", "--porcelain")

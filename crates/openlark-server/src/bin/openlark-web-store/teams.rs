@@ -190,6 +190,7 @@ pub(super) async fn command(a: Arc<Storage>, actor: Space, op: Operation) -> Res
             | Operation::Browse { .. }
             | Operation::Edit { .. }
             | Operation::Comment { .. }
+            | Operation::Propose { .. }
     ) {
         let previous = record.generation;
         let s = if matches!(op, Operation::Share { .. }) {

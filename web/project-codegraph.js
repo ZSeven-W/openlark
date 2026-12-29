@@ -6,12 +6,12 @@ export function eligible(path) {
   return path.length <= 768 && formats.test(path) && !/\.min\.js$/i.test(path)
     && path.split("/").every(s => s && !s.startsWith(".") && !skip.test(s) && !/[\\:\x00-\x1f]|[. ]$/.test(s));
 }
-async function folder(events = false) {
+async function folder(accept = "") {
   return new Promise((resolve,reject) => {
     const input=document.createElement("input");
     input.type="file";
     input.hidden=true;
-    if(events) input.accept='.json';
+    if(accept) input.accept=accept;
     else input.multiple=input.webkitdirectory=true;
     document.body.append(input);
     input.onchange=()=>{ resolve(Array.from(input.files));input.remove(); };
@@ -45,8 +45,8 @@ export async function collect(selected, data = {}) {
   };
 }
 export async function handle(op,data) {
-  if(op==="events-open"){
-    const [file]=await folder(true);
+  if(op==="events-open" || op==="lcov-open"){
+    const [file]=await folder(op==="lcov-open" ? ".info,.lcov" : ".json");
     if(!file) return null;
     if(file.size>512*1024) throw Error("File exceeds 512 KiB");
     return new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());

@@ -96,7 +96,14 @@ pub fn allowed_docs(
             );
         }
     }
-    Ok(ids)
+    // Agent retrieval sees full objects. Summary-only review rights never
+    // confer access to the underlying workbook, slide deck or board.
+    Ok(snapshot
+        .docs
+        .iter()
+        .filter(|d| d.kind == "doc" && ids.contains(&d.id))
+        .map(|d| d.id)
+        .collect())
 }
 
 fn fault(e: Error) -> StatusCode {
@@ -292,7 +299,7 @@ async fn perform(state: &AppState, uid: u64, op: Operation) -> Reply {
                 .map_err(fault)?;
             Ok(json!({"preview":preview}))
         }
-        Operation::Comment { .. } => {
+        Operation::Comment { .. } | Operation::Propose { .. } => {
             drop(view);
             let mut store = state.inner.write().await;
             if owner(&store.snapshot, workspace)

@@ -272,14 +272,17 @@ fn collect(root: &Path, working: bool, revision: &str) -> Result<Batch, String> 
 }
 
 pub fn handle(op: &str, data: Value) -> Result<Value, String> {
-    if op == "events-open" {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("OpenLark events", &["json"])
-            .pick_file()
-        else {
+    if matches!(op, "events-open" | "lcov-open") {
+        let picker = rfd::FileDialog::new();
+        let picker = if op == "lcov-open" {
+            picker.add_filter("LCOV", &["info", "lcov"])
+        } else {
+            picker.add_filter("OpenLark events", &["json"])
+        };
+        let Some(path) = picker.pick_file() else {
             return Ok(Value::Null);
         };
-        if !path.is_file() {
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
             return Err(READ.into());
         }
         let mut text = String::new();

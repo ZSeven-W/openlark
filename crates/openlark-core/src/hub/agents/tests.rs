@@ -266,3 +266,51 @@ fn graph_expansion_follows_authorized_links_and_never_resurrects_hidden_neighbor
     assert_eq!(result["evidence"].as_array().unwrap().len(), 1);
     assert!(!result.to_string().contains("validates the owner"));
 }
+
+#[test]
+fn protocol_scopes_document_filters_and_keeps_lesson_access_separate() {
+    let s = fixture();
+    let scope = owner(&s);
+    let mut g = grant(&scope, Mode::Auto, "reader");
+    g.lessons = true;
+    let list = rpc(
+        &mut g,
+        &scope,
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+    );
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 6);
+    for name in [
+        "knowledge_recall",
+        "knowledge_graph",
+        "knowledge_experience",
+    ] {
+        let schema = &tools.iter().find(|t| t["name"] == name).unwrap()["inputSchema"];
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(schema["required"], json!(["task", "model"]));
+        for key in [
+            "task",
+            "model",
+            "branch",
+            "files",
+            "limit",
+            "maxBytes",
+            "maxTokens",
+        ] {
+            assert!(schema["properties"][key].is_object());
+        }
+        let allowed = name != "knowledge_experience";
+        assert_eq!(schema["properties"]["docs"].is_object(), allowed);
+        let call = rpc(
+            &mut g,
+            &scope,
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+            "params":{"name":name,"arguments":{"task":"Summit42","model":"test",
+            "docs":[s.docs[0].id],"branch":"main","files":["event.md"],
+            "limit":3,"maxBytes":4096,"maxTokens":2048}}}),
+        );
+        assert_eq!(call["result"]["structuredContent"].is_object(), allowed);
+        assert_eq!(call["result"]["isError"] == true, !allowed);
+        assert!(!call.to_string().contains("limited document"));
+    }
+}

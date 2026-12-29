@@ -189,7 +189,8 @@ def snapshot(gd, tree, files, dest):
     return sha(canonical(hashes))
 
 
-def materialize(repo, target, patch, files, root):
+@contextmanager
+def isolated_index(repo, target, root):
     source = repo / ".git"
     require(source.is_dir() and not source.is_symlink(), "Use a local Git checkout")
     head = git(source, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
@@ -205,6 +206,11 @@ def materialize(repo, target, patch, files, root):
         git(None, "init", "--bare", "--template=", "--object-format=" + fmt, str(gd))
         (gd / "objects/info/alternates").write_text(str(objects) + "\n")
         git(gd, "read-tree", target)
+        yield gd
+
+
+def materialize(repo, target, patch, files, root):
+    with isolated_index(repo, target, root) as gd:
         git(gd, "apply", "--cached", "--check", "--whitespace=error-all", "-", data=patch)
         git(gd, "apply", "--cached", "--whitespace=error-all", "-", data=patch)
         tree = git(gd, "write-tree").decode().strip()
@@ -336,6 +342,115 @@ def store(root, state):
     write_json(root / "receipt.json", receipt(state))
 
 
+def paths(args):
+    repo = args.repo.resolve(strict=True)
+    require(not args.out.exists() and not args.out.is_symlink(), "Use a new private trial directory")
+    out = args.out.parent.resolve(strict=True) / args.out.name
+    require(not out.is_relative_to(repo), "Keep experiments outside the managed repository")
+    return repo, out
+
+
+def draft_training(name, old, new):
+    """Suggest only a development assertion. Never infer a holdout from the patch."""
+    def change(before, after, path):
+        if len(path) > 12:
+            return None
+        if isinstance(after, (list, dict)):
+            items = enumerate(after) if isinstance(after, list) else after.items()
+            for key, value in items:
+                if (type(key) is str and not 1 <= len(key) <= 128) or (type(key) is int and key >= 10000):
+                    continue
+                try:
+                    prev = before[key] if type(after) is type(before) else missing
+                except (KeyError, IndexError):
+                    prev = missing
+                found = change(prev, value, path + [key])
+                if found:
+                    return found
+        elif (path and type(after) in (int, bool, str, type(None))
+              and (type(before) is not type(after) or before != after)
+              and len(canonical(after)) <= 4096):
+            return {"file": name, "kind": "json", "path": path, "equals": after}
+        return None
+
+    if name.lower().endswith(".json"):
+        missing = object()
+        found = change(parse(old), parse(new), [])
+        if found:
+            return found
+    # Bound comparison work even for files with many very short lines.
+    for data, other, kind in ((new, old, "contains"), (old, new, "excludes")):
+        for line in data.split(b"\n", 64)[:64]:
+            text = line.strip()
+            if 0 < len(text) <= 4096 and text not in other:
+                return {"file": name, "kind": kind, "text": text.decode("utf-8")}
+    return {"file": name, "kind": "contains", "text": ""}
+
+
+def prepare(args):
+    require(os.name == "posix", "Use a local POSIX host for private experiments")
+    require(len(args.file) == len(args.replacement) == 1, "Choose exactly one file and replacement")
+    name = args.file[0]
+    safe_path(name)
+    require(name.lower().endswith((".json", ".toml", ".ini", ".yaml", ".yml", ".conf",
+                                  ".md", ".txt", ".rst")), "Choose a configuration or document file")
+    proposal = {"schema": SCHEMA, "task": args.task, "target": args.target, "patchSha256": "0" * 64}
+    validate_proposal(proposal)
+    repo, out = paths(args)
+    replacement = read(args.replacement[0], MAX_FILE)
+    require(replacement.strip() and b"\0" not in replacement, "Use a nonempty text replacement")
+    replacement.decode("utf-8")
+    with tempfile.TemporaryDirectory(dir=out.parent) as temp:
+        staging = Path(temp)
+        with isolated_index(repo, args.target, staging) as gd:
+            entry = git(gd, "ls-tree", "-z", args.target, "--", name)
+            require(entry.startswith(b"100644 blob ") and entry.endswith(b"\t" + name.encode() + b"\0"),
+                    "Only tracked, non-executable regular files can be prepared")
+            oid = entry.split(b"\t")[0].split()[-1].decode()
+            require(int(git(gd, "cat-file", "-s", oid)) <= MAX_FILE, "Baseline file too large")
+            base = git(gd, "cat-file", "blob", oid)
+            require(b"\0" not in base and base != replacement, "Expected a changed text file")
+            base.decode("utf-8")
+            # No checkout, textconv, smudge/clean filter, executable or patch from feedback.
+            blob = git(gd, "hash-object", "-w", "--stdin", "--no-filters", data=replacement).decode().strip()
+            git(gd, "update-index", "--cacheinfo", f"100644,{blob},{name}")
+            diff = ("diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--text")
+            patch = git(gd, *diff, "--unified=3", args.target, "--", name)
+            require(0 < len(patch) <= MAX_PATCH and b"GIT binary patch" not in patch,
+                    "Patch is too large or not a unified text diff")
+            counts = git(gd, *diff, "--numstat", args.target, "--", name).split(b"\t", 2)
+            git(gd, "read-tree", args.target)
+            git(gd, "apply", "--cached", "--check", "--whitespace=error-all", "-", data=patch)
+        proposal["patchSha256"] = sha(patch)
+        draft = {"draft": True, "files": [name], "training": [draft_training(name, base, replacement)],
+                 "holdout": [{"file": name, "kind": "contains", "text": ""}],
+                 "monitor": [{"file": name, "kind": "excludes", "text": ""}],
+                 "maxElapsedMs": 30000, "maxCostUnits": 4 * max(len(base), len(replacement))}
+        review = {
+            "schema": "openlark.experiment.review.v1", "task": args.task, "file": name,
+            "baseline": {"commit": args.target, "sha256": sha(base), "bytes": len(base)},
+            "candidate": {"sha256": sha(replacement), "bytes": len(replacement)},
+            "difference": {"patchSha256": sha(patch), "addedLines": int(counts[0]),
+                           "removedLines": int(counts[1])},
+            "comparison": "对同一提交的原文件和单文件替换稿执行相同的已批准计划。",
+            "risks": ["替换可能改变读取方的行为或破坏已有引用。",
+                      "补丁与样例可能含敏感原文。不要直接分享、执行或用于自动批准。"],
+            "expectation": {"passingPercent": 100, "maxElapsedMs": draft["maxElapsedMs"],
+                            "maxCostUnits": draft["maxCostUnits"]},
+            "stop": "版本或摘要变化时停止。开发集、留出集或预算检查失败时禁止灰度。候选探测失败时回滚。",
+            "rollback": "维护者执行 revert，全部本地测试分桶恢复到 baseline.commit 对应的原始快照。",
+            "requiredAccess": "读取本地 Git 对象和替换稿，写入私有草稿目录。独立审核测试计划、补丁及每次放量。"
+        }
+        (staging / "candidate.diff").write_bytes(patch)
+        write_json(staging / "openlark-proposal.json", proposal)
+        for filename, data in (("plan.draft.json", draft), ("review.json", review)):
+            (staging / filename).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                                           encoding="utf-8")
+        require(not out.exists() and not out.is_symlink(), "Use a new private trial directory")
+        staging.rename(out)
+    return proposal
+
+
 def evaluate(args):
     if os.name != "posix":
         raise Refused("Use a local POSIX host for private experiments")
@@ -352,10 +467,7 @@ def evaluate(args):
     require(sha(plan_bytes) == args.plan_sha256, "Test plan contents changed")
     plan = parse(plan_bytes)
     validate_plan(plan)
-    repo = args.repo.resolve(strict=True)
-    require(not args.out.exists() and not args.out.is_symlink(), "Use a new private trial directory")
-    out = args.out.parent.resolve(strict=True) / args.out.name
-    require(not out.is_relative_to(repo), "Keep experiments outside the managed repository")
+    repo, out = paths(args)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         staging = Path(temp)
         tree, old, new = materialize(repo, args.target, patch, plan["files"], staging)
@@ -441,6 +553,15 @@ def operate(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     subs = parser.add_subparsers(dest="action", required=True)
+    prep = subs.add_parser("prepare", help="Draft a one-file text patch and an unapproved test plan",
+                           allow_abbrev=False)
+    prep.add_argument("--file", action="append", required=True, help="One approved repository-relative file")
+    prep.add_argument("--replacement", action="append", type=Path, required=True,
+                      help="A local UTF-8 replacement, read as inert data")
+    for field in ("repo", "out"):
+        prep.add_argument("--" + field, type=Path, required=True)
+    for field in ("task", "target"):
+        prep.add_argument("--" + field, required=True)
     ev = subs.add_parser("evaluate")
     for field in ("proposal", "repo", "patch", "plan", "out"):
         ev.add_argument("--" + field, type=Path, required=True)
@@ -456,7 +577,7 @@ def main():
         if action == "canary":
             op.add_argument("--percent", type=int, choices=range(1, 26), metavar="1..25", required=True)
     args = parser.parse_args()
-    result = evaluate(args) if args.action == "evaluate" else operate(args)
+    result = {"prepare": prepare, "evaluate": evaluate}.get(args.action, operate)(args)
     print(canonical(result).decode())
 
 

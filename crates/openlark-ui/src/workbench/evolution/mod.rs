@@ -194,6 +194,52 @@ fn review(p: &Panel<'_>, ledger: &domain::Ledger) -> Div {
             ),
         ));
     }
+    if items
+        .iter()
+        .any(|l| matches!(l.stage, Stage::Enabled | Stage::Verified))
+    {
+        col = col.child(
+            p.card()
+                .child(p.title(p.tr("依赖变更或复测失败", "Dependency change or failed check")))
+                .child(p.input(
+                    "invalidate-version",
+                    p.tr("原适用版本（完全匹配）", "Previous revision (exact match)"),
+                ))
+                .child(p.input(
+                    "invalidate-why",
+                    p.tr("变更原因与待复核项", "What changed and why?"),
+                ))
+                .child(p.row().child(p.button(
+                    "invalidate-revision",
+                    p.tr(
+                        "暂停此版本的经验并要求复验",
+                        "Pause matching lessons for recheck",
+                    ),
+                    false,
+                    move |v, c| {
+                        let wb = &v.workbench;
+                        let outcome = domain::invalidate_revision(
+                            &mut v.snapshot,
+                            v.active_workspace_id,
+                            &wb.notebook,
+                            wb.value("invalidate-version"),
+                            wb.value("invalidate-why"),
+                        )
+                        .map(|n| {
+                            v.workbench.set("invalidate-version", "");
+                            v.workbench.set("invalidate-why", "");
+                            format!(
+                                "{} · {n}",
+                                v.admin_extras
+                                    .locale
+                                    .text("已暂停，等待复验", "Paused for verification")
+                            )
+                        });
+                        complete(v, c, outcome)
+                    },
+                ))),
+        );
+    }
     for (i, row) in items.into_iter().take(24).enumerate() {
         let id = row.id.clone();
         let toggle = id.clone();

@@ -3,6 +3,7 @@ pub mod cli;
 pub mod codebase_scan;
 pub mod design;
 pub mod error;
+pub mod hub;
 pub mod llm_wiki_cmd;
 pub mod local;
 pub mod mcp;
@@ -26,7 +27,26 @@ pub fn version_banner() -> String {
 pub fn execute(cli: Cli) -> CliResult<Option<String>> {
     match cli.command {
         Command::Version => Ok(Some(version_banner())),
-        Command::Mcp { transport, addr } => {
+        Command::Hub { action } => render_output(CommandOutput::Json(hub::run(action)?)),
+        Command::Mcp {
+            transport,
+            addr,
+            agent,
+            hub_root,
+        } => {
+            if agent || hub_root.is_some() {
+                if transport != McpTransport::Stdio || (agent && hub_root.is_some()) {
+                    return Err(CliError::Message(
+                        "Choose either --agent or --hub-root with stdio transport only".into(),
+                    ));
+                }
+                if let Some(root) = hub_root {
+                    hub::serve(&root)?;
+                } else {
+                    hub::remote::serve_stdio()?;
+                }
+                return Ok(None);
+            }
             let srv = McpServer::new(VERSION);
             match transport {
                 McpTransport::Stdio => {

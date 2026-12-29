@@ -1,6 +1,9 @@
 //! Team grants are server records. Never deserialize them from a workspace,
 //! a directory role, a migration bundle or an agent's request.
+mod approved;
+pub use approved::ReviewDraft;
 mod portable;
+mod review;
 use crate::{DocComment, DocMeta, WorkspaceSnapshot};
 pub use portable::{portable_area, sanitize_hub, sanitize_projects};
 use serde::{Deserialize, Serialize};
@@ -63,6 +66,10 @@ pub struct Preview {
     pub title: String,
     pub text: String,
     pub comments: Vec<DocComment>,
+    #[serde(default)]
+    pub review: String,
+    #[serde(default)]
+    pub draft: Option<ReviewDraft>,
     pub revision: u64,
     pub role: Role,
     pub expires: i64,
@@ -131,11 +138,21 @@ pub enum Operation {
         generation: u64,
         doc: u64,
     },
+    Propose {
+        id: String,
+        generation: u64,
+        doc: u64,
+        revision: u64,
+        review: String,
+        body: String,
+    },
     Comment {
         id: String,
         generation: u64,
         doc: u64,
         revision: u64,
+        #[serde(default)]
+        review: String,
         body: String,
     },
     Edit {
@@ -158,6 +175,7 @@ impl Operation {
             | Self::Unshare { id, generation, .. }
             | Self::Browse { id, generation, .. }
             | Self::Read { id, generation, .. }
+            | Self::Propose { id, generation, .. }
             | Self::Comment { id, generation, .. }
             | Self::Edit { id, generation, .. } => Some((id, *generation)),
         }
@@ -368,11 +386,16 @@ impl Membership {
             .map(|f| (f.folder, f))
             .collect();
         let mut out = BTreeMap::new();
+        let studio = s
+            .projects
+            .contains_key(&format!("hub:{}:studio", self.workspace));
         for &id in docs.keys() {
             if let Some(grant) = lineage(&docs, self.workspace, id)
                 .and_then(|path| path.iter().find_map(|p| folders.get(p).copied()))
             {
-                out.insert(id, grant.clone());
+                if !studio || crate::hub::studio::can_share(s, self.workspace, id) {
+                    out.insert(id, grant.clone());
+                }
             }
         }
         Ok(out)
@@ -400,20 +423,28 @@ impl Membership {
             .iter()
             .filter_map(|d| {
                 let p = perms.get(&d.id)?;
-                if d.kind == "folder"
-                    || (!q.is_empty()
-                        && !d.title.to_lowercase().contains(&q)
-                        && !bodies
+                if d.kind == "folder" {
+                    return None;
+                }
+                let title = review::label(d);
+                let matches = q.is_empty()
+                    || title.to_lowercase().contains(&q)
+                    || (d.kind == "doc"
+                        && bodies
                             .get(&d.id)
-                            .is_some_and(|body| body.to_lowercase().contains(&q)))
-                {
+                            .is_some_and(|body| body.to_lowercase().contains(&q)));
+                if !matches {
                     return None;
                 }
                 Some(Entry {
                     id: d.id,
-                    title: d.title.chars().take(180).collect(),
+                    title,
                     kind: d.kind.clone(),
-                    role: if d.kind == "doc" { p.role } else { Role::Read },
+                    role: if d.kind == "doc" {
+                        p.role
+                    } else {
+                        review::role(p)
+                    },
                     expires: p.expires,
                 })
             })
@@ -438,17 +469,7 @@ impl Membership {
             .find(|d| d.id == id && d.kind != "folder")
             .ok_or(Error::Invalid)?;
         if d.kind != "doc" {
-            let (revision, text) = read_only_content(s, d)?;
-            return Ok(Preview {
-                doc: d.id,
-                title: d.title.chars().take(180).collect(),
-                text,
-                revision,
-                comments: Vec::new(),
-                role: Role::Read,
-                expires: grant.expires,
-                offline_until: grant.offline_until,
-            });
+            return review::preview(s, d, &grant, self);
         }
         let content = s
             .doc_contents
@@ -465,6 +486,8 @@ impl Membership {
             title: d.title.chars().take(180).collect(),
             text: content.markdown.clone(),
             comments: content.comments.clone(),
+            review: String::new(),
+            draft: None,
             revision: content.revision,
             role: grant.role,
             expires: grant.expires,
@@ -481,6 +504,20 @@ impl Membership {
         comment_id: u64,
     ) -> Result<u64> {
         self.check(actor, op)?;
+        if let Operation::Propose {
+            doc,
+            revision,
+            body,
+            review,
+            ..
+        } = op
+        {
+            let current = self.preview(actor, s, now, *doc)?;
+            if current.revision != *revision {
+                return Err(Error::Conflict);
+            }
+            return approved::propose(s, self, actor, current, review, body);
+        }
         let (doc, rev, body, editing) = match op {
             Operation::Edit {
                 doc,
@@ -509,6 +546,15 @@ impl Membership {
         if body.trim().is_empty() && !editing {
             return Err(Error::Invalid);
         }
+        if let Operation::Comment { review, .. } = op {
+            if *review != current.review {
+                return Err(Error::Conflict);
+            }
+            if !review.is_empty() {
+                review::append(s, self, review, actor, body, now)?;
+                return Ok(doc);
+            }
+        }
         let c = s
             .doc_contents
             .iter_mut()
@@ -533,86 +579,6 @@ impl Membership {
         }
         Ok(doc)
     }
-}
-
-/// Heterogeneous files are readable in the team browser. Editing and
-/// comments are supported only when the document has a Markdown revision.
-fn read_only_content(s: &WorkspaceSnapshot, d: &DocMeta) -> Result<(u64, String)> {
-    let out = match d.kind.as_str() {
-        "sheet" => {
-            let table = s
-                .sheets
-                .iter()
-                .find(|x| x.doc_id == d.id)
-                .ok_or(Error::Invalid)?;
-            let mut text = String::new();
-            for sheet in &table.sheets {
-                text.push_str(&sheet.title);
-                text.push('\n');
-                for cell in &sheet.cells {
-                    text.push_str(&cell.a1);
-                    text.push_str("  ");
-                    text.push_str(&cell.computed);
-                    text.push('\n');
-                    if text.len() > 192 * 1024 {
-                        return Err(Error::TooLarge);
-                    }
-                }
-            }
-            (table.revision, text)
-        }
-        "base" => {
-            let base = s
-                .bases
-                .iter()
-                .find(|x| x.doc_id == d.id)
-                .ok_or(Error::Invalid)?;
-            (
-                base.revision,
-                base.records
-                    .iter()
-                    .map(|r| format!("{} · {} · {}", r.title, r.owner, r.status.label()))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
-        }
-        "slides" => {
-            let deck = s
-                .slides
-                .iter()
-                .find(|x| x.doc_id == d.id)
-                .ok_or(Error::Invalid)?;
-            (
-                deck.revision,
-                deck.pages
-                    .iter()
-                    .map(|p| format!("{}\n{}\n{}", p.title, p.subtitle, p.bullets.join("\n")))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
-        }
-        "board" => {
-            let board = s
-                .boards
-                .iter()
-                .find(|x| x.doc_id == d.id)
-                .ok_or(Error::Invalid)?;
-            (
-                board.revision,
-                board
-                    .nodes
-                    .iter()
-                    .map(|n| n.label.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
-        }
-        _ => return Err(Error::Invalid),
-    };
-    if out.1.len() > 192 * 1024 {
-        return Err(Error::TooLarge);
-    }
-    Ok(out)
 }
 
 #[cfg(test)]

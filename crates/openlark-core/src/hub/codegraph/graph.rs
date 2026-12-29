@@ -114,6 +114,7 @@ pub struct Graph {
     scope: String,
     binding: String,
     manual: Vec<Event>,
+    pub(super) coverage: super::coverage::Coverage,
 }
 #[derive(serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -334,6 +335,7 @@ impl Graph {
             }
         }
         let rev = &snapshot.revision;
+        g.coverage.bind(snapshot, files.keys().copied());
         g.revision = format!(
             "{}@{}{} / {}",
             rev.branch,
@@ -423,6 +425,9 @@ impl Graph {
             let id = *revision.get_or_insert_with(|| self.node(&label, Kind::Commit, &path, first));
             self.edge(file, id, Relation::Changed, first, false);
         }
+    }
+    pub fn binding(&self) -> &str {
+        &self.binding
     }
     pub fn revision(&self) -> &str {
         &self.revision

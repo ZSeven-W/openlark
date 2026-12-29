@@ -38,6 +38,7 @@ pub struct State {
     reviewed: Vec<Evidence>,
     confirmed_only: bool,
     annotation: usize,
+    coverage_request: Option<String>,
     page: usize,
     search_page: usize,
 }
@@ -166,6 +167,28 @@ pub fn finish(v: &mut View, op: &str, result: Result<Value, String>, _cx: &mut C
         Ok(value) => value,
     };
     let locale = v.admin_extras.locale;
+    if op == "lcov-open" {
+        let s = &mut v.workbench.codegraph;
+        let result = s
+            .coverage_request
+            .take()
+            .filter(|binding| binding == s.graph.binding())
+            .and_then(|_| value.as_str())
+            .and_then(|text| s.graph.import_lcov(text, true).ok());
+        v.workbench.status = match result {
+            Some(count) => format!(
+                "{} · {count}",
+                locale.text("已关联函数", "Functions matched")
+            ),
+            None => locale
+                .text(
+                    "LCOV 与当前源码不匹配。请检查版本、相对路径和行号。",
+                    "LCOV mismatch. Check revision, relative paths and line numbers.",
+                )
+                .into(),
+        };
+        return;
+    }
     if op == "events-save" {
         v.workbench.status = locale
             .text("已导出本机事件", "Local events exported")
