@@ -40,7 +40,7 @@ Start with [the hosted app in mainland China](https://ol.zseven.cn) or [the inte
 - **Connection interrupted?** Keep editing an already open desktop workspace. Failed saves try to keep an encrypted recovery draft. Sync resumes on reconnect. Competing document edits are preserved as separate copies. Initial sign-in requires a connection.
 - **Choose your AI provider.** Search runs on the client by default. Only enable a provider if you want your questions and matching excerpts sent to that endpoint. Chat Completions, Responses and Anthropic Messages are supported.
 
-### Knowledge hub preview for 0.6.0
+### Knowledge hub in 0.6.0
 
 Open the knowledge hub on Web or desktop. Compare conflicting requirements in a notebook, follow the evidence to a test in the code graph, and turn the findings into a brief, script or quiz. See the [acceptance checklist and current limits](docs/knowledge-hub-acceptance.md).
 
