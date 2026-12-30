@@ -22,12 +22,18 @@ pub enum Command {
 
     /// Work with scoped knowledge, code graphs, research and remote evidence
     Hub {
+        /// Hosted Agent service (cn = ol.zseven.cn, global = ol.zseven.tech)
+        #[arg(long, value_enum, global = true)]
+        region: Option<crate::hosted::Region>,
         #[command(subcommand)]
         action: crate::hub::HubCommand,
     },
 
     /// Run the pure-Rust MCP JSON-RPC 2.0 server (stdio or Streamable HTTP)
     Mcp {
+        /// Hosted Agent service (cn = ol.zseven.cn, global = ol.zseven.tech)
+        #[arg(long, value_enum, requires = "agent")]
+        region: Option<crate::hosted::Region>,
         /// Connect an independently scoped remote Agent via stdio (OPENLARK_SERVER, OPENLARK_AGENT_TOKEN)
         #[arg(long, conflicts_with_all = ["hub_root", "addr"])]
         agent: bool,
@@ -131,6 +137,9 @@ pub enum Command {
 
     /// Interact with a remote OpenLark HTTP server
     Remote {
+        /// Hosted Agent service (cn = ol.zseven.cn, global = ol.zseven.tech) for health checks
+        #[arg(long, value_enum)]
+        region: Option<crate::hosted::Region>,
         #[arg(value_enum)]
         action: RemoteAction,
         #[arg(long, env = "OPENLARK_SERVER")]

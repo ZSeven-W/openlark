@@ -1,7 +1,8 @@
 //! Remote knowledge access is deliberately separate from the account client.
-//! The environment supplies one scoped credential. Neither CLI arguments nor
-//! requests over stdio can change the origin, headers, or permitted operations.
+//! The environment supplies one scoped credential. A region may select one
+//! official origin when no server is pinned. Stdio cannot change this choice.
 use crate::error::{CliError, CliResult};
+use crate::hosted::Region;
 use clap::{Args, Subcommand};
 use openlark_core::hub::agents;
 use reqwest::{
@@ -152,8 +153,15 @@ struct Agent {
 }
 
 impl Agent {
-    fn connect() -> CliResult<Self> {
-        let origin = origin(&env::var("OPENLARK_SERVER").map_err(|_| "Set OPENLARK_SERVER")?)?;
+    fn connect(region: Option<Region>) -> CliResult<Self> {
+        let server = match env::var("OPENLARK_SERVER") {
+            Ok(value) => Some(value),
+            Err(env::VarError::NotPresent) => None,
+            Err(_) => return Err("Invalid OPENLARK_SERVER".into()),
+        };
+        let target = Region::resolve(region, server.as_deref())?
+            .ok_or("Select --region cn or global, or set OPENLARK_SERVER")?;
+        let origin = origin(target)?;
         let token = env::var("OPENLARK_AGENT_TOKEN").map_err(|_| "Set OPENLARK_AGENT_TOKEN")?;
         if !token.starts_with("ola_")
             || token.len() != 68
@@ -235,11 +243,11 @@ impl Agent {
     }
 }
 
-pub fn run(cmd: RemoteCommand) -> CliResult<Value> {
+pub fn run(cmd: RemoteCommand, region: Option<Region>) -> CliResult<Value> {
     let request = cmd.request();
     // Only the six client operations have constructors here. Never send owner
     // commands or pass caller-controlled paths through the generic client.
-    let reply = Agent::connect()?.send(&request, false)?;
+    let reply = Agent::connect(region)?.send(&request, false)?;
     if !matches!(
         reply["status"].as_str(),
         Some("empty" | "pending" | "ready" | "submitted")
@@ -354,8 +362,8 @@ impl Agent {
 }
 
 /// One newline-delimited JSON-RPC stream. No listener and no local tool server.
-pub fn serve_stdio() -> CliResult<()> {
-    let agent = Agent::connect()?;
+pub fn serve_stdio(region: Option<Region>) -> CliResult<()> {
+    let agent = Agent::connect(region)?;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let mut line = Vec::new();

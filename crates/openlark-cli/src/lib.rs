@@ -3,6 +3,7 @@ pub mod cli;
 pub mod codebase_scan;
 pub mod design;
 pub mod error;
+pub mod hosted;
 pub mod hub;
 pub mod llm_wiki_cmd;
 pub mod local;
@@ -27,8 +28,11 @@ pub fn version_banner() -> String {
 pub fn execute(cli: Cli) -> CliResult<Option<String>> {
     match cli.command {
         Command::Version => Ok(Some(version_banner())),
-        Command::Hub { action } => render_output(CommandOutput::Json(hub::run(action)?)),
+        Command::Hub { action, region } => {
+            render_output(CommandOutput::Json(hub::run_in_region(action, region)?))
+        }
         Command::Mcp {
+            region,
             transport,
             addr,
             agent,
@@ -43,7 +47,7 @@ pub fn execute(cli: Cli) -> CliResult<Option<String>> {
                 if let Some(root) = hub_root {
                     hub::serve(&root)?;
                 } else {
-                    hub::remote::serve_stdio()?;
+                    hub::remote::serve_stdio(region)?;
                 }
                 return Ok(None);
             }
@@ -143,6 +147,7 @@ pub fn execute(cli: Cli) -> CliResult<Option<String>> {
             out.as_deref(),
         )?),
         Command::Remote {
+            region,
             action,
             server,
             token,
@@ -152,9 +157,10 @@ pub fn execute(cli: Cli) -> CliResult<Option<String>> {
             args,
             body,
         } => {
+            let server = hosted::Region::resolve(region, server.as_deref())?;
             let val = remote::run_remote(
                 action,
-                server.as_deref(),
+                server,
                 token.as_deref(),
                 &prefix,
                 &path,

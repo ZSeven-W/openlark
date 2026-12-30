@@ -6,12 +6,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
+        // Parallel tests can observe the same clock tick, especially on macOS.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("openlark-book-{}-{nonce}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "openlark-book-{}-{nonce}-{seq}",
+            std::process::id()
+        ));
         fs::create_dir(&dir).unwrap();
         Self(dir.canonicalize().unwrap())
     }

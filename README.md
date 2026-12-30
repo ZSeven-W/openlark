@@ -156,7 +156,14 @@ openlark design code arch.op --target react
 openlark wiki reverse . --out ./llm-wiki         # 把代码库反向生成 LLM-Wiki + 代码知识图谱
 openlark noema recall "同步协议"                  # BM25 + PageIndex + 图谱 RRF 召回
 
-# 远程服务端（auth / workspace / drive / wiki / chat / collab / admin / ai）
+# 托管知识中枢。cn 为中国大陆 ol.zseven.cn，global 为海外 ol.zseven.tech
+openlark remote health --region cn
+openlark remote health --region global
+# 从凭据管理器注入 OPENLARK_AGENT_TOKEN 后，按授权所在区域查询
+openlark hub receipts --region cn
+openlark mcp --agent --region global
+
+# 自托管服务端（auth / workspace / drive / wiki / chat / collab / admin / ai）
 export OPENLARK_SERVER=http://127.0.0.1:8080
 openlark auth login --email you@example.com --password '…' --save
 openlark drive list

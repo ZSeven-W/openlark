@@ -12,12 +12,18 @@ const SECOND: &str = "Budget: 800\nOwner: Lin\nRisk: pending renewal";
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
+        // Parallel tests can observe the same clock tick, especially on macOS.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("book-test-study-{}-{nonce}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "book-test-study-{}-{nonce}-{seq}",
+            std::process::id()
+        ));
         fs::create_dir(&dir).unwrap();
         let folder = Self(dir.canonicalize().unwrap());
         fs::write(folder.0.join("charter.md"), FIRST).unwrap();

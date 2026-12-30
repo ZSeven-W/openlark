@@ -54,6 +54,12 @@ pub fn run_remote(
             CliError::Message("remote requires --server <url> or OPENLARK_SERVER".to_string())
         })?;
 
+    if let Some(region) = crate::hosted::Region::parse_host(server_url) {
+        if action != RemoteAction::Health || !matches!(prefix, "/api" | "") {
+            return Err("Hosted workspaces use openlark hub or mcp --agent. Generic remote operations require a self-hosted server.".into());
+        }
+        return region.health();
+    }
     let mut client = OpenLarkHttpClient::new(server_url)?;
     if let Some(tok) = token.map(str::trim).filter(|s| !s.is_empty()) {
         client.set_bearer_token(Some(tok.to_string()));

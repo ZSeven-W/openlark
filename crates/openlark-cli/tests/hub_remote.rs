@@ -330,3 +330,34 @@ async fn no_redirects_secret_echo_or_arbitrary_stdio_tools() {
     assert_eq!(answers[1]["error"]["code"], -32000);
     assert_eq!(answers[2]["error"]["code"], -32601);
 }
+
+#[test]
+fn cli_and_mcp_pin_hosted_regions_before_using_a_grant() {
+    for argv in [
+        &["hub", "receipts", "--region", "cn"][..],
+        &["hub", "--region", "global", "receipts"][..],
+        &["mcp", "--agent", "--region", "cn"][..],
+        &["mcp", "--agent", "--region", "global"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_openlark"))
+            .env_remove("OPENLARK_SERVER")
+            .env_remove("OPENLARK_AGENT_TOKEN")
+            .args(argv)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("OPENLARK_AGENT_TOKEN"));
+        let conflict = run("https://self.example", Some("secret"), argv, "");
+        let err = String::from_utf8_lossy(&conflict.stderr);
+        assert!(!conflict.status.success() && err.contains("conflicts"));
+        assert!(!err.contains("secret"));
+    }
+    for argv in [
+        &["mcp", "--region", "cn"][..],
+        &["hub", "benchmark", "--region", "cn"][..],
+        &["remote", "health", "--region", "global"][..],
+        &["remote", "tools", "--region", "cn"][..],
+    ] {
+        assert!(!run("cn", None, argv, "").status.success());
+    }
+}

@@ -28,12 +28,21 @@
 
 ## 使用 OpenLark CLI
 
-安装包含知识中枢的 `openlark` 命令行工具。通过可信的进程环境或密钥管理器设置以下两个变量。凭据不要写进命令行、源码、MCP 配置文件或共享终端日志。
+安装包含知识中枢的 `openlark` 命令行工具。托管版可以直接选区域。下面的连通性检查只请求匿名会话，不读取工作区，也不发送登录凭据。
+
+```sh
+openlark remote health --region cn       # https://ol.zseven.cn
+openlark remote health --region global   # https://ol.zseven.tech
+```
+
+通过可信的进程环境或密钥管理器注入独立授权。凭据不要写进命令行、源码、MCP 配置文件或共享终端日志。
 
 | 变量 | 内容 |
 | --- | --- |
-| `OPENLARK_SERVER` | 自己确认过的服务源地址，如 `https://ol.example.org`。也可使用末尾带 `/api` 的地址 |
+| `OPENLARK_SERVER` | 使用 `--region` 时可省略。支持 `cn`、`global`、两区域名及自托管 HTTPS 源地址，可带 `/api` |
 | `OPENLARK_AGENT_TOKEN` | 在「Agent 召回」里单独签发的凭据。只授权当前接收方和所需笔记本 |
+
+例如，使用中国大陆授权执行 `openlark hub recall --region cn --task "发布条件" --model project-local`，或在海外 MCP 客户端使用 `openlark mcp --agent --region global`。请将区域和模型名换成签发授权时的值。MCP 进程启动后固定目标。若设置了 `OPENLARK_SERVER`，该值必须与选定区域一致。连接失败不会切换区域。自托管服务继续使用 `OPENLARK_SERVER` 并省略 `--region`。
 
 客户端使用直连，关闭自动代理、跳转与请求重放。仅回环地址允许 HTTP，例如 `http://127.0.0.1:8080`。远程连接必须使用 HTTPS。通用客户端的 `OPENLARK_TOKEN`、SSO 会话和个人访问令牌均不能替代这份授权。
 

@@ -35,12 +35,18 @@ pub enum HubCommand {
     Remote(remote::RemoteCommand),
 }
 pub fn run(cmd: HubCommand) -> CliResult<Value> {
+    run_in_region(cmd, None)
+}
+pub fn run_in_region(cmd: HubCommand, region: Option<crate::hosted::Region>) -> CliResult<Value> {
+    if region.is_some() && !matches!(cmd, HubCommand::Remote(_)) {
+        return Err("--region only applies to remote Agent operations".into());
+    }
     match cmd {
         HubCommand::Book { action } => book::run(action),
         HubCommand::Code { action } => code::run(action),
         HubCommand::Study { action } => study::run(action),
         HubCommand::Benchmark => Ok(serde_json::to_value(benchmark::run())?),
-        HubCommand::Remote(action) => remote::run(action),
+        HubCommand::Remote(action) => remote::run(action, region),
     }
 }
 fn tools() -> Vec<Value> {

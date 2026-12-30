@@ -130,7 +130,14 @@ openlark design code arch.op --target react
 openlark wiki reverse . --out ./llm-wiki         # turn a codebase into an LLM-Wiki + code knowledge graph
 openlark noema recall "sync protocol"            # RRF recall over BM25 + PageIndex + graph
 
-# Remote server (auth / workspace / drive / wiki / chat / collab / admin / ai)
+# Hosted knowledge hub. Use cn for ol.zseven.cn or global for ol.zseven.tech
+openlark remote health --region cn
+openlark remote health --region global
+# Provide OPENLARK_AGENT_TOKEN via a secret manager and choose the grant's region
+openlark hub receipts --region cn
+openlark mcp --agent --region global
+
+# Self-hosted server (auth / workspace / drive / wiki / chat / collab / admin / ai)
 export OPENLARK_SERVER=http://127.0.0.1:8080
 openlark auth login --email you@example.com --password '…' --save
 openlark drive list
