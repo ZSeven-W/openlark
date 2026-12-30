@@ -125,6 +125,16 @@ describe("Word export → import round trip", () => {
     ],
   };
 
+  it("allows compact report spacing without changing default styles or content", async () => {
+    const read = async (bytes: Uint8Array, name: string) =>
+      dec.decode(await readZipEntry(bytes, listZip(bytes).find(e => e.name === name)!, 1 << 24));
+    const normal = buildDocx(view);
+    const compact = buildDocx(view, { compactSpacing: true });
+    expect(await read(normal, "word/styles.xml")).toContain('w:after="120" w:line="300"');
+    expect(await read(compact, "word/styles.xml")).toContain('w:after="60" w:line="260"');
+    expect(await read(compact, "word/document.xml")).toBe(await read(normal, "word/document.xml"));
+  });
+
   it("produces a well-formed OOXML package", async () => {
     const bytes = buildDocx(view, { title: "季度计划", now: new Date(2026, 0, 1) });
     const entries = listZip(bytes);

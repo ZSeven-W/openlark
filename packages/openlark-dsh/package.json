@@ -1,0 +1,62 @@
+{
+  "name": "@zseven-w/dsh-openlark",
+  "version": "0.1.0-rc.19",
+  "private": true,
+  "description": "Local spreadsheet and Markdown drafts for DSH with review, undo and Office export",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZSeven-W/openlark.git",
+    "directory": "packages/openlark-dsh"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js",
+    "./client": "./dist/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "cordis.patch.yml", "LICENSE", "README.md"],
+  "engines": { "node": ">=22.12" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-theme"
+      ]
+    }
+  },
+  "dshHostRuntime": {
+    "server": {
+      "requiredServices": ["tools", "fs", "sandboxPolicy"],
+      "optionalServices": ["connection", "sessionController", "systemPrompt", "storage", "storage.backend.json", "attachments"],
+      "requiredPackages": { "@deepseek-ai/dsh-tools": "0.2.2-rc.1" }
+    },
+    "client": {
+      "requiredServices": ["slots", "locale", "sidebarRight", "sidebarRightTabs", "uiConversation"],
+      "requiredPackages": { "react": ">=18" }
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/build.mjs && node --test tests/*.test.mjs",
+    "prepack": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@zseven-w/doc-sdk": "workspace:*",
+    "@zseven-w/sheet-sdk": "workspace:*",
+    "@zseven-w/openlark-wasm": "workspace:*",
+    "esbuild": "0.28.2",
+    "typescript": "~5.6.3"
+  }
+}

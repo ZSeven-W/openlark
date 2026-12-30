@@ -206,6 +206,10 @@ const jsx = design.exportCode("react");  // 导出 React JSX
 | Headless SDK | `doc-sdk` · `sheet-sdk` · `base-sdk` · `slides-sdk` · `whiteboard-sdk` · `openpencil-sdk` · `wiki-sdk` |
 | UI | `render-gpu` · `doc-ui` · `sheet-ui` · `base-ui` · `slides-ui` · `whiteboard-ui` |
 
+### 5. [DSH OpenLark](packages/openlark-dsh/README.md)（开发预览）
+
+在 DeepSeek Harness 右侧栏编辑本地表格和 Markdown 文档，预览公式重算与正文改动，确认后写入工作区。支持导出 XLSX、CSV、DOCX 和 Markdown。
+
 ## 工作空间结构
 
 ```text
@@ -220,7 +224,7 @@ openlark/
 │   ├── openlark-ui/        # 基于 jian 的 GPU UI、块编辑器、OpenPencil Studio、知识库
 │   ├── openlark-desktop/   # macOS / Windows / Linux 桌面应用
 │   └── openlark-hosts/     # iOS / Android / HarmonyOS FFI 与 WebAssembly 宿主
-├── packages/               # 16 个 @zseven-w/* TypeScript SDK（pnpm workspace）
+├── packages/               # 16 个 TypeScript SDK 与 DSH OpenLark 插件（pnpm workspace）
 ├── mobile/                 # iOS（XcodeGen + Swift/Metal）、Android、HarmonyOS 工程与 C 头文件
 ├── web/                    # WASM + WebGPU/WebGL2 页面入口
 ├── spec/                   # 协同协议与 CRDT 黄金向量
